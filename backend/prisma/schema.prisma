@@ -364,7 +364,7 @@ model Message {
   id             String   @id @default(uuid())
   conversationId String
   /// ID del mensaje en Meta (wamid.*) — dedup de webhooks reintentados
-  externalId     String?  @unique
+  externalId     String?
   direction      String
   type           String   @default("text") // text, image, audio, video, document, voice, sticker, location
   content        String
@@ -381,6 +381,7 @@ model Message {
 
   @@index([conversationId])
   @@index([timestamp])
+  @@index([externalId])
 }
 
 // ═══════════════════════════════════════════════════════════

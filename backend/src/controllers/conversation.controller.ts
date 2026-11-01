@@ -303,7 +303,8 @@ export async function sendMedia(req: Request, res: Response) {
 
     await prisma.conversation.update({
       where: { id: conversation.id },
-      data: { updatedAt: new Date() },
+      // Media enviada por un humano: también frena el bot
+      data: { updatedAt: new Date(), humanTakeover: true },
     });
 
     getIo().to(conversation.id).emit("message:new", {

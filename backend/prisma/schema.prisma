@@ -338,6 +338,8 @@ model Conversation {
   currentStepId   String?
   silencedUntil   DateTime?
   assignedAgentId String?
+  /// true = un humano tomó la conversación: el bot no responde aunque tenga botId
+  humanTakeover   Boolean  @default(false)
   contextVars     Json?
   /// Próximo vencimiento de follow-up materializado: el cron solo consulta vencidos, no escanea
   nextFollowUpDueAt DateTime?

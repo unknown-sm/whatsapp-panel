@@ -601,15 +601,26 @@ function AISettings() {
   const [testConfigId, setTestConfigId] = useState("");
   const [testLoading, setTestLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => { fetchConfigs(); }, []);
 
   async function fetchConfigs() {
-    try { const { data }: any = await api.get("/api/ai"); setConfigs(data.configs || []); } catch {}
+    try {
+      const { data }: any = await api.get("/api/ai");
+      const list = data.configs || [];
+      setConfigs(list);
+      // Preseleccionar la config default en el panel de prueba
+      if (!testConfigId) {
+        const def = list.find((c: any) => c.isDefault) || list[0];
+        if (def) setTestConfigId(def.id);
+      }
+    } catch {}
   }
 
   async function handleSave() {
     setSaving(true);
+    setFeedback(null);
     try {
       if (editingId) {
         await api.put(`/api/ai/${editingId}`, form);
@@ -618,8 +629,11 @@ function AISettings() {
       }
       setForm({ name: "", provider: "openrouter", apiKey: "", model: "", endpoint: "https://openrouter.ai/api/v1" });
       setEditingId(null);
+      setFeedback({ ok: true, text: "✓ Configuración guardada. Ya aparece en la lista de abajo." });
       fetchConfigs();
-    } catch (e: any) { alert(e.response?.data?.error || "Error al guardar"); }
+    } catch (e: any) {
+      setFeedback({ ok: false, text: "Error: " + (e.response?.data?.error || e.message) });
+    }
     finally { setSaving(false); }
   }
 
@@ -716,12 +730,22 @@ function AISettings() {
               </div>
             )}
           </div>
-          <div className="flex gap-2">
+          <div className="flex gap-2 items-center flex-wrap">
             <button onClick={handleSave} disabled={saving || !form.name || !form.apiKey || !form.model} className="btn-primary disabled:opacity-50">
               <Save size={16} /> {saving ? "Guardando..." : editingId ? "Actualizar" : "Crear"}
             </button>
             {editingId && <button onClick={() => { setForm({ name: "", provider: "deepseek", apiKey: "", model: "", endpoint: "" }); setEditingId(null); }} className="btn-secondary">Cancelar</button>}
           </div>
+          {(!form.name || !form.apiKey || !form.model) && (
+            <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
+              Para guardar completá: {!form.name && <b>nombre</b>}{!form.name && (!form.apiKey || !form.model) && ", "}{!form.apiKey && <b>API key</b>}{!form.apiKey && !form.model && ", "}{!form.model && <b>modelo</b>} — sin eso el botón queda deshabilitado.
+            </p>
+          )}
+          {feedback && (
+            <p className="text-sm p-2 rounded" style={{ color: feedback.ok ? "var(--success)" : "var(--danger)", background: "var(--bg-muted)" }}>
+              {feedback.text}
+            </p>
+          )}
         </div>
       </div>
 
@@ -753,6 +777,11 @@ function AISettings() {
 
       <div className="card mt-6">
         <h3 className="text-lg font-semibold mb-4" style={{ color: "var(--text-primary)" }}>Probar IA</h3>
+        {configs.length === 0 ? (
+          <p className="text-sm" style={{ color: "var(--text-tertiary)" }}>
+            Primero creá una configuración arriba (nombre + API key + modelo). Recién después podés probarla acá.
+          </p>
+        ) : (
         <div className="space-y-3">
           <div>
             <label className="block text-sm mb-1" style={{ color: "var(--text-secondary)" }}>Config</label>
@@ -764,17 +793,23 @@ function AISettings() {
           </div>
           <div>
             <label className="block text-sm mb-1" style={{ color: "var(--text-secondary)" }}>Mensaje</label>
-            <textarea value={testMsg} onChange={(e) => setTestMsg(e.target.value)} rows={3} className="input" placeholder="Escribi un mensaje..." />
+            <textarea value={testMsg} onChange={(e) => setTestMsg(e.target.value)} rows={3} className="input" placeholder="Escribi un mensaje, ej: Hola, ¿qué horario tienen?" />
           </div>
           <button onClick={handleTest} disabled={testLoading || !testConfigId || !testMsg} className="btn-primary disabled:opacity-50">
             {testLoading ? "Generando..." : "Probar"}
           </button>
+          {(!testConfigId || !testMsg) && (
+            <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
+              Elegí una config y escribí un mensaje para habilitar el botón Probar.
+            </p>
+          )}
           {testResult && (
             <div className="p-3 rounded-lg mt-2" style={{ background: "var(--bg-muted)" }}>
               <p className="text-sm whitespace-pre-wrap" style={{ color: "var(--text-primary)" }}>{testResult}</p>
             </div>
           )}
         </div>
+        )}
       </div>
     </div>
   );

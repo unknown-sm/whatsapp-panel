@@ -98,7 +98,17 @@ export async function getWABAs(accessToken: string) {
     params: { fields: "id,name,owned_whatsapp_business_accounts" },
   });
 
-  return res.data.data || [];
+  // /me/businesses devuelve NEGOCIOS, y las WABAs cuelgan de cada uno en
+  // owned_whatsapp_business_accounts. Aplanamos para que wabaId sea el ID
+  // real de la WhatsApp Business Account (no el del negocio).
+  const businesses = res.data.data || [];
+  const wabas: any[] = [];
+  for (const b of businesses) {
+    const owned = b.owned_whatsapp_business_accounts?.data || [];
+    for (const w of owned) wabas.push({ ...w, businessId: b.id, businessName: b.name });
+  }
+  // Fallback: si no hay WABAs anidadas, devolver los negocios (comportamiento viejo)
+  return wabas.length > 0 ? wabas : businesses;
 }
 
 export async function getWABA(wabaId: string, accessToken: string) {
@@ -182,6 +192,7 @@ export async function completeEmbeddedSignup(data: {
   wabaId?: string;
   phoneNumberId?: string;
   verifyToken?: string;
+  orgId?: string;
 }) {
   // 1. Resolve token. El `code` de OAuth solo puede canjearse UNA vez, asi que el
   //    flujo con selector de numero lo canjea primero (POST /exchange) y aca se
@@ -247,8 +258,11 @@ export async function completeEmbeddedSignup(data: {
   const encryptedToken = encrypt(accessToken);
   const encryptedVerify = encrypt(verifyToken);
 
-  const existing = await prisma.whatsappConfig.findFirst();
+  const existing = await prisma.whatsappConfig.findFirst({
+    where: data.orgId ? { orgId: data.orgId } : {},
+  });
   const configData = {
+    orgId: data.orgId,
     phoneNumberId: phone.id,
     accessToken: encryptedToken,
     verifyToken: encryptedVerify,

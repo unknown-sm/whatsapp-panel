@@ -9,9 +9,30 @@ import { isBlacklisted } from "./blacklist.service";
 import * as sessionService from "./session.service";
 import * as attributionService from "./attribution.service";
 import * as mediaService from "./media.service";
+import * as locationService from "./location.service";
 import * as npsService from "./nps.service";
+import { getKnowledgeContent } from "./knowledge.service";
+import { prepareBotResponse } from "./bot-response.service";
+import { MessageBatcher } from "./message-batcher.service";
 
 const engine = resolveEngine();
+
+const botMessageBatcher = new MessageBatcher<{ text: string; inboundMessageId?: string }>(
+  6000,
+  async (conversationId, batch) => {
+    // Releer al vencer la espera: un agente pudo tomar la conversación mientras
+    // el cliente escribía y en ese caso el bot no debe responder.
+    const conversation = await prisma.conversation.findUnique({ where: { id: conversationId } });
+    if (!conversation?.botId || conversation.status !== "active" || conversation.humanTakeover) return;
+    if (await isBlacklisted(conversation.contactId)) return;
+    const userMessage = batch.map((item) => item.text).filter(Boolean).join("\n");
+    await processBotFlowHumanized(
+      conversation,
+      userMessage,
+      batch[batch.length - 1]?.inboundMessageId,
+    );
+  },
+);
 
 export async function sendWhatsAppMessage(phoneNumber: string, message: string): Promise<boolean> {
   return engine.sendText(phoneNumber, message);
@@ -25,7 +46,7 @@ export async function sendWhatsAppMedia(phoneNumber: string, buffer: Buffer, mim
   return engine.sendMedia(phoneNumber, buffer, mimeType, type, caption, filename);
 }
 
-export async function processIncomingMessage(data: any) {
+export async function processIncomingMessage(data: any, organizationId?: string) {
   const entry = data.entry?.[0];
   if (!entry) return;
 
@@ -37,8 +58,8 @@ export async function processIncomingMessage(data: any) {
     for (const msg of messages) {
       const phone = msg.from;
 
-      // Dedup: Meta reintenta el webhook si el ACK tarda; el wamid es único
-      // por mensaje, así que si ya lo procesamos se ignora silenciosamente.
+      // Defensa adicional: la deduplicación principal y atómica ocurre en
+      // WebhookEvent antes de llamar a este procesador.
       if (msg.id) {
         const dup = await prisma.message.findFirst({ where: { externalId: msg.id }, select: { id: true } });
         if (dup) {
@@ -47,16 +68,17 @@ export async function processIncomingMessage(data: any) {
         }
       }
 
-      // Extract media info if present
+      // Extract media and location info if present
       const media = mediaService.extractMediaFromPayload(msg);
-      const text = msg.text?.body || media?.caption || (media ? `[${media.type}]` : "");
+      const location = locationService.extractLocationFromPayload(msg);
+      const locationText = location ? locationService.formatLocationContent(location) : "";
+      const text = msg.text?.body || media?.caption || locationText || (media ? `[${media.type}]` : "");
       // Get contact name from Meta webhook
       const contactName = value.contacts?.[0]?.profile?.name || null;
 
-      if (!text && !media) continue;
-      // Tomar el primer orgId disponible
-      const firstOrg = await prisma.organization.findFirst();
-      const orgId = firstOrg?.id || null;
+      if (!text && !media && !location) continue;
+      const orgId = organizationId || null;
+      if (!orgId) throw new Error("Evento de WhatsApp sin organización asociada");
       let contact = await prisma.contact.findUnique({ where: { phone } });
       if (!contact) {
         contact = await prisma.contact.create({ data: { phone, name: contactName, orgId: orgId || undefined } });
@@ -69,7 +91,21 @@ export async function processIncomingMessage(data: any) {
         }
       }
 
-      await prisma.contact.update({ where: { id: contact.id }, data: { lastActivity: new Date() } });
+      const now = new Date();
+      contact = await prisma.contact.update({
+        where: { id: contact.id },
+        data: {
+          lastActivity: now,
+          ...(location ? {
+            latitude: location.latitude,
+            longitude: location.longitude,
+            locationUpdatedAt: now,
+            // Un pin nuevo sin texto no debe borrar el nombre/dirección anterior.
+            ...(location.name ? { locationName: location.name } : {}),
+            ...(location.address ? { address: location.address } : {}),
+          } : {}),
+        },
+      });
 
       // Meta CTWA: el mensaje inbound trae `referral` cuando viene de un
       // Click-to-WhatsApp ad o del botón CTA de una Facebook Page.
@@ -138,7 +174,7 @@ export async function processIncomingMessage(data: any) {
           conversationId: conversation.id,
           direction: "inbound",
           externalId: msg.id || null,
-          type: media?.type || "text",
+          type: location ? "location" : media?.type || "text",
           content: text,
           mediaUrl: savedMedia?.url,
           mediaLocalPath: savedMedia?.localPath,
@@ -146,6 +182,10 @@ export async function processIncomingMessage(data: any) {
           mediaFilename: savedMedia?.filename,
           mediaSize: savedMedia?.size,
           transcription,
+          locationName: location?.name,
+          locationAddress: location?.address,
+          latitude: location?.latitude,
+          longitude: location?.longitude,
         },
       });
 
@@ -193,10 +233,14 @@ export async function processIncomingMessage(data: any) {
         phone,
         content: text,
         direction: "inbound",
-        type: media?.type || "text",
+        type: location ? "location" : media?.type || "text",
         mediaUrl: savedMedia?.url,
         mediaMimeType: media?.mimeType,
         transcription,
+        locationName: location?.name,
+        locationAddress: location?.address,
+        latitude: location?.latitude,
+        longitude: location?.longitude,
         timestamp: new Date().toISOString(),
       });
 
@@ -210,9 +254,44 @@ export async function processIncomingMessage(data: any) {
 
       if (conversation.botId && conversation.status === "active" && !conversation.humanTakeover) {
         const blocked = await isBlacklisted(contact.id);
-        if (!blocked) await processBotFlow(conversation, text);
+        if (!blocked) {
+          // Comando de testing: "/reset" reinicia la memoria del bot desde el chat
+          if (text.trim().toLowerCase() === "/reset") {
+            const { resetBotMemory } = await import("./conversation.service");
+            await resetBotMemory(conversation.id);
+            await sendWhatsAppMessage(phone, "Memoria del bot reiniciada. Empezamos de cero: escribi tu consulta.");
+            continue;
+          }
+          botMessageBatcher.push(conversation.id, { text, inboundMessageId: msg.id });
+        }
       }
     }
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Envuelve el flujo del bot con comportamiento humano:
+ * 1. Manda "escribiendo..." de inmediato (tambien marca leido: doble tilde azul).
+ * 2. Tras los 6s de agrupación, espera 4-9s: la respuesta sale 10-15s
+ *    después del último mensaje del cliente.
+ * 3. Mantiene el indicador vivo cada 20s mientras la IA piensa (Meta lo apaga
+ *    a los 25s o cuando llega la respuesta).
+ */
+async function processBotFlowHumanized(conversation: any, userMessage: string, inboundMessageId?: string) {
+  let typingTimer: ReturnType<typeof setInterval> | null = null;
+  if (inboundMessageId) {
+    engine.sendTyping(inboundMessageId).catch(() => {});
+    typingTimer = setInterval(() => {
+      engine.sendTyping(inboundMessageId).catch(() => {});
+    }, 20000);
+  }
+  try {
+    await sleep(4000 + Math.random() * 5000);
+    await processBotFlow(conversation, userMessage);
+  } finally {
+    if (typingTimer) clearInterval(typingTimer);
   }
 }
 
@@ -246,7 +325,11 @@ async function processBotFlow(conversation: any, userMessage: string) {
         const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
         if (contact) {
           const sent = await sendWhatsAppMessage(contact.phone, step.message);
-          if (sent) sessionService.trackOutbound(contact.id).catch(() => {});
+          if (!sent) {
+            console.error(`[BOT] Meta rechazó el envío; no se guardará como enviado ni se avanzará el flujo (conversación ${conversation.id})`);
+            return;
+          }
+          sessionService.trackOutbound(contact.id).catch(() => {});
           await prisma.message.create({
             data: { conversationId: conversation.id, direction: "outbound", type: "text", content: step.message },
           });
@@ -298,28 +381,43 @@ async function processBotFlow(conversation: any, userMessage: string) {
         aiMessages.push({ role: "system", content: systemPrompt });
       }
 
+      // Si se reinicio la memoria (boton/comando /reset), la IA solo ve lo
+      // posterior al corte. El historial visible del CRM no se toca.
+      const resetAt = contextVars.memoryResetAt ? new Date(contextVars.memoryResetAt) : null;
       for (const msg of messages) {
+        if (resetAt && msg.timestamp <= resetAt) continue;
         aiMessages.push({
           role: msg.direction === "inbound" ? "user" : "assistant",
           content: msg.content,
         });
       }
 
-      const response = await generateResponse(configId, aiMessages, { botId: bot.id });
+      const knowledge = await getKnowledgeContent(bot.id);
+      const response = await generateResponse(configId, aiMessages, { botId: bot.id, knowledge });
       if (response) {
         const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
         if (contact) {
-          const sent = await engine.sendText(contact.phone, response);
-          if (sent) sessionService.trackOutbound(contact.id).catch(() => {});
-          await prisma.message.create({
-            data: { conversationId: conversation.id, direction: "outbound", type: "text", content: response },
+          const prepared = prepareBotResponse(response, userMessage, knowledge, aiMessages);
+          const sent = prepared.imageUrl
+            ? await engine.sendImageByUrl(contact.phone, prepared.imageUrl, prepared.text || undefined)
+            : prepared.text
+              ? await engine.sendText(contact.phone, prepared.text)
+              : false;
+          if (!sent) {
+            console.error(`[BOT] Meta rechazó el envío; no se guardará como enviado ni se avanzará el flujo (conversación ${conversation.id})`);
+            return;
+          }
+          sessionService.trackOutbound(contact.id).catch(() => {});
+          const message = await prisma.message.create({
+            data: {
+              conversationId: conversation.id,
+              direction: "outbound",
+              type: prepared.imageUrl ? "image" : "text",
+              content: prepared.text || "[image]",
+              mediaUrl: prepared.imageUrl,
+            },
           });
-          getIo().emit("message:new", {
-            conversationId: conversation.id,
-            content: response,
-            direction: "outbound",
-            timestamp: new Date().toISOString(),
-          });
+          getIo().emit("message:new", { ...message, timestamp: message.timestamp.toISOString() });
           // Lead scoring: MESSAGE_SENT
           addScoreByCondition(conversation.orgId || "", conversation.contactId, "MESSAGE_SENT", "Mensaje enviado por IA").catch(() => {});
         }

@@ -10,7 +10,7 @@ const DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1";
 const OPENCODE_BASE_URL = "https://api.opencode.ai/v1";
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
-const MASK_PREFIX = "••••";
+const MASK_PREFIX = "\u2022\u2022\u2022\u2022";
 
 export function maskApiKey(key: string): string {
   if (!key) return "";
@@ -38,15 +38,11 @@ export async function createAIConfig(data: any) {
     endpoint: z.string().optional(),
   }).parse(data);
 
-  // If setting as default, unset others
-  if (["openai", "anthropic", "nvidia"].includes(parsed.provider)) {
-    await prisma.aIConfig.updateMany({
-      where: { provider: parsed.provider, isDefault: true },
-      data: { isDefault: false },
-    });
-  }
-
-  return prisma.aIConfig.create({ data: { ...parsed, apiKey: encrypt(parsed.apiKey), isDefault: true } });
+  // Solo la primera config queda default automaticamente; las demas se
+  // marcan default a mano desde la UI. Antes toda config nueva pisaba el
+  // flag y quedaban varias configs "default" a la vez.
+  const count = await prisma.aIConfig.count();
+  return prisma.aIConfig.create({ data: { ...parsed, apiKey: encrypt(parsed.apiKey), isDefault: count === 0 } });
 }
 
 const UPDATABLE_FIELDS = ["name", "provider", "apiKey", "model", "endpoint", "isDefault", "isActive"] as const;
@@ -74,7 +70,7 @@ export async function setDefault(id: string) {
   if (!config) throw new Error("Config not found");
 
   await prisma.aIConfig.updateMany({
-    where: { provider: config.provider, isDefault: true },
+    where: { isDefault: true },
     data: { isDefault: false },
   });
 
@@ -84,7 +80,7 @@ export async function setDefault(id: string) {
 export async function generateResponse(
   configId: string,
   messages: { role: string; content: string }[],
-  options?: { systemPrompt?: string; maxTokens?: number; botId?: string }
+  options?: { systemPrompt?: string; maxTokens?: number; botId?: string; knowledge?: string }
 ): Promise<string> {
   let config = await prisma.aIConfig.findUnique({ where: { id: configId } });
   if (!config) throw new Error("AI config not found");
@@ -94,9 +90,15 @@ export async function generateResponse(
   const maxTokens = options?.maxTokens || 1024;
 
   if (options?.botId) {
-    const knowledge = await getKnowledgeContent(options.botId);
+    const knowledge = options.knowledge ?? await getKnowledgeContent(options.botId);
     if (knowledge) {
       systemPrompt += `\n\n## Conocimiento del negocio\n${knowledge}`;
+      systemPrompt += `\n\n## Reglas para productos e imágenes
+- Cuando el cliente elija UN producto concreto, usa la IMAGEN_PRODUCTO asociada a su PRODUCTO y añade al final UNA línea: [[IMAGEN:url_exacta]]. En conocimiento antiguo también puedes usar una URL exacta de IMAGENES_PRODUCTO.
+- Si dice solamente "el combo", "el producto" o una descripción que coincide con varias opciones, pregunta cuál quiere y NO incluyas imagen hasta que lo precise.
+- Nunca envíes más de una imagen en una respuesta y nunca inventes URLs ni uses la imagen de otro producto.
+- Si el cliente pide varios productos, muchas opciones, comparar, ver más o el catálogo, NO incluyas [[IMAGEN:...]]. Resume brevemente e invítalo a ver todas las fotos en PAGINA_ORIGEN.
+- El marcador [[IMAGEN:...]] es interno: no lo expliques al cliente.`;
     }
   }
 
@@ -325,7 +327,7 @@ export async function transcribeAudio(configId: string, audioBuffer: Buffer): Pr
   return transcription.text;
 }
 
-/* ── AI Suggest Responses (Inbox 3-columnas) ──────────── */
+/* \u2500\u2500 AI Suggest Responses (Inbox 3-columnas) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500 */
 
 export async function suggestResponses(conversationId: string) {
   const conversation = await prisma.conversation.findUnique({
@@ -358,9 +360,8 @@ export async function suggestResponses(conversationId: string) {
   const leadScore = scores._sum.points || 0;
 
   let knowledge = "";
-  if (conversation.bot) {
-    try { knowledge = await getKnowledgeContent(conversation.botId!); } catch {}
-  }
+  // Conocimiento global (botId null) + el del bot de la conversacion, si hay
+  try { knowledge = await getKnowledgeContent(conversation.botId); } catch {}
 
   const messages = conversation.messages.slice(0, 20).reverse();
   const tagList = conversation.contact.tags.map((ct) => ct.tag.name).join(", ") || "ninguna";

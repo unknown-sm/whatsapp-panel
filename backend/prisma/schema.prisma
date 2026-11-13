@@ -88,6 +88,7 @@ model User {
 
 model WhatsappConfig {
   id                 String   @id @default(uuid())
+  orgId              String?
   phoneNumberId      String
   accessToken        String
   verifyToken        String
@@ -103,6 +104,29 @@ model WhatsappConfig {
   qualityRating      String?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
+
+  @@index([orgId])
+}
+
+// Evento recibido de Meta. Se persiste antes del ACK para poder reintentar
+// sin depender de la memoria del proceso; eventKey evita ingesta duplicada.
+model WebhookEvent {
+  id            String    @id @default(uuid())
+  orgId         String?
+  phoneNumberId String?
+  eventKey      String    @unique
+  payload       Json
+  status        String    @default("pending") // pending, processing, done, failed
+  attempts      Int       @default(0)
+  nextRetryAt   DateTime  @default(now())
+  lastError     String?
+  receivedAt    DateTime  @default(now())
+  processedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, nextRetryAt])
+  @@index([orgId, receivedAt])
 }
 
 model Setting {
@@ -113,7 +137,7 @@ model Setting {
 
 // ════════════════════════════════════════════════════════════
 // BOTS Y FLOW
-// ═══════════════════════════════════════════════════════════
+// ════════════════════════════════════════════════════════════
 
 model Bot {
   id           String   @id @default(uuid())
@@ -138,7 +162,8 @@ model Bot {
 
 model BotKnowledge {
   id        String   @id @default(uuid())
-  botId     String
+  // botId null = conocimiento global, compartido por todos los bots
+  botId     String?
   filename  String
   mimeType  String
   content   String
@@ -146,7 +171,7 @@ model BotKnowledge {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  bot       Bot      @relation(fields: [botId], references: [id], onDelete: Cascade)
+  bot       Bot?     @relation(fields: [botId], references: [id], onDelete: Cascade)
 
   @@index([botId])
 }
@@ -166,13 +191,13 @@ model CrmLog {
 }
 
 model BotKeyword {
-  id      String @id @default(uuid())
-  keyword String
-  botId   String
-  bot     Bot    @relation(fields: [botId], references: [id], onDelete: Cascade)
+  id        String   @id @default(uuid())
+  keyword   String
+  botId     String
+  bot       Bot    @relation(fields: [botId], references: [id], onDelete: Cascade)
 
-  @@index([botId])
   @@index([keyword])
+  @@index([botId])
 }
 
 model FlowStep {
@@ -224,14 +249,14 @@ model FlowStepMedia {
 }
 
 model IntentRoute {
-  id         String   @id @default(uuid())
-  stepId     String
-  label      String
-  samples    String[]
-  nextStepId String?
+  id          String   @id @default(uuid())
+  stepId      String
+  label       String
+  samples     String[]
+  nextStepId  String?
 
-  step       FlowStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
-  nextStep   FlowStep? @relation("IntentNextStep", fields: [nextStepId], references: [id])
+  step        FlowStep @relation(fields: [stepId], references: [id], onDelete: Cascade)
+  nextStep    FlowStep? @relation("IntentNextStep", fields: [nextStepId], references: [id])
 
   @@index([stepId])
 }
@@ -271,14 +296,19 @@ model AIConfig {
 // ═══════════════════════════════════════════════════════════
 
 model Contact {
-  id           String   @id @default(uuid())
-  orgId        String?
-  phone        String   @unique
-  name         String?
-  firstContact DateTime @default(now())
-  lastActivity DateTime @default(now())
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                String    @id @default(uuid())
+  orgId             String?
+  phone             String    @unique
+  name              String?
+  address           String?
+  locationName      String?
+  latitude          Float?
+  longitude         Float?
+  locationUpdatedAt DateTime?
+  firstContact      DateTime  @default(now())
+  lastActivity      DateTime  @default(now())
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   org                Organization?       @relation("OrgContacts", fields: [orgId], references: [id], onDelete: Cascade)
   tags         ContactTags[]
@@ -376,6 +406,10 @@ model Message {
   mediaFilename  String?
   mediaSize      Int?
   transcription  String?  // Audio transcrito por IA
+  locationName   String?
+  locationAddress String?
+  latitude       Float?
+  longitude      Float?
   variables      Json?
   timestamp      DateTime @default(now())
 
@@ -395,7 +429,7 @@ model FollowUpRule {
   orgId       String?
   botId       String
   stepId      String?
-  delayHours  Int
+  delayHours  Float
   maxAttempts Int      @default(3)
   message     String
   /// Template aprobado a enviar cuando la ventana de 24h ya cerró (opcional)
@@ -411,13 +445,13 @@ model FollowUpRule {
 }
 
 model FollowUpAttempt {
-  id             String   @id @default(uuid())
+  id             String    @id @default(uuid())
   conversationId String
   ruleId         String
   attemptNumber  Int
-  sentAt         DateTime @default(now())
-  replied        Boolean  @default(false)
-  status         String   @default("sent")
+  sentAt         DateTime  @default(now())
+  replied        Boolean   @default(false)
+  status         String    @default("sent")
 
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
@@ -499,13 +533,13 @@ model Pipeline {
 }
 
 model PipelineStage {
-  id         String   @id @default(uuid())
-  name       String
-  pipelineId String
-  order      Int      @default(0)
-  color      String   @default("#3B82F6")
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id          String   @id @default(uuid())
+  name        String
+  pipelineId  String
+  order       Int      @default(0)
+  color       String   @default("#3B82F6")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   pipeline Pipeline @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
   deals    Deal[]
@@ -651,9 +685,9 @@ model Broadcast {
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
 
-  org         Organization? @relation("OrgBroadcasts", fields: [orgId], references: [id], onDelete: Cascade)
-  template    BroadcastTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
-  recipients  BroadcastRecipient[]
+  org        Organization? @relation("OrgBroadcasts", fields: [orgId], references: [id], onDelete: Cascade)
+  template   BroadcastTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  recipients BroadcastRecipient[]
 
   @@index([orgId])
 }
@@ -927,7 +961,7 @@ model AgentTestRun {
 }
 
 model AgentTestCase {
-  id          String   @id @default(uuid())
+  id          String    @id @default(uuid())
   runId       String
   personaId   String
   personaName String
@@ -984,7 +1018,7 @@ model NpsCampaign {
   templateId  String?
   triggerType String    @default("deal_won") // "deal_won", "manual", "scheduled"
   isActive    Boolean   @default(true)
-  delayHours  Int       @default(24)
+  delayHours  Float       @default(24)
   createdAt   DateTime  @default(now())
 
   org        Organization? @relation("OrgNpsCampaigns", fields: [orgId], references: [id], onDelete: Cascade)

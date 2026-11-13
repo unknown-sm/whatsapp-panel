@@ -1,12 +1,12 @@
-﻿import axios from "axios";
+import axios from "axios";
 import FormData from "form-data";
 import prisma from "../lib/prisma";
 import { decrypt, isEncrypted } from "./crypto.service";
 
-/* Helper: get decrypted config */
-async function getDecryptedConfig() {
+/* Helper: get decrypted config. Offline bloquea envios pero conserva las claves. */
+async function getDecryptedConfig(requireOnline = true) {
   const config = await prisma.whatsappConfig.findFirst();
-  if (!config) return null;
+  if (!config || (requireOnline && config.status !== "online")) return null;
   return {
     ...config,
     accessToken: isEncrypted(config.accessToken) ? decrypt(config.accessToken) : config.accessToken,
@@ -14,14 +14,28 @@ async function getDecryptedConfig() {
   };
 }
 
+/** Un token rechazado por Meta debe reflejarse en el panel sin esperar otra prueba manual. */
+async function markOfflineIfAuthFailed(configId: string, error: any) {
+  const metaError = error?.response?.data?.error;
+  if (metaError?.code !== 190 && metaError?.type !== "OAuthException") return;
+  try {
+    await prisma.whatsappConfig.update({ where: { id: configId }, data: { status: "offline" } });
+  } catch (dbError: any) {
+    console.error("Meta: no se pudo actualizar el estado de conexion:", dbError.message);
+  }
+}
+
 export type MediaType = "image" | "video" | "document" | "audio" | "sticker";
 
 export interface IWhatsAppEngine {
   sendText(phone: string, message: string): Promise<boolean>;
+  sendImageByUrl(phone: string, imageUrl: string, caption?: string): Promise<boolean>;
   sendMediaById(phone: string, mediaId: string, type: MediaType, caption?: string, filename?: string): Promise<boolean>;
   uploadMedia(buffer: Buffer, mimeType: string, filename: string): Promise<string | null>;
   sendMedia(phone: string, buffer: Buffer, mimeType: string, type: MediaType, caption?: string, filename?: string): Promise<boolean>;
   getStatus(): Promise<{ status: string; lastPing: string | null; configured: boolean }>;
+  /** "escribiendo..." en el chat del cliente. Requiere el wamid del mensaje entrante. */
+  sendTyping(inboundMessageId: string): Promise<boolean>;
 }
 
 export function resolveEngine(): IWhatsAppEngine {
@@ -49,6 +63,28 @@ class MetaEngine implements IWhatsAppEngine {
       return true;
     } catch (error: any) {
       console.error("Meta send error:", error.response?.data || error.message);
+      await markOfflineIfAuthFailed(config.id, error);
+      return false;
+    }
+  }
+
+  async sendTyping(inboundMessageId: string): Promise<boolean> {
+    const config = await getDecryptedConfig();
+    if (!config) return false;
+    try {
+      const url = `https://graph.facebook.com/v21.0/${config.phoneNumberId}/messages`;
+      await axios.post(url, {
+        messaging_product: "whatsapp",
+        status: "read",
+        message_id: inboundMessageId,
+        typing_indicator: { type: "text" },
+      }, {
+        headers: { Authorization: `Bearer ${config.accessToken}`, "Content-Type": "application/json" },
+      });
+      return true;
+    } catch (error: any) {
+      console.error("Meta typing error:", error.response?.data || error.message);
+      await markOfflineIfAuthFailed(config.id, error);
       return false;
     }
   }
@@ -76,7 +112,28 @@ class MetaEngine implements IWhatsAppEngine {
       return res.data?.id || null;
     } catch (err: any) {
       console.error("Meta uploadMedia error:", err.response?.data || err.message);
+      await markOfflineIfAuthFailed(config.id, err);
       return null;
+    }
+  }
+
+  async sendImageByUrl(phone: string, imageUrl: string, caption?: string): Promise<boolean> {
+    const config = await getDecryptedConfig();
+    if (!config) return false;
+    try {
+      await axios.post(`https://graph.facebook.com/v21.0/${config.phoneNumberId}/messages`, {
+        messaging_product: "whatsapp",
+        to: phone,
+        type: "image",
+        image: { link: imageUrl, ...(caption ? { caption } : {}) },
+      }, {
+        headers: { Authorization: `Bearer ${config.accessToken}`, "Content-Type": "application/json" },
+      });
+      return true;
+    } catch (err: any) {
+      console.error("Meta sendImageByUrl error:", err.response?.data || err.message);
+      await markOfflineIfAuthFailed(config.id, err);
+      return false;
     }
   }
 
@@ -100,6 +157,7 @@ class MetaEngine implements IWhatsAppEngine {
       return true;
     } catch (err: any) {
       console.error("Meta sendMediaById error:", err.response?.data || err.message);
+      await markOfflineIfAuthFailed(config.id, err);
       return false;
     }
   }
@@ -111,7 +169,7 @@ class MetaEngine implements IWhatsAppEngine {
   }
 
   async getStatus() {
-    const config = await getDecryptedConfig();
+    const config = await getDecryptedConfig(false);
     return { status: config?.status || "offline", lastPing: config?.lastPing?.toISOString() || null, configured: !!config?.phoneNumberId };
   }
 }

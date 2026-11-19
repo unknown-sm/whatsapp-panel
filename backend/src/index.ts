@@ -530,17 +530,17 @@ async function runWebhookWorker() {
     webhookWorkerRunning = false;
   }
 }
-setInterval(runWebhookWorker, 10 * 1000);
+const webhookInterval = setInterval(runWebhookWorker, 10 * 1000);
 runWebhookWorker();
 
 // Follow-up cron job (every 5 minutes)
-setInterval(checkFollowUps, 5 * 60 * 1000);
+const followUpInterval = setInterval(checkFollowUps, 5 * 60 * 1000);
 
 // Broadcast cron job (every minute)
-setInterval(checkScheduledBroadcasts, 60 * 1000);
+const broadcastInterval = setInterval(checkScheduledBroadcasts, 60 * 1000);
 
 // Reports cron job (every hour, generates daily report at 8am)
-setInterval(async () => {
+const reportsInterval = setInterval(async () => {
   const now = new Date();
   if (now.getHours() === 8 && now.getMinutes() < 5) {
     try {
@@ -551,6 +551,33 @@ setInterval(async () => {
     }
   }
 }, 5 * 60 * 1000);
+
+function gracefulShutdown(signal: string) {
+  console.log(`[SHUTDOWN] Señal ${signal} recibida. Cerrando recursos ordenadamente...`);
+  clearInterval(webhookInterval);
+  clearInterval(followUpInterval);
+  clearInterval(broadcastInterval);
+  clearInterval(reportsInterval);
+
+  server.close(async () => {
+    console.log("[SHUTDOWN] Servidor HTTP cerrado.");
+    try {
+      await prisma.$disconnect();
+      console.log("[SHUTDOWN] Conexión a base de datos cerrada.");
+    } catch (e) {
+      console.error("[SHUTDOWN] Error desconectando base de datos:", e);
+    }
+    process.exit(0);
+  });
+
+  setTimeout(() => {
+    console.error("[SHUTDOWN] Cierre forzado por timeout.");
+    process.exit(1);
+  }, 10_000).unref();
+}
+
+process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 
 async function start() {
   // El schema de la DB se aplica en el entrypoint del contenedor (fail-closed).

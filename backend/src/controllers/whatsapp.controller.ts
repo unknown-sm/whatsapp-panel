@@ -1,6 +1,5 @@
 import { Request, Response } from "express";
 import crypto from "crypto";
-import { processIncomingMessage } from "../services/whatsapp.service";
 import * as mediaService from "../services/media.service";
 import * as metaOAuth from "../services/meta-oauth.service";
 import { encrypt, decrypt, isEncrypted } from "../services/crypto.service";

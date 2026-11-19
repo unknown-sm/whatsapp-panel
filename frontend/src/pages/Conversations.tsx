@@ -241,6 +241,8 @@ export default function Conversations() {
       ]);
       setConversations(convRes.data.conversations || []);
       setContacts(contactRes.data.contacts || []);
+    } catch (err: any) {
+      setActionError(apiError(err, "No se pudieron cargar las conversaciones."));
     } finally { setLoading(false); }
   }
 
@@ -1268,8 +1270,7 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId }: {
       await api.post(`/api/conversations/${conversationId}/media`, form, {
         headers: { "Content-Type": "multipart/form-data" },
       });
-      setPendingFile(null);
-      setCaption("");
+      clearPending();
       // Trigger a refetch of messages
       window.dispatchEvent(new Event("focus"));
     } catch (err: any) {

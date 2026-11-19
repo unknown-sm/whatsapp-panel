@@ -163,9 +163,13 @@ export async function processIncomingMessage(data: any, organizationId?: string)
       let savedMedia: { localPath: string; url: string; filename: string; size: number } | null = null;
       let transcription: string | null = null;
       if (media) {
-        savedMedia = await mediaService.saveMediaLocally(media.mediaId, media.mimeType || "application/octet-stream");
-        if (media.type === "audio" || media.type === "voice") {
-          transcription = await mediaService.transcribeAudioIfPossible(media.mediaId);
+        try {
+          savedMedia = await mediaService.saveMediaLocally(media.mediaId, media.mimeType || "application/octet-stream");
+          if (media.type === "audio" || media.type === "voice") {
+            transcription = await mediaService.transcribeAudioIfPossible(media.mediaId);
+          }
+        } catch (mediaErr) {
+          console.error(`[MEDIA] No se pudo descargar archivo ${media.mediaId}:`, mediaErr);
         }
       }
 

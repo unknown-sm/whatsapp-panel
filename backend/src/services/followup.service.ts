@@ -30,16 +30,27 @@ export async function createFollowUpRule(data: any) {
   return prisma.followUpRule.create({ data: parsed });
 }
 
-export async function updateFollowUpRule(id: string, data: any) {
+export async function updateFollowUpRule(id: string, data: any, orgId?: string) {
+  if (orgId) {
+    const existing = await prisma.followUpRule.findFirst({ where: { id, orgId }, select: { id: true } });
+    if (!existing) return null;
+  }
   return prisma.followUpRule.update({ where: { id }, data });
 }
 
-export async function deleteFollowUpRule(id: string) {
+export async function deleteFollowUpRule(id: string, orgId?: string) {
+  if (orgId) {
+    const existing = await prisma.followUpRule.findFirst({ where: { id, orgId }, select: { id: true } });
+    if (!existing) return null;
+  }
   return prisma.followUpRule.delete({ where: { id } });
 }
 
-export async function getFollowUpStats() {
-  const rules = await prisma.followUpRule.findMany({ include: { bot: true } });
+export async function getFollowUpStats(orgId?: string) {
+  const rules = await prisma.followUpRule.findMany({
+    where: orgId ? { orgId } : {},
+    include: { bot: true },
+  });
   const stats = [];
 
   for (const rule of rules) {

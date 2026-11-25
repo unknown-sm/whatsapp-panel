@@ -1,12 +1,15 @@
 import prisma from "../lib/prisma";
 
-export async function getMessagesOverTime(days: number = 30) {
+export async function getMessagesOverTime(days: number = 30, orgId?: string) {
   const startDate = new Date();
   startDate.setDate(startDate.getDate() - days);
 
   const messages = await prisma.message.groupBy({
     by: ["timestamp"],
-    where: { timestamp: { gte: startDate } },
+    where: {
+      timestamp: { gte: startDate },
+      ...(orgId ? { conversation: { orgId } } : {}),
+    },
     _count: { id: true },
   });
 
@@ -29,21 +32,21 @@ export async function getMessagesOverTime(days: number = 30) {
   return result;
 }
 
-export async function getConversationsByBot() {
+export async function getConversationsByBot(orgId?: string) {
   return prisma.conversation.groupBy({
     by: ["botId"],
     _count: { id: true },
-    where: { botId: { not: null } },
+    where: { botId: { not: null }, ...(orgId ? { orgId } : {}) },
   });
 }
 
-export async function getContactGrowth(days: number = 30) {
+export async function getContactGrowth(days: number = 30, orgId?: string) {
   const startDate = new Date();
   startDate.setDate(startDate.getDate() - days);
 
   const contacts = await prisma.contact.groupBy({
     by: ["createdAt"],
-    where: { createdAt: { gte: startDate } },
+    where: { createdAt: { gte: startDate }, ...(orgId ? { orgId } : {}) },
     _count: { id: true },
   });
 
@@ -66,12 +69,12 @@ export async function getContactGrowth(days: number = 30) {
   return result;
 }
 
-export async function getDealFunnel(pipelineId?: string) {
-  const where: any = {};
-  if (pipelineId) where.pipelineId = pipelineId;
-
+export async function getDealFunnel(pipelineId?: string, orgId?: string) {
   const stages = await prisma.pipelineStage.findMany({
-    where: pipelineId ? { pipelineId } : {},
+    where: {
+      ...(pipelineId ? { pipelineId } : {}),
+      ...(orgId ? { pipeline: { orgId } } : {}),
+    },
     include: { _count: { select: { deals: true } } },
     orderBy: { order: "asc" },
   });
@@ -83,8 +86,9 @@ export async function getDealFunnel(pipelineId?: string) {
   }));
 }
 
-export async function getTopBots(limit: number = 5) {
+export async function getTopBots(limit: number = 5, orgId?: string) {
   const bots = await prisma.bot.findMany({
+    where: orgId ? { orgId } : {},
     include: {
       _count: {
         select: { conversations: true, keywords: true },
@@ -116,7 +120,7 @@ export async function getOverviewStats(orgId?: string) {
   ] = await Promise.all([
     prisma.contact.count({ where: whereOrg }),
     prisma.conversation.count({ where: whereOrg }),
-    prisma.message.count(),
+    prisma.message.count({ where: orgId ? { conversation: { orgId } } : {} }),
     prisma.deal.count({ where: whereOrg }),
     prisma.deal.count({ where: { ...whereOrg, status: "WON" } }),
     prisma.deal.aggregate({ _sum: { value: true }, where: whereOrg }),
@@ -136,12 +140,12 @@ export async function getOverviewStats(orgId?: string) {
 }
 
 /* Revenue by ad source */
-export async function getRevenueBySource(days: number = 90) {
+export async function getRevenueBySource(days: number = 90, orgId?: string) {
   const startDate = new Date();
   startDate.setDate(startDate.getDate() - days);
 
   const attributions = await prisma.adAttribution.findMany({
-    where: { conversionAt: { gte: startDate } },
+    where: { conversionAt: { gte: startDate }, ...(orgId ? { orgId } : {}) },
   });
 
   const bySource: Record<string, { leads: number; conversions: number; revenue: number }> = {};
@@ -165,25 +169,29 @@ export async function getRevenueBySource(days: number = 90) {
 }
 
 /* Agent performance */
-export async function getAgentPerformance(days: number = 30) {
+export async function getAgentPerformance(days: number = 30, orgId?: string) {
   const startDate = new Date();
   startDate.setDate(startDate.getDate() - days);
 
   const agents = await prisma.user.findMany({
-    where: { role: "AGENT", isActive: true },
+    where: {
+      role: "AGENT",
+      isActive: true,
+      ...(orgId ? { memberships: { some: { orgId } } } : {}),
+    },
     select: { id: true, name: true, email: true },
   });
 
   const results = [];
   for (const agent of agents) {
     const [assignedDeals, wonDeals, totalResponses] = await Promise.all([
-      prisma.deal.count({ where: { assignedToId: agent.id } }),
-      prisma.deal.count({ where: { assignedToId: agent.id, status: "WON" } }),
+      prisma.deal.count({ where: { assignedToId: agent.id, ...(orgId ? { orgId } : {}) } }),
+      prisma.deal.count({ where: { assignedToId: agent.id, status: "WON", ...(orgId ? { orgId } : {}) } }),
       prisma.message.count({
         where: {
           direction: "outbound",
           timestamp: { gte: startDate },
-          conversation: { assignedAgentId: agent.id },
+          conversation: { assignedAgentId: agent.id, ...(orgId ? { orgId } : {}) },
         },
       }),
     ]);
@@ -202,13 +210,13 @@ export async function getAgentPerformance(days: number = 30) {
 }
 
 /* Simple revenue forecast (linear projection) */
-export async function getForecast(months: number = 3) {
+export async function getForecast(months: number = 3, orgId?: string) {
   const startDate = new Date();
   startDate.setMonth(startDate.getMonth() - months);
 
   // Get monthly revenue for past months
   const deals = await prisma.deal.findMany({
-    where: { status: "WON", updatedAt: { gte: startDate } },
+    where: { status: "WON", updatedAt: { gte: startDate }, ...(orgId ? { orgId } : {}) },
     select: { value: true, updatedAt: true },
   });
 

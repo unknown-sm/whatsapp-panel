@@ -54,6 +54,15 @@ export async function login(req: Request, res: Response) {
 
 export async function register(req: Request, res: Response) {
   try {
+    const registrationAllowed =
+      process.env.ALLOW_REGISTRATION === "true" ||
+      (process.env.NODE_ENV !== "production" && process.env.ALLOW_REGISTRATION !== "false");
+    if (!registrationAllowed) {
+      return res.status(403).json({
+        error: "El registro publico esta deshabilitado. Solicita acceso al administrador.",
+      });
+    }
+
     const { email, password, name, orgName, orgSlug } = registerSchema.parse(req.body);
 
     const existing = await prisma.user.findUnique({ where: { email } });

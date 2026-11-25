@@ -1,14 +1,13 @@
 import { Request, Response } from "express";
 import * as followupService from "../services/followup.service";
+import { requireOrgId } from "../lib/tenant";
 import { z } from "zod";
-
-function getOrgId(req: Request): string | undefined {
-  return (req as any).user?.orgId;
-}
 
 export async function listRules(req: Request, res: Response) {
   try {
-    const rules = await followupService.getFollowUpRules(req.query.botId as string, getOrgId(req));
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const rules = await followupService.getFollowUpRules(req.query.botId as string, orgId);
     res.json({ rules });
   } catch {
     res.status(500).json({ error: "Error al obtener reglas" });
@@ -17,7 +16,9 @@ export async function listRules(req: Request, res: Response) {
 
 export async function createRule(req: Request, res: Response) {
   try {
-    const data = { ...req.body, orgId: getOrgId(req) };
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const data = { ...req.body, orgId };
     const rule = await followupService.createFollowUpRule(data);
     res.status(201).json({ rule });
   } catch (error) {
@@ -28,7 +29,10 @@ export async function createRule(req: Request, res: Response) {
 
 export async function updateRule(req: Request, res: Response) {
   try {
-    const rule = await followupService.updateFollowUpRule(req.params.id, req.body);
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const rule = await followupService.updateFollowUpRule(req.params.id, req.body, orgId);
+    if (!rule) return res.status(404).json({ error: "Regla no encontrada" });
     res.json({ rule });
   } catch {
     res.status(500).json({ error: "Error al actualizar regla" });
@@ -37,7 +41,10 @@ export async function updateRule(req: Request, res: Response) {
 
 export async function deleteRule(req: Request, res: Response) {
   try {
-    await followupService.deleteFollowUpRule(req.params.id);
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const deleted = await followupService.deleteFollowUpRule(req.params.id, orgId);
+    if (!deleted) return res.status(404).json({ error: "Regla no encontrada" });
     res.json({ message: "Regla eliminada" });
   } catch {
     res.status(500).json({ error: "Error al eliminar regla" });
@@ -46,7 +53,9 @@ export async function deleteRule(req: Request, res: Response) {
 
 export async function getStats(req: Request, res: Response) {
   try {
-    const stats = await followupService.getFollowUpStats();
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const stats = await followupService.getFollowUpStats(orgId);
     res.json({ stats });
   } catch {
     res.status(500).json({ error: "Error al obtener estadisticas" });
@@ -57,7 +66,9 @@ export async function getStats(req: Request, res: Response) {
 // explicado en terminos de las politicas de Meta.
 export async function preview(req: Request, res: Response) {
   try {
-    const result = await followupService.previewFollowUps(getOrgId(req));
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const result = await followupService.previewFollowUps(orgId);
     res.json(result);
   } catch (error) {
     console.error("Follow-up preview error:", error);

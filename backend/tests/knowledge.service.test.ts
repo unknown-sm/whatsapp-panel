@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildWebKnowledge } from "../src/services/knowledge.service";
+import { assertSafePublicUrl, buildWebKnowledge } from "../src/services/knowledge.service";
 
 test("la importación web conserva origen, texto e imágenes públicas de producto", () => {
   const result = buildWebKnowledge(`
@@ -50,4 +50,24 @@ test("un JSON-LD inválido no impide conservar las imágenes públicas", () => {
 
   assert.doesNotMatch(result, /IMAGEN_PRODUCTO:/);
   assert.match(result, /- https:\/\/seiva\.com\.py\/combo\.jpg/);
+});
+
+test("assertSafePublicUrl bloquea direcciones internas, localhost y metadata", async () => {
+  const blocked = [
+    "http://localhost:4000/api/health",
+    "http://127.0.0.1/admin",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://10.0.0.5:5432/",
+    "http://192.168.1.1/",
+    "http://[::1]:4000/",
+    "file:///etc/passwd",
+  ];
+  for (const url of blocked) {
+    await assert.rejects(() => assertSafePublicUrl(url));
+  }
+  await assert.rejects(() =>
+    assertSafePublicUrl("https://interno.ejemplo.com", async () => [{ address: "10.0.0.12" }]),
+  );
+  const valid = await assertSafePublicUrl("https://seiva.com.py/catalogo", async () => [{ address: "104.21.10.20" }]);
+  assert.equal(valid.hostname, "seiva.com.py");
 });

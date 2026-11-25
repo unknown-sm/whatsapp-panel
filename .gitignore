@@ -41,3 +41,13 @@ graphify-out/
 # Backups de base de datos (deploy-vps.sh)
 backups/
 *.sql
+
+# Artefactos locales de diagnostico, validacion y despliegue (pueden contener secretos)
+.dokploy-*.json
+.prod-*.json
+.analysis/
+.validation/
+.dsh-acl-recovery/
+.worktrees/
+.crm-funciones.png
+funciones-referencia.png

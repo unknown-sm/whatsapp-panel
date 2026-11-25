@@ -99,7 +99,9 @@ export async function webhookIncoming(req: Request, res: Response) {
 }
 
 export async function getStatus(req: Request, res: Response) {
-  const config = await prisma.whatsappConfig.findFirst();
+  const orgId = (req as any).user?.orgId as string | undefined;
+  if (!orgId) return res.status(400).json({ error: "Usuario sin organización" });
+  const config = await prisma.whatsappConfig.findFirst({ where: { orgId } });
   res.json({
     status: config?.status || "offline",
     lastPing: config?.lastPing,
@@ -116,7 +118,9 @@ export async function getStatus(req: Request, res: Response) {
 }
 
 export async function testConnection(req: Request, res: Response) {
-  const config = await prisma.whatsappConfig.findFirst();
+  const orgId = (req as any).user?.orgId as string | undefined;
+  if (!orgId) return res.status(400).json({ error: "Usuario sin organización" });
+  const config = await prisma.whatsappConfig.findFirst({ where: { orgId } });
   if (!config) {
     return res.status(400).json({ error: "WhatsApp no configurado" });
   }
@@ -127,7 +131,8 @@ export async function testConnection(req: Request, res: Response) {
     // Pedimos is_on_biz_app + platform_type: si el token o la version de la Graph API
     // no los soportan, getPhoneNumberDetails reintenta sin ellos y devuelve coexistence=false.
     const details = await metaOAuth.getPhoneNumberDetails(config.phoneNumberId, accessToken);
-    await prisma.whatsappConfig.updateMany({
+    await prisma.whatsappConfig.update({
+      where: { id: config.id },
       data: {
         status: "online",
         lastPing: new Date(),
@@ -152,7 +157,7 @@ export async function testConnection(req: Request, res: Response) {
       platformType: details.platformType,
     });
   } catch (err: any) {
-    await prisma.whatsappConfig.updateMany({ data: { status: "offline" } });
+    await prisma.whatsappConfig.update({ where: { id: config.id }, data: { status: "offline" } });
     // Devolver el motivo real: sin esto solo se ve "No se pudo conectar" y no se
     // puede distinguir token vencido de phoneNumberId malo o de un bloqueo de red.
     const metaError = err.response?.data?.error;

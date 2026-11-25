@@ -1,7 +1,66 @@
 import prisma from "../lib/prisma";
 import path from "path";
 import fs from "fs/promises";
+import dns from "dns/promises";
+import net from "net";
 import pdfParse from "pdf-parse";
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const normalized = ip.toLowerCase().startsWith("::ffff:") ? ip.slice(7) : ip;
+  if (net.isIPv4(normalized)) {
+    const [a, b] = normalized.split(".").map(Number);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true; // link-local / cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    if (a >= 224) return true; // multicast / reserved
+    return false;
+  }
+  if (net.isIPv6(normalized)) {
+    const clean = normalized.split("%")[0];
+    if (clean === "::" || clean === "::1") return true;
+    if (clean.startsWith("fc") || clean.startsWith("fd")) return true; // ULA
+    if (clean.startsWith("fe8") || clean.startsWith("fe9") || clean.startsWith("fea") || clean.startsWith("feb")) {
+      return true; // link-local
+    }
+    return false;
+  }
+  return true;
+}
+
+/** Valida que la URL sea pública (anti-SSRF contra red interna y metadata). */
+export async function assertSafePublicUrl(
+  rawUrl: string,
+  lookup: (host: string) => Promise<{ address: string }[]> = (host) => dns.lookup(host, { all: true }),
+): Promise<URL> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.startsWith("http") ? rawUrl : `https://${rawUrl}`);
+  } catch {
+    throw new Error("URL invalida");
+  }
+  if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("URL invalida");
+
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) {
+    throw new Error("URL interna no permitida");
+  }
+  if (net.isIP(host)) {
+    if (isPrivateOrReservedIp(host)) throw new Error("IP privada o reservada no permitida");
+    return parsed;
+  }
+  let records: { address: string }[];
+  try {
+    records = await lookup(host);
+  } catch {
+    throw new Error("No se pudo resolver el dominio de la URL");
+  }
+  if (!records.length || records.some((r) => isPrivateOrReservedIp(r.address))) {
+    throw new Error("URL resuelve a una direccion privada no permitida");
+  }
+  return parsed;
+}
 
 // botId null = conocimiento global (todos los bots lo comparten)
 
@@ -28,19 +87,26 @@ export async function addKnowledge(botId: string | null, file: Express.Multer.Fi
 
 /** Importa una pagina web como conocimiento: baja el HTML y extrae el texto. */
 export async function addKnowledgeFromUrl(botId: string | null, url: string) {
-  let parsed: URL;
-  try {
-    parsed = new URL(url.startsWith("http") ? url : `https://${url}`);
-  } catch {
-    throw new Error("URL invalida");
-  }
-  if (!["http:", "https:"].includes(parsed.protocol)) throw new Error("URL invalida");
+  let currentUrl = await assertSafePublicUrl(url);
+  let res: globalThis.Response | null = null;
 
-  const res = await fetch(parsed.toString(), {
-    headers: { "User-Agent": "Mozilla/5.0 (compatible; SeivaCRM-Bot/1.0)" },
-    signal: AbortSignal.timeout(20000),
-  });
-  if (!res.ok) throw new Error(`La pagina respondio ${res.status}`);
+  for (let hop = 0; hop < 4; hop++) {
+    res = await fetch(currentUrl.toString(), {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; SeivaCRM-Bot/1.0)" },
+      redirect: "manual",
+      signal: AbortSignal.timeout(20000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) break;
+      currentUrl = await assertSafePublicUrl(new URL(location, currentUrl).toString());
+      continue;
+    }
+    break;
+  }
+
+  if (!res || !res.ok) throw new Error(`La pagina respondio ${res?.status ?? "error"}`);
+  const parsed = currentUrl;
   const html = await res.text();
   const content = buildWebKnowledge(html, parsed);
 

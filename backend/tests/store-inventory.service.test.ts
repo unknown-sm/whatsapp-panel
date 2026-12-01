@@ -1,0 +1,109 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  formatMatchingInventory,
+  getLiveInventoryContext,
+  resetStoreInventoryCacheForTests,
+  type StoreProduct,
+} from "../src/services/store-inventory.service";
+
+const SAMPLE_PRODUCTS: StoreProduct[] = [
+  {
+    id: 48,
+    nombre: "Berberina 120 capsulas 500mg UE",
+    precio: 85000,
+    stock: 5,
+    activo: true,
+    categoria: "Suplementos",
+  },
+  {
+    id: 232,
+    nombre: "Berberina 60 capsulas 500mg NT",
+    precio: 100000,
+    stock: 0,
+    activo: true,
+    categoria: "Suplementos",
+  },
+  {
+    id: 103,
+    nombre: "Berberina 60 capsulas 500mg UE",
+    precio: 60000,
+    stock: 0,
+    activo: true,
+    categoria: "Suplementos",
+  },
+  {
+    id: 99,
+    nombre: "Magnesio Bisglicinato 90 capsulas",
+    precio: 120000,
+    stock: 12,
+    activo: true,
+    categoria: "Minerales",
+  },
+];
+
+describe("store-inventory.service", () => {
+  it("detecta productos relevantes tolerando typos como 'bnerberina' y prioriza stock real", () => {
+    const context = formatMatchingInventory(SAMPLE_PRODUCTS, [
+      { role: "user", content: "hola tienes bnerberina ?" },
+    ]);
+
+    assert.match(context, /Inventario en tiempo real de la tienda/);
+    assert.match(context, /Berberina 120 capsulas 500mg UE.*85\.000 Gs\..*DISPONIBLE \(stock: 5\)/);
+    assert.match(context, /Berberina 60 capsulas 500mg NT.*100\.000 Gs\..*AGOTADO \(stock: 0\)/);
+    assert.match(context, /Berberina 60 capsulas 500mg UE.*60\.000 Gs\..*AGOTADO \(stock: 0\)/);
+    assert.doesNotMatch(context, /Magnesio Bisglicinato/);
+  });
+
+  it("retorna vacio cuando STORE_API_URL no esta configurada", async () => {
+    resetStoreInventoryCacheForTests();
+    const result = await getLiveInventoryContext(
+      [{ role: "user", content: "hola tienes berberina?" }],
+      "",
+    );
+    assert.equal(result, "");
+  });
+
+  it("cachea la respuesta de la tienda y hace fallback silencioso ante errores", async () => {
+    resetStoreInventoryCacheForTests();
+    let calls = 0;
+    const mockFetch: typeof fetch = async () => {
+      calls += 1;
+      return new Response(JSON.stringify(SAMPLE_PRODUCTS), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+
+    const opts = {
+      fetchImpl: mockFetch,
+      validateUrl: async (u: string) => new URL(u),
+    };
+
+    const first = await getLiveInventoryContext(
+      [{ role: "user", content: "tienes berberina?" }],
+      "https://seiva.com.py",
+      opts,
+    );
+    const second = await getLiveInventoryContext(
+      [{ role: "user", content: "precio de magnesio" }],
+      "https://seiva.com.py",
+      opts,
+    );
+
+    assert.equal(calls, 1);
+    assert.match(first, /Berberina 120 capsulas 500mg UE/);
+    assert.match(second, /Magnesio Bisglicinato/);
+
+    resetStoreInventoryCacheForTests();
+    const failing = await getLiveInventoryContext(
+      [{ role: "user", content: "tienes berberina?" }],
+      "https://seiva.com.py",
+      {
+        fetchImpl: async () => new Response("error", { status: 503 }),
+        validateUrl: async (u: string) => new URL(u),
+      },
+    );
+    assert.equal(failing, "");
+  });
+});

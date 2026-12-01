@@ -3,6 +3,7 @@ import { z } from "zod";
 import OpenAI from "openai";
 import { Anthropic } from "@anthropic-ai/sdk";
 import { getKnowledgeContent } from "./knowledge.service";
+import { getLiveInventoryContext } from "./store-inventory.service";
 import { encrypt, decrypt, isEncrypted } from "./crypto.service";
 
 const NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
@@ -90,7 +91,10 @@ export async function generateResponse(
   const maxTokens = options?.maxTokens || 1024;
 
   if (options?.botId) {
-    const knowledge = options.knowledge ?? await getKnowledgeContent(options.botId);
+    const [knowledge, liveInventory] = await Promise.all([
+      options.knowledge !== undefined ? Promise.resolve(options.knowledge) : getKnowledgeContent(options.botId),
+      getLiveInventoryContext(messages),
+    ]);
     if (knowledge) {
       systemPrompt += `\n\n## Conocimiento del negocio\n${knowledge}`;
       systemPrompt += `\n\n## Reglas para productos e imágenes
@@ -99,6 +103,9 @@ export async function generateResponse(
 - Nunca envíes más de una imagen en una respuesta y nunca inventes URLs ni uses la imagen de otro producto.
 - Si el cliente pide varios productos, muchas opciones, comparar, ver más o el catálogo, NO incluyas [[IMAGEN:...]]. Resume brevemente e invítalo a ver todas las fotos en PAGINA_ORIGEN.
 - El marcador [[IMAGEN:...]] es interno: no lo expliques al cliente.`;
+    }
+    if (liveInventory) {
+      systemPrompt += `\n\n${liveInventory}`;
     }
   }
 

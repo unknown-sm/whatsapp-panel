@@ -87,7 +87,10 @@ export async function generateResponse(
   if (!config) throw new Error("AI config not found");
   config = { ...config, apiKey: resolveApiKey(config.apiKey) };
 
-  let systemPrompt = options?.systemPrompt || "";
+  const messageSystemPrompts = messages
+    .filter((m) => m.role === "system" && m.content?.trim())
+    .map((m) => m.content.trim());
+  let systemPrompt = [options?.systemPrompt?.trim(), ...messageSystemPrompts].filter(Boolean).join("\n\n");
   const maxTokens = options?.maxTokens || 1024;
 
   if (options?.botId) {

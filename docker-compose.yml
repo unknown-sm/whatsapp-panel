@@ -41,6 +41,10 @@ services:
       META_REDIRECT_URI: ${META_REDIRECT_URI:-}
       # Orígenes permitidos para CORS (separados por comas). Ej: https://crm.seiva.com.py
       CORS_ORIGINS: ${CORS_ORIGINS:-https://crm.seiva.com.py}
+      # Registro publico de cuentas ADMIN (deshabilitado en produccion por defecto)
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+      # URL base de la tienda para stock/precios en tiempo real (ej: https://seiva.com.py)
+      STORE_API_URL: ${STORE_API_URL:-}
     depends_on:
       whatsapp-db:
         condition: service_healthy

@@ -18,7 +18,7 @@ function normalize(text: string): string {
 }
 
 function productMediaFromKnowledge(knowledge: string): ProductMedia[] {
-  const pattern = /^PRODUCTO:[ \t]*(.+?)[ \t]*\r?\nFICHA_PRODUCTO:[ \t]*(\S+)[ \t]*\r?\nIMAGEN_PRODUCTO:[ \t]*(\S+)[ \t]*$/gm;
+  const pattern = /^[ \t]*PRODUCTO:[ \t]*(.+?)[ \t]*\r?\n[ \t]*FICHA_PRODUCTO:[ \t]*(\S+)[ \t]*\r?\n[ \t]*IMAGEN_PRODUCTO:[ \t]*(\S+)[ \t]*$/gm;
   return [...knowledge.matchAll(pattern)].map((match) => ({
     name: match[1], pageUrl: match[2], imageUrl: match[3],
   }));
@@ -76,8 +76,11 @@ export function prepareBotResponse(
   const candidate = directives[0]?.[1] || null;
   const knownImage = candidate && knowledge.includes(candidate) ? candidate : null;
   const products = productMediaFromKnowledge(knowledge);
+  const lastAssistant = [...history].reverse().find((message) => message.role === "assistant");
   const selectedProduct = productFromNumberedList(userMessage, history, products)
-    || (VISUAL_REQUEST.test(userMessage) ? bestProductMatch(userMessage, products) : null);
+    || (VISUAL_REQUEST.test(userMessage)
+      ? (bestProductMatch(userMessage, products) || (lastAssistant ? bestProductMatch(lastAssistant.content, products) : null))
+      : null);
   const catalogUrl = knowledge.match(/^PAGINA_ORIGEN:\s*(https?:\/\/\S+)\s*$/m)?.[1] || null;
 
   let text = response.replace(IMAGE_DIRECTIVE, "").replace(/\n{3,}/g, "\n\n").trim();

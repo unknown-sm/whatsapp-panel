@@ -12,6 +12,7 @@ import * as mediaService from "./media.service";
 import * as locationService from "./location.service";
 import * as npsService from "./nps.service";
 import { getKnowledgeContent } from "./knowledge.service";
+import { getLiveInventoryContext } from "./store-inventory.service";
 import { prepareBotResponse } from "./bot-response.service";
 import { MessageBatcher } from "./message-batcher.service";
 
@@ -313,9 +314,26 @@ async function processBotFlow(conversation: any, userMessage: string) {
   if (!bot || bot.flowSteps.length === 0) return;
 
   const contextVars = (conversation.contextVars as any) || {};
-  const currentStepIndex = contextVars.currentStepIndex || 0;
+  let currentStepIndex = contextVars.currentStepIndex || 0;
 
   if (currentStepIndex >= bot.flowSteps.length) return;
+
+  // Si el primer paso es un saludo fijo TEXT y el cliente ya arranco con una
+  // consulta concreta (no solo "hola"), pasamos directo al AI_AGENT siguiente
+  // para no obligarlo a preguntar dos veces.
+  const isPureGreeting = /^(hola|buenas|buen d[ií]a|buenas tardes|buenas noches|hey|hi|hello|que tal|como estas)[!.?\s]*$/i.test(
+    (userMessage || "").trim(),
+  );
+  if (
+    currentStepIndex === 0 &&
+    bot.flowSteps[0]?.stepType === "TEXT" &&
+    bot.flowSteps[1]?.stepType === "AI_AGENT" &&
+    userMessage?.trim() &&
+    !isPureGreeting
+  ) {
+    currentStepIndex = 1;
+    contextVars.currentStepIndex = 1;
+  }
 
   const step = bot.flowSteps[currentStepIndex];
 
@@ -403,17 +421,27 @@ async function processBotFlow(conversation: any, userMessage: string) {
         aiMessages.push({ role: "user", content: userMessage.trim() });
       }
 
-      const knowledge = await getKnowledgeContent(bot.id);
+      const [knowledge, liveInventory] = await Promise.all([
+        getKnowledgeContent(bot.id),
+        getLiveInventoryContext(aiMessages),
+      ]);
+      const combinedKnowledge = [knowledge, liveInventory].filter(Boolean).join("\n\n");
       const response = await generateResponse(configId, aiMessages, { botId: bot.id, knowledge });
       if (response) {
         const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
         if (contact) {
-          const prepared = prepareBotResponse(response, userMessage, knowledge, aiMessages);
-          const sent = prepared.imageUrl
-            ? await engine.sendImageByUrl(contact.phone, prepared.imageUrl, prepared.text || undefined)
-            : prepared.text
-              ? await engine.sendText(contact.phone, prepared.text)
-              : false;
+          const prepared = prepareBotResponse(response, userMessage, combinedKnowledge, aiMessages);
+          let sent = false;
+          let sentMediaUrl: string | null = prepared.imageUrl;
+          if (prepared.imageUrl) {
+            sent = await engine.sendImageByUrl(contact.phone, prepared.imageUrl, prepared.text || undefined);
+            if (!sent && prepared.text) {
+              sent = await engine.sendText(contact.phone, prepared.text);
+              if (sent) sentMediaUrl = null;
+            }
+          } else if (prepared.text) {
+            sent = await engine.sendText(contact.phone, prepared.text);
+          }
           if (!sent) {
             console.error(`[BOT] Meta rechazó el envío; no se guardará como enviado ni se avanzará el flujo (conversación ${conversation.id})`);
             return;
@@ -423,9 +451,9 @@ async function processBotFlow(conversation: any, userMessage: string) {
             data: {
               conversationId: conversation.id,
               direction: "outbound",
-              type: prepared.imageUrl ? "image" : "text",
+              type: sentMediaUrl ? "image" : "text",
               content: prepared.text || "[image]",
-              mediaUrl: prepared.imageUrl,
+              mediaUrl: sentMediaUrl,
             },
           });
           getIo().emit("message:new", { ...message, timestamp: message.timestamp.toISOString() });

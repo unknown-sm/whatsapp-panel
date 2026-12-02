@@ -12,6 +12,7 @@ export interface StoreProduct {
   categoria?: string | null;
   subcategoria?: string | null;
   slug?: string | null;
+  imagen?: string | null;
 }
 
 const CACHE_TTL_MS = 30_000;
@@ -137,6 +138,7 @@ export async function fetchStoreProducts(
 export function formatMatchingInventory(
   products: StoreProduct[],
   messages: { role: string; content: string }[],
+  baseUrl?: string,
 ): string {
   const terms = extractSearchTerms(messages);
   if (!terms.length || !products.length) return "";
@@ -161,16 +163,32 @@ export function formatMatchingInventory(
       b.product.id - a.product.id,
   );
 
+  const cleanBase = baseUrl?.replace(/\/+$/, "") || "";
   const lines = scored.slice(0, MAX_MATCHED_PRODUCTS).map(({ product: p }) => {
     const stock = Number(p.stock ?? 0);
-    const status = stock > 0 ? `DISPONIBLE (stock: ${stock})` : "AGOTADO (stock: 0)";
-    return `- ${p.nombre} | Precio: ${formatPriceGs(p.precio)} | Estado: ${status}`;
+    const status = stock > 0 ? "DISPONIBLE" : "AGOTADO";
+    const parts = [`- ${p.nombre} | Precio: ${formatPriceGs(p.precio)} | Estado: ${status}`];
+    if (cleanBase) {
+      parts.push(`  PRODUCTO: ${p.nombre}`);
+      parts.push(`  FICHA_PRODUCTO: ${cleanBase}/producto/${p.slug || p.id}`);
+      const img = p.imagen?.trim();
+      if (img) {
+        const imageUrl = /^https?:\/\//i.test(img)
+          ? img
+          : img.startsWith("/")
+            ? `${cleanBase}${img}`
+            : `${cleanBase}/img/productos/${img}`;
+        parts.push(`  IMAGEN_PRODUCTO: ${imageUrl}`);
+      }
+    }
+    return parts.join("\n");
   });
 
   return [
     "## Inventario en tiempo real de la tienda (FUENTE DE VERDAD)",
     "Usa EXCLUSIVAMENTE estos datos de stock y precio para los productos listados aquí. Tienen prioridad absoluta sobre cualquier conocimiento o documento previo.",
-    "Si un producto figura como AGOTADO (stock: 0), di claramente que está agotado o sin stock; nunca lo ofrezcas como disponible.",
+    "Indica si está disponible o agotado, pero NO menciones al cliente la cantidad exacta de unidades en stock.",
+    "Si un producto figura como AGOTADO, di claramente que está agotado o sin stock; nunca lo ofrezcas como disponible.",
     ...lines,
   ].join("\n");
 }
@@ -183,7 +201,8 @@ export async function getLiveInventoryContext(
   if (!storeUrl?.trim()) return "";
   try {
     const products = await fetchStoreProducts(storeUrl, options);
-    return formatMatchingInventory(products, messages);
+    const cleanBase = storeUrl.trim().replace(/\/+$/, "");
+    return formatMatchingInventory(products, messages, cleanBase);
   } catch (err) {
     console.warn("[STORE_INVENTORY] No se pudo consultar stock en vivo:", (err as Error).message);
     return "";

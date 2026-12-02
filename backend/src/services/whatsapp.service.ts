@@ -372,11 +372,18 @@ async function processBotFlow(conversation: any, userMessage: string) {
         configId = defaultConfig.id;
       }
 
-      const messages = await prisma.message.findMany({
-        where: { conversationId: conversation.id },
-        orderBy: { timestamp: "asc" },
+      // Si se reinicio la memoria (boton/comando /reset), la IA solo ve lo
+      // posterior al corte. El historial visible del CRM no se toca.
+      const resetAt = contextVars.memoryResetAt ? new Date(contextVars.memoryResetAt) : null;
+      const recentMessages = await prisma.message.findMany({
+        where: {
+          conversationId: conversation.id,
+          ...(resetAt ? { timestamp: { gt: resetAt } } : {}),
+        },
+        orderBy: { timestamp: "desc" },
         take: 50,
       });
+      const messages = recentMessages.reverse();
 
       const aiMessages: { role: string; content: string }[] = [];
 
@@ -385,15 +392,15 @@ async function processBotFlow(conversation: any, userMessage: string) {
         aiMessages.push({ role: "system", content: systemPrompt });
       }
 
-      // Si se reinicio la memoria (boton/comando /reset), la IA solo ve lo
-      // posterior al corte. El historial visible del CRM no se toca.
-      const resetAt = contextVars.memoryResetAt ? new Date(contextVars.memoryResetAt) : null;
       for (const msg of messages) {
-        if (resetAt && msg.timestamp <= resetAt) continue;
         aiMessages.push({
           role: msg.direction === "inbound" ? "user" : "assistant",
           content: msg.content,
         });
+      }
+
+      if (userMessage?.trim() && !aiMessages.some((m) => m.role === "user")) {
+        aiMessages.push({ role: "user", content: userMessage.trim() });
       }
 
       const knowledge = await getKnowledgeContent(bot.id);

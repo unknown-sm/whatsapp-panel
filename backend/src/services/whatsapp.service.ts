@@ -13,6 +13,7 @@ import * as locationService from "./location.service";
 import * as npsService from "./nps.service";
 import { getKnowledgeContent } from "./knowledge.service";
 import { getLiveInventoryContext } from "./store-inventory.service";
+import { getPlaybookPromptForContact } from "./playbook.service";
 import { prepareBotResponse } from "./bot-response.service";
 import { MessageBatcher } from "./message-batcher.service";
 
@@ -421,12 +422,17 @@ async function processBotFlow(conversation: any, userMessage: string) {
         aiMessages.push({ role: "user", content: userMessage.trim() });
       }
 
-      const [knowledge, liveInventory] = await Promise.all([
+      const [knowledge, liveInventory, playbookPrompt] = await Promise.all([
         getKnowledgeContent(bot.id),
         getLiveInventoryContext(aiMessages),
+        getPlaybookPromptForContact(conversation.contactId).catch(() => ""),
       ]);
       const combinedKnowledge = [knowledge, liveInventory].filter(Boolean).join("\n\n");
-      const response = await generateResponse(configId, aiMessages, { botId: bot.id, knowledge });
+      const response = await generateResponse(configId, aiMessages, {
+        botId: bot.id,
+        knowledge,
+        playbookPrompt,
+      });
       if (response) {
         const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
         if (contact) {

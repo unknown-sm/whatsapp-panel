@@ -3,6 +3,7 @@ import * as pipelineService from "../services/pipeline.service";
 import { addScoreByCondition } from "../services/leadscore.service";
 import { emitN8nEvent } from "../services/n8n.service";
 import { sendPurchaseEvent, sendLeadEvent } from "../services/meta-conversions.service";
+import { markContactConversion } from "../services/playbook.service";
 import prisma from "../lib/prisma";
 
 function getOrgId(req: Request): string | undefined {
@@ -155,6 +156,7 @@ export async function moveDeal(req: Request, res: Response) {
     // Lead scoring: DEAL_WON
     if (deal.status === "WON" && deal.contactId) {
       addScoreByCondition(deal.orgId || "", deal.contactId, "DEAL_WON", `Deal ganado: ${deal.name}`).catch(() => {});
+      markContactConversion(deal.contactId, deal.value).catch(() => {});
 
       // Emitir evento a n8n: NPS, notificaciones, integraciones externas
       try {

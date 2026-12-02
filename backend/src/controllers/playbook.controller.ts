@@ -116,3 +116,20 @@ export async function completeTest(req: Request, res: Response) {
     res.status(400).json({ error: err.message });
   }
 }
+
+export async function markConversion(req: Request, res: Response) {
+  try {
+    const { contactId, value } = req.body || {};
+    if (!contactId || typeof contactId !== "string") {
+      return res.status(400).json({ error: "contactId requerido" });
+    }
+    const parsedValue = value !== undefined && value !== null && value !== "" ? Number(value) : undefined;
+    if (parsedValue !== undefined && (!Number.isFinite(parsedValue) || parsedValue < 0)) {
+      return res.status(400).json({ error: "value invalido" });
+    }
+    const updated = await playbookService.markContactConversion(contactId, parsedValue);
+    res.json({ success: true, updated });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}

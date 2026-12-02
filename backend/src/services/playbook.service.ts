@@ -134,6 +134,25 @@ export async function markConversion(testId: string, contactId: string, value?: 
   });
 }
 
+export async function markContactConversion(contactId: string, value?: number) {
+  const runningTests = await prisma.playbookABTest.findMany({
+    where: { status: "running" },
+    select: { id: true },
+  });
+  if (!runningTests.length) return 0;
+  const result = await prisma.playbookABTestAssignment.updateMany({
+    where: {
+      contactId,
+      testId: { in: runningTests.map((t) => t.id) },
+    },
+    data: {
+      converted: true,
+      ...(value !== undefined ? { conversionValue: value } : {}),
+    },
+  });
+  return result.count;
+}
+
 export async function getTestResults(testId: string) {
   const test = await prisma.playbookABTest.findUnique({
     where: { id: testId },
@@ -253,54 +272,93 @@ export async function selectPlaybookForContact(contactId: string, source?: strin
   return anyPlaybook?.id || null;
 }
 
+export function formatPlaybookPrompt(playbook: {
+  name: string;
+  methodology: string;
+  description?: string | null;
+  stages: { order: number; name: string; prompt: string }[];
+}): string {
+  const stageLines = [...playbook.stages]
+    .sort((a, b) => a.order - b.order)
+    .map((s) => `${s.order}. ${s.name}: ${s.prompt}`);
+
+  return [
+    `## Estrategia de venta activa (${playbook.methodology} — ${playbook.name})`,
+    ...(playbook.description ? [playbook.description] : []),
+    "Aplica esta guía de forma natural y breve en WhatsApp (sin sonar robótico ni hacer muchas preguntas juntas):",
+    ...stageLines,
+  ].join("\n");
+}
+
+export async function getPlaybookPromptForContact(contactId: string, source?: string): Promise<string> {
+  const playbookId = await selectPlaybookForContact(contactId, source);
+  if (!playbookId) return "";
+  const playbook = await prisma.salesPlaybook.findUnique({
+    where: { id: playbookId },
+    include: { stages: { orderBy: { order: "asc" } } },
+  });
+  if (!playbook || !playbook.isActive || !playbook.stages.length) return "";
+  return formatPlaybookPrompt(playbook);
+}
+
 // ─── Seed Default Playbooks ────────────────────────
 
 export async function seedPlaybooks() {
-  const existing = await prisma.salesPlaybook.count();
-  if (existing > 0) return;
-
-  const playbooks = [
+  const ecommercePlaybooks = [
     {
-      name: "AIDA - Conversion Rapida",
-      description: "Funnel rapido para leads de anuncios. Atencion → Interes → Deseo → Accion.",
+      name: "AIDA - Venta Suplementos",
+      description: "Para consultas de producto por WhatsApp: respuesta directa, promo por cantidad, complemento y cierre.",
       methodology: "AIDA",
-      isDefault: true,
       stages: [
-        { order: 1, name: "Atencion", prompt: "¡Hola {nombre}! 👋 Vi que te interesa {producto}. ¿Tienes 2 minutos para contarte algo que te va a interesar?", questionType: "open" },
-        { order: 2, name: "Interes", prompt: "📊 Nuestros clientes han logrado +40% mas ventas capturando leads 24/7. ¿Actualmente cuanto tardas en responder a tus clientes?", questionType: "multiple_choice", options: ["Menos de 5 min", "5-30 min", "30 min - 1 hora", "Mas de 1 hora"] },
-        { order: 3, name: "Deseo", prompt: "{nombre} de {empresa} estaba en tu misma situacion. Hoy captura el 95% de leads automaticamente. ¿Quieres ver como lo hizo?", questionType: "multiple_choice", options: ["Si, quiero ver", "Cuentame mas", "No me interesa"] },
-        { order: 4, name: "Accion", prompt: "Perfecto. Te propongo una demo personalizada de 15 minutos. ¿Mañana a las 10am o jueves a las 3pm?", questionType: "multiple_choice", options: ["Mañana 10am", "Jueves 3pm", "Otro horario"] },
+        { order: 1, name: "Atencion", prompt: "Confirma disponibilidad y precio real al instante con el beneficio principal del suplemento." },
+        { order: 2, name: "Interes", prompt: "Destaca el ahorro si tiene promo por cantidad (ej. llevando 2 o más unidades) o delivery gratis." },
+        { order: 3, name: "Deseo", prompt: "Conecta el suplemento con el objetivo del cliente y sugiere 1 complemento disponible (cross-sell/upsell) si aporta valor." },
+        { order: 4, name: "Accion", prompt: "Cierra con una pregunta concreta: cantidad deseada, zona/ciudad de envío y forma de pago." },
       ],
     },
     {
-      name: "BANT - Calificacion de Leads",
-      description: "Calificacion rapida: Presupuesto, Autoridad, Necesidad, Timeline.",
-      methodology: "BANT",
-      isDefault: false,
-      stages: [
-        { order: 1, name: "Presupuesto", prompt: "Para recomendarte la mejor opcion, ¿has definido una inversion aproximada?\n\n💰 A) Menos de $500/mes\n💰 B) $500 - $1,500/mes\n💰 C) Mas de $1,500/mes\n💰 D) Aun no lo se", questionType: "multiple_choice", options: ["Menos de $500/mes", "$500 - $1,500/mes", "Mas de $1,500/mes", "Aun no lo se"] },
-        { order: 2, name: "Autoridad", prompt: "¿Tu tomas esta decision o hay alguien mas involucrado?\n\n1️⃣ Yo decido solo/a\n2️⃃ Consulto con alguien mas\n3️⃣ Es un equipo de decision", questionType: "multiple_choice", options: ["Yo decido solo/a", "Consulto con alguien mas", "Es un equipo de decision"] },
-        { order: 3, name: "Necesidad", prompt: "¿Que problema especifico necesitas resolver?\n\nA) Automatizar respuestas frecuentes\nB) Mejorar seguimiento de leads\nC) Generar mas ventas desde WhatsApp\nD) Otro", questionType: "multiple_choice", options: ["Automatizar respuestas", "Mejorar seguimiento", "Generar mas ventas", "Otro"] },
-        { order: 4, name: "Timeline", prompt: "¿Cuando necesitas tener esto funcionando?\n\n⏰ Lo antes posible / Este mes / Solo explorando", questionType: "multiple_choice", options: ["Lo antes posible", "Este mes", "Solo explorando"] },
-      ],
-    },
-    {
-      name: "SPIN - Venta Consultiva",
-      description: "Situacion → Problema → Implicacion → Necesidad. Para productos complejos.",
+      name: "SPIN - Venta Consultiva Suplementos",
+      description: "Ideal cuando el cliente consulta por objetivo o molestia sin pedir un producto concreto.",
       methodology: "SPIN",
-      isDefault: false,
       stages: [
-        { order: 1, name: "Situacion", prompt: "¡Hola! Para ayudarte mejor, cuéntame sobre tu negocio:\n\n1️⃣ ¿Que tipo de productos/servicios ofreces?\n2️⃣ ¿Cuantos clientes manejas actualmente?\n3️⃣ ¿Que herramientas usas para comunicarte con ellos?", questionType: "open" },
-        { order: 2, name: "Problema", prompt: "¿Y cual dirias que es tu mayor reto hoy?\n\nA) Pierdo tiempo respondiendo mensajes manualmente\nB) No logro dar seguimiento a todos los leads\nC) Me cuesta medir que funciona y que no\nD) Otro", questionType: "multiple_choice", options: ["Pierdo tiempo respondiendo", "No doy seguimiento", "No se que funciona", "Otro"] },
-        { order: 3, name: "Implicacion", prompt: "Si no resuelves ese problema, ¿cuantos leads calculas que se te escapan al mes? Eso podria significar ventas perdidas significativas.", questionType: "open" },
-        { order: 4, name: "Necesidad", prompt: "Si pudieras resolver esto, ¿que significaria para tu negocio? Imagina que cada lead recibe respuesta en menos de 2 minutos, 24/7.", questionType: "open" },
+        { order: 1, name: "Situacion", prompt: "Haz máximo 1 pregunta corta para entender su objetivo (energía, descanso, digestión, control metabólico, etc.)." },
+        { order: 2, name: "Problema", prompt: "Identifica qué le preocupa o qué ha probado antes sin hacer afirmaciones médicas." },
+        { order: 3, name: "Implicacion", prompt: "Explica brevemente cómo la constancia y la dosis adecuada del suplemento ayudan a su objetivo." },
+        { order: 4, name: "Necesidad-Cierre", prompt: "Recomienda la mejor opción disponible con foto, promo por cantidad y pide zona de envío para cerrar." },
       ],
     },
   ];
 
-  for (const pb of playbooks) {
-    await createPlaybook(pb);
+  const existingCount = await prisma.salesPlaybook.count();
+  if (existingCount === 0) {
+    for (const [idx, pb] of ecommercePlaybooks.entries()) {
+      const created = await createPlaybook(pb);
+      if (idx === 0) {
+        await prisma.salesPlaybook.update({ where: { id: created.id }, data: { isDefault: true } });
+      }
+    }
+    console.log(`Seed: ${ecommercePlaybooks.length} playbooks e-commerce creados`);
+    return;
   }
 
-  console.log(`Seed: ${playbooks.length} playbooks creados`);
+  // Asegurar que existan los playbooks e-commerce en instalaciones ya existentes
+  let aidaSupId: string | null = null;
+  for (const pb of ecommercePlaybooks) {
+    const found = await prisma.salesPlaybook.findFirst({ where: { name: pb.name } });
+    if (!found) {
+      const created = await createPlaybook(pb);
+      if (pb.methodology === "AIDA") aidaSupId = created.id;
+    } else if (pb.methodology === "AIDA") {
+      aidaSupId = found.id;
+    }
+  }
+
+  // Si el default actual seguia siendo el template viejo de demos B2B, pasar a AIDA Suplementos
+  const oldB2BDefault = await prisma.salesPlaybook.findFirst({
+    where: { name: "AIDA - Conversion Rapida", isDefault: true },
+  });
+  if (oldB2BDefault && aidaSupId) {
+    await prisma.salesPlaybook.update({ where: { id: oldB2BDefault.id }, data: { isDefault: false } });
+    await prisma.salesPlaybook.update({ where: { id: aidaSupId }, data: { isDefault: true } });
+  }
 }

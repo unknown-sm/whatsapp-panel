@@ -81,7 +81,7 @@ export async function setDefault(id: string) {
 export async function generateResponse(
   configId: string,
   messages: { role: string; content: string }[],
-  options?: { systemPrompt?: string; maxTokens?: number; botId?: string; knowledge?: string }
+  options?: { systemPrompt?: string; maxTokens?: number; botId?: string; knowledge?: string; playbookPrompt?: string }
 ): Promise<string> {
   let config = await prisma.aIConfig.findUnique({ where: { id: configId } });
   if (!config) throw new Error("AI config not found");
@@ -109,6 +109,9 @@ export async function generateResponse(
     }
     if (liveInventory) {
       systemPrompt += `\n\n${liveInventory}`;
+    }
+    if (options.playbookPrompt) {
+      systemPrompt += `\n\n${options.playbookPrompt}`;
     }
   }
 

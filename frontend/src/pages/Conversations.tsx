@@ -6,7 +6,7 @@ import {
   Check, CheckCheck, X, Clock, ChevronRight,
   AlertCircle, AlertTriangle, UserCheck, ArrowRight, ArrowLeft, Hash, Plus, Loader2,
   FileText, Mic, Bot, Pause, Play,
-  Paperclip, RotateCcw, MapPin,
+  Paperclip, RotateCcw, MapPin, DollarSign,
 } from "lucide-react";
 import { Avatar } from "../components/ui/Avatar";
 import { Badge } from "../components/ui/Badge";
@@ -308,6 +308,22 @@ export default function Conversations() {
     }
   }
 
+  async function markSaleConversion() {
+    if (!selectedConv?.contact?.id) return;
+    const raw = window.prompt("Monto de la venta en Gs. (opcional, ej: 150000):", "");
+    if (raw === null) return;
+    const value = raw.trim() ? Number(raw.replace(/[^\d.]/g, "")) : undefined;
+    setActionError(null);
+    try {
+      await api.post("/api/playbooks/conversions", {
+        contactId: selectedConv.contact.id,
+        ...(value !== undefined && Number.isFinite(value) ? { value } : {}),
+      });
+    } catch (error: any) {
+      setActionError(apiError(error, "No se pudo registrar la venta."));
+    }
+  }
+
   async function fetchContactCustomFields(contactId: string) {
     try {
       const { data } = await api.get(`/api/customfields/contact/${contactId}`);
@@ -493,6 +509,9 @@ export default function Conversations() {
                   <option value="silenced">Silenciada</option>
                   <option value="closed">Cerrada</option>
                 </select>
+                <button onClick={markSaleConversion} className="btn-icon !w-8 !h-8" title="Registrar venta (Test A/B)">
+                  <DollarSign size={14} />
+                </button>
                 <button onClick={resetBot} className="btn-icon !w-8 !h-8" title="Reiniciar memoria del bot (para pruebas)">
                   <RotateCcw size={14} />
                 </button>

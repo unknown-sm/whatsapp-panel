@@ -32,6 +32,8 @@ export interface StoreProduct {
   etiquetas?: string[];
   price_tiers?: StorePriceTier[];
   marca_descuento?: StoreBrandDiscount | null;
+  crosssell?: number[];
+  upsell?: number[];
 }
 
 const CACHE_TTL_MS = 30_000;
@@ -229,6 +231,13 @@ export function formatMatchingInventory(
       b.product.id - a.product.id,
   );
 
+  const productById = new Map<number, StoreProduct>();
+  for (const p of products) {
+    if (p && p.activo !== false && typeof p.id === "number") {
+      productById.set(p.id, p);
+    }
+  }
+
   const cleanBase = baseUrl?.replace(/\/+$/, "") || "";
   const lines = scored.slice(0, MAX_MATCHED_PRODUCTS).map(({ product: p }) => {
     const stock = Number(p.stock ?? 0);
@@ -236,6 +245,17 @@ export function formatMatchingInventory(
     const parts = [`- ${p.nombre} | Precio unitario: ${formatPriceGs(p.precio)} | Estado: ${status}`];
     for (const promo of formatPromotions(p)) {
       parts.push(`  ${promo}`);
+    }
+    const relatedIds = [...new Set([...(p.upsell || []), ...(p.crosssell || [])])].filter((id) => id !== p.id);
+    const relatedAvailable = relatedIds
+      .map((id) => productById.get(id))
+      .filter((rel): rel is StoreProduct => Boolean(rel && Number(rel.stock ?? 0) > 0))
+      .slice(0, 3);
+    if (relatedAvailable.length) {
+      const relText = relatedAvailable
+        .map((rel) => `${rel.nombre} (${formatPriceGs(rel.precio)})`)
+        .join("; ");
+      parts.push(`  Complementos/alternativas disponibles (cross-sell/upsell): ${relText}`);
     }
     if (cleanBase) {
       parts.push(`  PRODUCTO: ${p.nombre}`);
@@ -257,7 +277,8 @@ export function formatMatchingInventory(
     "## Inventario en tiempo real de la tienda (FUENTE DE VERDAD)",
     "Usa EXCLUSIVAMENTE estos datos de stock, precios y promociones por cantidad para los productos listados aquí. Tienen prioridad absoluta sobre cualquier conocimiento o documento previo.",
     "Indica si está disponible o agotado, pero NO menciones al cliente la cantidad exacta de unidades en stock.",
-    "Si el producto tiene 'Promociones por cantidad' y el cliente pregunta por 2 o más unidades (o conviene avisarle), aplica y menciona exactamente el precio promocional calculado.",
+    "Si el producto tiene 'Promociones por cantidad', menciónala proactivamente incluso si consulta por 1 unidad para que conozca el ahorro por llevar 2 o más.",
+    "Si el producto tiene 'Complementos/alternativas disponibles', sugiere uno de forma natural cuando ayude al objetivo del cliente o si el producto consultado está agotado.",
     "Si un producto figura como AGOTADO, di claramente que está agotado o sin stock; nunca lo ofrezcas como disponible.",
     "Si el cliente consulta por un producto específico y solo hay UNA opción DISPONIBLE (aunque otras presentaciones estén agotadas), incluye de una vez su [[IMAGEN:url_exacta]] usando su IMAGEN_PRODUCTO.",
     ...lines,

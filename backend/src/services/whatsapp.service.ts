@@ -261,8 +261,8 @@ export async function processIncomingMessage(data: any, organizationId?: string)
       if (conversation.botId && conversation.status === "active" && !conversation.humanTakeover) {
         const blocked = await isBlacklisted(contact.id);
         if (!blocked) {
-          // Comando de testing: "/reset" reinicia la memoria del bot desde el chat
-          if (text.trim().toLowerCase() === "/reset") {
+          // Comando de testing: "/reset" solo para telefonos autorizados o cuando ALLOW_CHAT_RESET=true
+          if (text.trim().toLowerCase() === "/reset" && canUseChatReset(phone)) {
             const { resetBotMemory } = await import("./conversation.service");
             await resetBotMemory(conversation.id);
             await sendWhatsAppMessage(phone, "Memoria del bot reiniciada. Empezamos de cero: escribi tu consulta.");
@@ -273,6 +273,20 @@ export async function processIncomingMessage(data: any, organizationId?: string)
       }
     }
   }
+}
+
+/** Permite /reset desde WhatsApp solo si esta habilitado o el telefono es de prueba. */
+export function canUseChatReset(phone: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.ALLOW_CHAT_RESET === "true") return true;
+  const rawList = env.RESET_ALLOWED_PHONES?.trim();
+  if (!rawList) return false;
+  const normalizedPhone = phone.replace(/\D/g, "");
+  if (!normalizedPhone) return false;
+  const allowed = rawList
+    .split(",")
+    .map((p) => p.replace(/\D/g, ""))
+    .filter(Boolean);
+  return allowed.includes(normalizedPhone);
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

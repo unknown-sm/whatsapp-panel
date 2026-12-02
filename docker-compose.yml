@@ -45,6 +45,9 @@ services:
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
       # URL base de la tienda para stock/precios en tiempo real (ej: https://seiva.com.py)
       STORE_API_URL: ${STORE_API_URL:-}
+      # Seguridad del comando /reset por WhatsApp
+      ALLOW_CHAT_RESET: ${ALLOW_CHAT_RESET:-false}
+      RESET_ALLOWED_PHONES: ${RESET_ALLOWED_PHONES:-}
     depends_on:
       whatsapp-db:
         condition: service_healthy

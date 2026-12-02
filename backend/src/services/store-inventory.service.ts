@@ -259,6 +259,7 @@ export function formatMatchingInventory(
     "Indica si está disponible o agotado, pero NO menciones al cliente la cantidad exacta de unidades en stock.",
     "Si el producto tiene 'Promociones por cantidad' y el cliente pregunta por 2 o más unidades (o conviene avisarle), aplica y menciona exactamente el precio promocional calculado.",
     "Si un producto figura como AGOTADO, di claramente que está agotado o sin stock; nunca lo ofrezcas como disponible.",
+    "Si el cliente consulta por un producto específico y solo hay UNA opción DISPONIBLE (aunque otras presentaciones estén agotadas), incluye de una vez su [[IMAGEN:url_exacta]] usando su IMAGEN_PRODUCTO.",
     ...lines,
   ].join("\n");
 }

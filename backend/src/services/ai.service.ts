@@ -101,8 +101,8 @@ export async function generateResponse(
     if (knowledge) {
       systemPrompt += `\n\n## Conocimiento del negocio\n${knowledge}`;
       systemPrompt += `\n\n## Reglas para productos e imágenes
-- Cuando el cliente elija UN producto concreto, usa la IMAGEN_PRODUCTO asociada a su PRODUCTO y añade al final UNA línea: [[IMAGEN:url_exacta]]. En conocimiento antiguo también puedes usar una URL exacta de IMAGENES_PRODUCTO.
-- Si dice solamente "el combo", "el producto" o una descripción que coincide con varias opciones, pregunta cuál quiere y NO incluyas imagen hasta que lo precise.
+- Cuando el cliente consulte o elija UN producto concreto, o cuando solo haya UNA opción disponible del producto consultado, usa la IMAGEN_PRODUCTO asociada a ese PRODUCTO y añade al final UNA línea: [[IMAGEN:url_exacta]]. En conocimiento antiguo también puedes usar una URL exacta de IMAGENES_PRODUCTO.
+- Si dice solamente "el combo", "el producto" o hay varias opciones disponibles sin precisar cuál quiere, pregunta cuál prefiere y NO incluyas imagen hasta que lo precise.
 - Nunca envíes más de una imagen en una respuesta y nunca inventes URLs ni uses la imagen de otro producto.
 - Si el cliente pide varios productos, muchas opciones, comparar, ver más o el catálogo, NO incluyas [[IMAGEN:...]]. Resume brevemente e invítalo a ver todas las fotos en PAGINA_ORIGEN.
 - El marcador [[IMAGEN:...]] es interno: no lo expliques al cliente.`;

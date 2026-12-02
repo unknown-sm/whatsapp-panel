@@ -46,7 +46,12 @@ describe("store-inventory.service", () => {
   it("detecta productos relevantes tolerando typos como 'bnerberina' y prioriza stock real", () => {
     const context = formatMatchingInventory(
       [
-        { ...SAMPLE_PRODUCTS[0], slug: "berberina-120-capsulas-500mg-ue", imagen: "berberina-120-capsulas-500mg-ue.webp" },
+        {
+          ...SAMPLE_PRODUCTS[0],
+          slug: "berberina-120-capsulas-500mg-ue",
+          imagen: "berberina-120-capsulas-500mg-ue.webp",
+          price_tiers: [{ min_cantidad: 2, max_cantidad: null, descuento: 10000 }],
+        },
         ...SAMPLE_PRODUCTS.slice(1),
       ],
       [{ role: "user", content: "hola tienes bnerberina ?" }],
@@ -54,11 +59,12 @@ describe("store-inventory.service", () => {
     );
 
     assert.match(context, /Inventario en tiempo real de la tienda/);
-    assert.match(context, /Berberina 120 capsulas 500mg UE \| Precio: 85\.000 Gs\. \| Estado: DISPONIBLE$/m);
+    assert.match(context, /Berberina 120 capsulas 500mg UE \| Precio unitario: 85\.000 Gs\. \| Estado: DISPONIBLE$/m);
+    assert.match(context, /Promociones por cantidad: 2 o más unidades: 75\.000 Gs\. c\/u \(2 unidades = 150\.000 Gs\.\)/);
     assert.doesNotMatch(context, /stock: 5/i);
     assert.match(context, /IMAGEN_PRODUCTO: https:\/\/seiva\.com\.py\/img\/productos\/berberina-120-capsulas-500mg-ue\.webp/);
-    assert.match(context, /Berberina 60 capsulas 500mg NT \| Precio: 100\.000 Gs\. \| Estado: AGOTADO$/m);
-    assert.match(context, /Berberina 60 capsulas 500mg UE \| Precio: 60\.000 Gs\. \| Estado: AGOTADO$/m);
+    assert.match(context, /Berberina 60 capsulas 500mg NT \| Precio unitario: 100\.000 Gs\. \| Estado: AGOTADO$/m);
+    assert.match(context, /Berberina 60 capsulas 500mg UE \| Precio unitario: 60\.000 Gs\. \| Estado: AGOTADO$/m);
     assert.doesNotMatch(context, /Magnesio Bisglicinato/);
   });
 

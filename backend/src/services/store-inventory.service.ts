@@ -1,5 +1,20 @@
 import { assertSafePublicUrl } from "./knowledge.service";
 
+export interface StorePriceTier {
+  min_cantidad: number;
+  max_cantidad?: number | null;
+  descuento: number;
+}
+
+export interface StoreBrandDiscount {
+  marca_nombre?: string | null;
+  min_cantidad: number;
+  max_cantidad?: number | null;
+  tipo_descuento: string;
+  valor: number;
+  etiqueta?: string | null;
+}
+
 export interface StoreProduct {
   id: number;
   nombre: string;
@@ -13,6 +28,10 @@ export interface StoreProduct {
   subcategoria?: string | null;
   slug?: string | null;
   imagen?: string | null;
+  delivery_gratis?: boolean | number;
+  etiquetas?: string[];
+  price_tiers?: StorePriceTier[];
+  marca_descuento?: StoreBrandDiscount | null;
 }
 
 const CACHE_TTL_MS = 30_000;
@@ -92,6 +111,53 @@ function formatPriceGs(price: number): string {
   return `${Math.round(Number(price) || 0).toLocaleString("es-PY")} Gs.`;
 }
 
+function formatQuantityRange(min: number, max?: number | null): string {
+  if (max && max === min) return `${min} unidades`;
+  if (max && max > min) return `${min} a ${max} unidades`;
+  return `${min} o más unidades`;
+}
+
+function formatPromotions(p: StoreProduct): string[] {
+  const promos: string[] = [];
+  const basePrice = Number(p.precio) || 0;
+
+  if (p.precio_anterior && Number(p.precio_anterior) > basePrice) {
+    promos.push(`Precio oferta (antes ${formatPriceGs(p.precio_anterior)})`);
+  }
+
+  const tiers = Array.isArray(p.price_tiers)
+    ? [...p.price_tiers].filter((t) => t && Number(t.min_cantidad) > 0 && Number(t.descuento) > 0)
+        .sort((a, b) => a.min_cantidad - b.min_cantidad)
+    : [];
+
+  if (tiers.length) {
+    const tierText = tiers.map((t) => {
+      const unitPrice = Math.max(0, basePrice - Number(t.descuento));
+      const range = formatQuantityRange(t.min_cantidad, t.max_cantidad);
+      const totalAtMin = unitPrice * t.min_cantidad;
+      return `${range}: ${formatPriceGs(unitPrice)} c/u (${t.min_cantidad} unidades = ${formatPriceGs(totalAtMin)})`;
+    }).join("; ");
+    promos.push(`Promociones por cantidad: ${tierText}`);
+  } else if (p.marca_descuento && Number(p.marca_descuento.min_cantidad) > 0 && Number(p.marca_descuento.valor) > 0) {
+    const md = p.marca_descuento;
+    const range = formatQuantityRange(md.min_cantidad, md.max_cantidad);
+    const unitPrice = md.tipo_descuento === "porcentaje"
+      ? Math.max(0, Math.round(basePrice * (1 - Number(md.valor) / 100)))
+      : Math.max(0, basePrice - Number(md.valor));
+    const totalAtMin = unitPrice * md.min_cantidad;
+    const brandLabel = md.marca_nombre ? ` de ${md.marca_nombre}` : "";
+    promos.push(
+      `Promo por cantidad${brandLabel} (${range}): ${formatPriceGs(unitPrice)} c/u (${md.min_cantidad} unidades = ${formatPriceGs(totalAtMin)})`,
+    );
+  }
+
+  if (p.delivery_gratis) {
+    promos.push("Delivery gratis incluido");
+  }
+
+  return promos;
+}
+
 export interface StoreInventoryOptions {
   fetchImpl?: typeof fetch;
   validateUrl?: (rawUrl: string) => Promise<URL>;
@@ -167,7 +233,10 @@ export function formatMatchingInventory(
   const lines = scored.slice(0, MAX_MATCHED_PRODUCTS).map(({ product: p }) => {
     const stock = Number(p.stock ?? 0);
     const status = stock > 0 ? "DISPONIBLE" : "AGOTADO";
-    const parts = [`- ${p.nombre} | Precio: ${formatPriceGs(p.precio)} | Estado: ${status}`];
+    const parts = [`- ${p.nombre} | Precio unitario: ${formatPriceGs(p.precio)} | Estado: ${status}`];
+    for (const promo of formatPromotions(p)) {
+      parts.push(`  ${promo}`);
+    }
     if (cleanBase) {
       parts.push(`  PRODUCTO: ${p.nombre}`);
       parts.push(`  FICHA_PRODUCTO: ${cleanBase}/producto/${p.slug || p.id}`);
@@ -186,8 +255,9 @@ export function formatMatchingInventory(
 
   return [
     "## Inventario en tiempo real de la tienda (FUENTE DE VERDAD)",
-    "Usa EXCLUSIVAMENTE estos datos de stock y precio para los productos listados aquí. Tienen prioridad absoluta sobre cualquier conocimiento o documento previo.",
+    "Usa EXCLUSIVAMENTE estos datos de stock, precios y promociones por cantidad para los productos listados aquí. Tienen prioridad absoluta sobre cualquier conocimiento o documento previo.",
     "Indica si está disponible o agotado, pero NO menciones al cliente la cantidad exacta de unidades en stock.",
+    "Si el producto tiene 'Promociones por cantidad' y el cliente pregunta por 2 o más unidades (o conviene avisarle), aplica y menciona exactamente el precio promocional calculado.",
     "Si un producto figura como AGOTADO, di claramente que está agotado o sin stock; nunca lo ofrezcas como disponible.",
     ...lines,
   ].join("\n");

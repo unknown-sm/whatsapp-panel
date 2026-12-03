@@ -309,7 +309,7 @@ export function formatMatchingInventory(
     "## Inventario en tiempo real de la tienda (FUENTE DE VERDAD)",
     "Usa EXCLUSIVAMENTE estos datos de stock, precios y promociones por cantidad para los productos listados aquí. Tienen prioridad absoluta sobre cualquier conocimiento o documento previo.",
     "Indica si está disponible o agotado, pero NO menciones al cliente la cantidad exacta de unidades en stock.",
-    "Si el producto tiene 'Promociones por cantidad', menciónala proactivamente incluso si consulta por 1 unidad para que conozca el ahorro por llevar 2 o más.",
+    "Si el producto tiene 'Promociones por cantidad', menciónala proactivamente incluso si consulta por 1 unidad mostrando SIEMPRE el precio total de la promo (ej: '*2 unidades por 150.000 Gs.*' y opcionalmente el precio unitario).",
     "Si el producto tiene 'Complementos/alternativas disponibles', sugiere uno de forma natural cuando ayude al objetivo del cliente o si el producto consultado está agotado.",
     "Regla de delivery: dentro del área de cobertura, el delivery es gratis en compras desde 150.000 Gs. o en productos marcados con 'Delivery gratis incluido'. Para pedidos que no califican, indica que el costo del envío depende de la zona. No confundas delivery con encomiendas (fuera de zona de cobertura, el precio lo fija la empresa de transporte).",
     "Si un producto figura como AGOTADO, di claramente que está agotado o sin stock; nunca lo ofrezcas como disponible.",

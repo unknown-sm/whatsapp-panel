@@ -8,7 +8,7 @@ import AgentChatPanel from "./AgentChatPanel";
 import {
   LayoutDashboard, Bot, MessageSquare, Clock, Settings, LogOut,
   Menu, ChevronLeft, KanbanSquare, Target, Megaphone, BarChart3, FileText,
-  FlaskConical, Send, Star, ClipboardList, Globe, MessageCircle, Webhook,
+  FlaskConical, Send, Star, ClipboardList, Globe, MessageCircle, Webhook, X,
 } from "lucide-react";
 
 const languages: Record<string, { label: string; flag: string }> = {
@@ -36,23 +36,44 @@ export default function AppLayout() {
     return () => disconnectSocket();
   }, []);
 
-  const navItems = [
-    { to: "/", icon: LayoutDashboard, label: t("sidebar.dashboard") },
-    { to: "/conversations", icon: MessageSquare, label: t("sidebar.conversations") },
-    { to: "/bots", icon: Bot, label: t("sidebar.bots") },
-    { to: "/pipeline", icon: KanbanSquare, label: t("sidebar.pipeline") },
-    { to: "/followup", icon: Clock, label: t("sidebar.followup") },
-    { to: "/leadscoring", icon: Target, label: t("sidebar.leadscoring") },
-    { to: "/broadcasts", icon: Megaphone, label: t("sidebar.broadcasts") },
-    { to: "/templates", icon: Send, label: t("sidebar.templates") },
-    { to: "/lab", icon: FlaskConical, label: t("sidebar.lab") },
-    { to: "/nps", icon: Star, label: t("sidebar.nps") },
-    { to: "/reports", icon: ClipboardList, label: t("sidebar.reports") },
-    { to: "/analytics", icon: BarChart3, label: t("sidebar.analytics") },
-    { to: "/logs", icon: FileText, label: t("sidebar.logs") },
-    { to: "/webhook-events", icon: Webhook, label: t("sidebar.webhookEvents") },
-    { to: "/settings", icon: Settings, label: t("sidebar.settings") },
+  const navGroups = [
+    {
+      title: "Atencion",
+      items: [
+        { to: "/", icon: LayoutDashboard, label: t("sidebar.dashboard") },
+        { to: "/conversations", icon: MessageSquare, label: t("sidebar.conversations") },
+        { to: "/pipeline", icon: KanbanSquare, label: t("sidebar.pipeline") },
+      ],
+    },
+    {
+      title: "Automatizacion",
+      items: [
+        { to: "/bots", icon: Bot, label: t("sidebar.bots") },
+        { to: "/followup", icon: Clock, label: t("sidebar.followup") },
+        { to: "/broadcasts", icon: Megaphone, label: t("sidebar.broadcasts") },
+        { to: "/templates", icon: Send, label: t("sidebar.templates") },
+      ],
+    },
+    {
+      title: "Metricas",
+      items: [
+        { to: "/analytics", icon: BarChart3, label: t("sidebar.analytics") },
+        { to: "/leadscoring", icon: Target, label: t("sidebar.leadscoring") },
+        { to: "/reports", icon: ClipboardList, label: t("sidebar.reports") },
+        { to: "/nps", icon: Star, label: t("sidebar.nps") },
+        { to: "/lab", icon: FlaskConical, label: t("sidebar.lab") },
+      ],
+    },
+    {
+      title: "Sistema",
+      items: [
+        { to: "/logs", icon: FileText, label: t("sidebar.logs") },
+        { to: "/webhook-events", icon: Webhook, label: t("sidebar.webhookEvents") },
+        { to: "/settings", icon: Settings, label: t("sidebar.settings") },
+      ],
+    },
   ];
+  const navItems = navGroups.flatMap((g) => g.items);
 
   const changeLanguage = (lng: string) => {
     i18n.changeLanguage(lng);
@@ -63,16 +84,16 @@ export default function AppLayout() {
     <div className="flex h-screen" style={{ background: "var(--bg-base)" }}>
       {/* Sidebar */}
       <aside
-        className={`${sidebarOpen ? "w-[260px]" : "w-[72px]"} hidden md:flex flex-col transition-all duration-300 ease-in-out flex-shrink-0`}
-        style={{ background: "var(--bg-surface)", borderRight: "1px solid var(--border-default)" }}
+        className={`${sidebarOpen ? "w-[252px]" : "w-[70px]"} relative hidden md:flex flex-col transition-all duration-300 ease-in-out flex-shrink-0`}
+        style={{ background: "var(--bg-subtle)", borderRight: "1px solid var(--border-default)" }}
       >
-        <div className="h-16 flex items-center gap-3 px-5 border-b flex-shrink-0" style={{ borderColor: "var(--border-default)" }}>
-          <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: "var(--accent)" }}>
-            <MessageSquare size={16} className="text-white" />
+        <div className="h-14 flex items-center gap-3 px-4 border-b flex-shrink-0" style={{ borderColor: "var(--border-default)" }}>
+          <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 shadow-sm" style={{ background: "var(--accent)" }}>
+            <MessageSquare size={15} className="text-white" />
           </div>
           {sidebarOpen && (
             <div className="min-w-0">
-              <p className="text-sm font-bold truncate" style={{ color: "var(--text-primary)" }}>{user?.org?.name || "WhatsApp Panel"}</p>
+              <p className="text-[13.5px] font-semibold truncate tracking-tight" style={{ color: "var(--text-primary)" }}>{user?.org?.name || "WhatsApp Panel"}</p>
               <p className="text-[10px] font-medium truncate" style={{ color: "var(--text-tertiary)" }}>
                 {user?.org ? t("app.plan", { plan: user.org.plan }) : "CRM"}
               </p>
@@ -80,24 +101,38 @@ export default function AppLayout() {
           )}
         </div>
 
-        <nav className="flex-1 p-2 space-y-0.5 overflow-y-auto overflow-x-hidden">
-          {navItems.map((item) => {
-            const isActive = location.pathname === item.to || (item.to !== "/" && location.pathname.startsWith(item.to));
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 text-sm font-medium whitespace-nowrap ${
-                  isActive ? "nav-item-active" : ""
-                }`}
-                style={{ color: isActive ? "var(--accent)" : "var(--text-secondary)" }}
-                title={!sidebarOpen ? item.label : undefined}
-              >
-                <item.icon size={20} strokeWidth={isActive ? 2.5 : 1.5} className="flex-shrink-0" />
-                {sidebarOpen && <span>{item.label}</span>}
-              </Link>
-            );
-          })}
+        <nav className="flex-1 px-2.5 py-3 space-y-4 overflow-y-auto overflow-x-hidden">
+          {navGroups.map((group) => (
+            <div key={group.title} className="space-y-0.5">
+              {sidebarOpen ? (
+                <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-4)" }}>
+                  {group.title}
+                </p>
+              ) : (
+                <div className="mx-2 my-1.5 border-t" style={{ borderColor: "var(--border-default)" }} />
+              )}
+              {group.items.map((item) => {
+                const isActive = location.pathname === item.to || (item.to !== "/" && location.pathname.startsWith(item.to));
+                return (
+                  <Link
+                    key={item.to}
+                    to={item.to}
+                    className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg transition-all duration-150 text-[13px] font-medium whitespace-nowrap ${
+                      isActive ? "nav-item-active" : "hover:bg-[var(--bg-hover)]"
+                    }`}
+                    style={{
+                      color: isActive ? "var(--accent-text)" : "var(--text-secondary)",
+                      background: isActive ? "var(--accent-tint)" : undefined,
+                    }}
+                    title={!sidebarOpen ? item.label : undefined}
+                  >
+                    <item.icon size={17} strokeWidth={isActive ? 2.25 : 1.75} className="flex-shrink-0" />
+                    {sidebarOpen && <span>{item.label}</span>}
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
         <div className="p-2 border-t flex flex-col gap-1" style={{ borderColor: "var(--border-default)" }}>
@@ -150,30 +185,42 @@ export default function AppLayout() {
 
       {/* Mobile sidebar overlay */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden" style={{ background: "rgba(0,0,0,0.5)" }}>
-          <aside className="w-[260px] h-full flex flex-col" style={{ background: "var(--bg-surface)" }}>
-            <div className="h-16 flex items-center gap-3 px-5 border-b" style={{ borderColor: "var(--border-default)" }}>
-              <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: "var(--accent)" }}>
-                <MessageSquare size={16} className="text-white" />
+        <div className="fixed inset-0 z-50 md:hidden flex" style={{ background: "rgba(0,0,0,0.55)" }} onClick={() => setMobileOpen(false)}>
+          <aside className="w-[260px] h-full flex flex-col" style={{ background: "var(--bg-subtle)", borderRight: "1px solid var(--border-default)" }} onClick={(e) => e.stopPropagation()}>
+            <div className="h-14 flex items-center justify-between px-4 border-b" style={{ borderColor: "var(--border-default)" }}>
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: "var(--accent)" }}>
+                  <MessageSquare size={15} className="text-white" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[13.5px] font-semibold truncate" style={{ color: "var(--text-primary)" }}>{user?.org?.name || "WhatsApp Panel"}</p>
+                  <p className="text-[10px] font-medium" style={{ color: "var(--text-tertiary)" }}>CRM</p>
+                </div>
               </div>
-              <div>
-                <p className="text-sm font-bold" style={{ color: "var(--text-primary)" }}>WhatsApp Panel</p>
-                <p className="text-[10px] font-medium" style={{ color: "var(--text-tertiary)" }}>CRM</p>
-              </div>
+              <button onClick={() => setMobileOpen(false)} className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)]" style={{ color: "var(--text-tertiary)" }}>
+                <X size={16} />
+              </button>
             </div>
-            <nav className="flex-1 p-2 space-y-0.5 overflow-y-auto">
-              {navItems.map((item) => {
-                const isActive = location.pathname === item.to;
-                return (
-                  <Link key={item.to} to={item.to} onClick={() => setMobileOpen(false)}
-                    className={`flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-200 text-sm font-medium ${isActive ? "nav-item-active" : ""}`}
-                    style={{ color: isActive ? "var(--accent)" : "var(--text-secondary)" }}
-                  >
-                    <item.icon size={20} strokeWidth={isActive ? 2.5 : 1.5} />
-                    <span>{item.label}</span>
-                  </Link>
-                );
-              })}
+            <nav className="flex-1 px-2.5 py-3 space-y-4 overflow-y-auto">
+              {navGroups.map((group) => (
+                <div key={group.title} className="space-y-0.5">
+                  <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-4)" }}>
+                    {group.title}
+                  </p>
+                  {group.items.map((item) => {
+                    const isActive = location.pathname === item.to || (item.to !== "/" && location.pathname.startsWith(item.to));
+                    return (
+                      <Link key={item.to} to={item.to} onClick={() => setMobileOpen(false)}
+                        className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg transition-all duration-150 text-[13px] font-medium ${isActive ? "nav-item-active" : "hover:bg-[var(--bg-hover)]"}`}
+                        style={{ color: isActive ? "var(--accent-text)" : "var(--text-secondary)", background: isActive ? "var(--accent-tint)" : undefined }}
+                      >
+                        <item.icon size={17} strokeWidth={isActive ? 2.25 : 1.75} />
+                        <span>{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              ))}
             </nav>
           </aside>
         </div>

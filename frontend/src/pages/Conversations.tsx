@@ -532,8 +532,8 @@ export default function Conversations() {
                 <div key={msg.id} className={`flex ${msg.direction === "outbound" ? "justify-end" : "justify-start"}`}>
                   <div className={msg.direction === "outbound" ? "bubble-out" : "bubble-in"} style={{ maxWidth: msg.type !== "text" ? "75%" : undefined }}>
                     {msg.aiGenerated && (
-                      <div className="flex items-center gap-1 mb-1 text-[10.5px] opacity-60">
-                        <Sparkles size={10} /> IA
+                      <div className="inline-flex items-center gap-1 mb-1.5 px-1.5 py-0.5 rounded text-[10px] font-medium" style={{ background: "var(--accent-soft)", color: "var(--accent-text)" }}>
+                        <Sparkles size={10} /> Bot IA
                       </div>
                     )}
                     {msg.type && msg.type !== "text" && msg.type !== "location" && msg.mediaUrl && (

@@ -1,0 +1,42 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { formatActivePromoPrompt, matchBotPromo, type PromoLike } from "../src/services/promo.service";
+
+const PROMOS: PromoLike[] = [
+  {
+    id: "p1",
+    name: "Oregano 60 caps Delivery Gratis",
+    keywords: ["ORE", "promo oregano"],
+    message: "Hola! Promo Oregano con delivery gratis en Asuncion y alrededores.",
+    imageUrl: "/uploads/promo-oregano.jpg",
+    aiContext: "Delivery gratis en Asuncion y alrededores desde 1 unidad.",
+    isActive: true,
+    priority: 10,
+  },
+  {
+    id: "p2",
+    name: "Berberina 2x150",
+    keywords: ["BERB", "berberina 2x150"],
+    message: "Promo Berberina 2 unidades por 150.000 Gs.",
+    isActive: true,
+    priority: 5,
+  },
+];
+
+describe("promo.service", () => {
+  it("detecta codigos cortos al inicio como 'ORE !hola quiero hacer un pedido...'", () => {
+    const match = matchBotPromo("ORE !hola quiero hacer un pedido con delivery grtatis", PROMOS);
+    assert.equal(match?.id, "p1");
+  });
+
+  it("no da falso positivo de codigo corto dentro de otra palabra", () => {
+    const match = matchBotPromo("tienen suplementos de colores?", PROMOS);
+    assert.equal(match, null);
+  });
+
+  it("formatea el contexto de promo activa para el AI_AGENT", () => {
+    const text = formatActivePromoPrompt(PROMOS[0]);
+    assert.match(text, /Promoción activa en esta conversación: Oregano 60 caps Delivery Gratis/);
+    assert.match(text, /Delivery gratis en Asuncion y alrededores desde 1 unidad/);
+  });
+});

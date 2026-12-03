@@ -92,7 +92,7 @@ export function sanitizeUserPromptContent(content: string, maxLen = MAX_USER_MES
 export async function generateResponse(
   configId: string,
   messages: { role: string; content: string }[],
-  options?: { systemPrompt?: string; maxTokens?: number; botId?: string; knowledge?: string; playbookPrompt?: string }
+  options?: { systemPrompt?: string; maxTokens?: number; botId?: string; knowledge?: string; playbookPrompt?: string; promoPrompt?: string }
 ): Promise<string> {
   let config = await prisma.aIConfig.findUnique({ where: { id: configId } });
   if (!config) throw new Error("AI config not found");
@@ -123,6 +123,9 @@ export async function generateResponse(
     }
     if (options.playbookPrompt) {
       systemPrompt += `\n\n${options.playbookPrompt}`;
+    }
+    if (options.promoPrompt) {
+      systemPrompt += `\n\n${options.promoPrompt}`;
     }
     systemPrompt += `\n\n## Reglas del canal WhatsApp
 - Ya estás atendiendo al cliente DENTRO de WhatsApp: NUNCA le digas que "escriba por WhatsApp" ni lo mandes a otro número (como +595 992 120 303) para concretar su pedido; coordina el pedido directamente en este chat.

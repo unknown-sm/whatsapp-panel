@@ -1,4 +1,6 @@
 import axios from "axios";
+import fs from "fs/promises";
+import path from "path";
 import prisma from "../lib/prisma";
 import { getIo } from "../lib/socket";
 import { generateResponse, classifyIntent } from "./ai.service";
@@ -14,6 +16,7 @@ import * as npsService from "./nps.service";
 import { getKnowledgeContent } from "./knowledge.service";
 import { getLiveInventoryContext } from "./store-inventory.service";
 import { getPlaybookPromptForContact } from "./playbook.service";
+import { findMatchingPromoForBot, formatActivePromoPrompt } from "./promo.service";
 import { prepareBotResponse } from "./bot-response.service";
 import { MessageBatcher } from "./message-batcher.service";
 
@@ -329,6 +332,80 @@ async function processBotFlow(conversation: any, userMessage: string) {
   if (!bot || bot.flowSteps.length === 0) return;
 
   const contextVars = (conversation.contextVars as any) || {};
+
+  // Si el mensaje coincide con una promo por palabra clave (ej. "ORE !hola quiero..."),
+  // envia la imagen + texto inicial de esa promo, guarda la promo activa para la IA y
+  // deja posicionado el flujo en AI_AGENT para los siguientes mensajes.
+  const matchedPromo = userMessage?.trim() ? await findMatchingPromoForBot(bot.id, userMessage) : null;
+  if (matchedPromo) {
+    const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
+    if (contact) {
+      const engine = resolveEngine();
+      let sent = false;
+      let sentMediaUrl: string | null = matchedPromo.imageUrl || null;
+      if (matchedPromo.imageUrl) {
+        if (matchedPromo.imageUrl.startsWith("/uploads/")) {
+          try {
+            const filename = path.basename(matchedPromo.imageUrl);
+            const buffer = await fs.readFile(path.resolve(process.cwd(), "uploads", filename));
+            const ext = path.extname(filename).toLowerCase();
+            const mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
+            sent = await engine.sendMedia(contact.phone, buffer, mime, "image", matchedPromo.message, filename);
+          } catch {
+            sent = false;
+          }
+        } else {
+          sent = await engine.sendImageByUrl(contact.phone, matchedPromo.imageUrl, matchedPromo.message);
+        }
+        if (!sent) {
+          sent = await engine.sendText(contact.phone, matchedPromo.message);
+          if (sent) sentMediaUrl = null;
+        }
+      } else {
+        sent = await engine.sendText(contact.phone, matchedPromo.message);
+      }
+
+      if (!sent) {
+        console.error(`[BOT] Meta rechazó envío de promo ${matchedPromo.name} (conversación ${conversation.id})`);
+        return;
+      }
+
+      sessionService.trackOutbound(contact.id).catch(() => {});
+      const promoMsg = await prisma.message.create({
+        data: {
+          conversationId: conversation.id,
+          direction: "outbound",
+          type: sentMediaUrl ? "image" : "text",
+          content: matchedPromo.message,
+          mediaUrl: sentMediaUrl,
+        },
+      });
+      getIo().emit("message:new", { ...promoMsg, timestamp: promoMsg.timestamp.toISOString() });
+      addScoreByCondition(conversation.orgId || "", conversation.contactId, "MESSAGE_SENT", `Promo enviada: ${matchedPromo.name}`).catch(() => {});
+
+      const aiIndex = bot.flowSteps.findIndex((s) => s.stepType === "AI_AGENT");
+      const nextStepIdx = aiIndex !== -1 ? aiIndex : contextVars.currentStepIndex || 0;
+      await prisma.conversation.update({
+        where: { id: conversation.id },
+        data: {
+          contextVars: {
+            ...contextVars,
+            currentStepIndex: nextStepIdx,
+            activePromo: {
+              id: matchedPromo.id,
+              name: matchedPromo.name,
+              message: matchedPromo.message,
+              aiContext: matchedPromo.aiContext || null,
+              activatedAt: new Date().toISOString(),
+            },
+          },
+          currentStepId: bot.flowSteps[nextStepIdx]?.id || null,
+        },
+      });
+      return;
+    }
+  }
+
   let currentStepIndex = contextVars.currentStepIndex || 0;
 
   if (currentStepIndex >= bot.flowSteps.length) return;
@@ -436,6 +513,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
         aiMessages.push({ role: "user", content: userMessage.trim() });
       }
 
+      const promoPrompt = contextVars.activePromo ? formatActivePromoPrompt(contextVars.activePromo) : "";
       const [knowledge, liveInventory, playbookPrompt] = await Promise.all([
         getKnowledgeContent(bot.id),
         getLiveInventoryContext(aiMessages),
@@ -446,6 +524,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
         botId: bot.id,
         knowledge,
         playbookPrompt,
+        promoPrompt,
       });
       if (response) {
         const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });

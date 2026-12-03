@@ -125,4 +125,16 @@ test("omega 3 sin distinguir el tipo sigue siendo ambiguo", () => {
     comboKnowledge,
   );
   assert.equal(result.imageUrl, null);
+  assert.equal(result.escalateToHuman, false);
+});
+
+test("[[DERIVAR_HUMANO]] marca escalateToHuman y se oculta del texto enviado", () => {
+  const result = prepareBotResponse(
+    "Entiendo, un asesor revisará el envío por MotoBolt para tu ubicación y te escribe enseguida. [[DERIVAR_HUMANO]]",
+    "Quiero que me manden a las 9am si o si",
+    comboKnowledge,
+  );
+  assert.equal(result.escalateToHuman, true);
+  assert.doesNotMatch(result.text, /\[\[DERIVAR_HUMANO\]\]/);
+  assert.match(result.text, /un asesor revisará/i);
 });

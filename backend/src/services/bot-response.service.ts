@@ -1,4 +1,5 @@
 const IMAGE_DIRECTIVE = /\[\[IMAGEN:\s*(https?:\/\/[^\s\]]+)\s*\]\]/gi;
+const HANDOFF_DIRECTIVE = /\[\[DERIVAR_HUMANO\]\]/gi;
 const CATALOG_REQUEST = /\b(cat[aá]logo|varios|varias|muchos|muchas|todos|todas|comparar|compara|opciones|ver m[aá]s|otros productos|otras opciones)\b/i;
 const VISUAL_REQUEST = /\b(foto|fotos|imagen|im[aá]genes|ver|mostr[aá]|mostrame|mand[aá]|mandame)\b/i;
 const GENERIC_PRODUCT_TOKENS = new Set(["de", "del", "el", "la", "y", "con", "combo", "producto"]);
@@ -10,6 +11,7 @@ export type PreparedBotResponse = {
   text: string;
   imageUrl: string | null;
   catalogRequested: boolean;
+  escalateToHuman: boolean;
 };
 
 function normalize(text: string): string {
@@ -83,7 +85,12 @@ export function prepareBotResponse(
       : null);
   const catalogUrl = knowledge.match(/^PAGINA_ORIGEN:\s*(https?:\/\/\S+)\s*$/m)?.[1] || null;
 
-  let text = response.replace(IMAGE_DIRECTIVE, "").replace(/\n{3,}/g, "\n\n").trim();
+  const escalateToHuman = HANDOFF_DIRECTIVE.test(response);
+  let text = response
+    .replace(IMAGE_DIRECTIVE, "")
+    .replace(HANDOFF_DIRECTIVE, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
   if (catalogRequested && catalogUrl && !text.includes(catalogUrl)) {
     text = `${text}${text ? "\n\n" : ""}Podés ver todos los productos y sus fotos acá: ${catalogUrl}`;
   }
@@ -92,5 +99,6 @@ export function prepareBotResponse(
     text,
     imageUrl: catalogRequested ? null : selectedProduct?.imageUrl || knownImage,
     catalogRequested,
+    escalateToHuman,
   };
 }

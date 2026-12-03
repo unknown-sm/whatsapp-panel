@@ -479,6 +479,19 @@ async function processBotFlow(conversation: any, userMessage: string) {
           getIo().emit("message:new", { ...message, timestamp: message.timestamp.toISOString() });
           // Lead scoring: MESSAGE_SENT
           addScoreByCondition(conversation.orgId || "", conversation.contactId, "MESSAGE_SENT", "Mensaje enviado por IA").catch(() => {});
+
+          if (prepared.escalateToHuman) {
+            await prisma.conversation.update({
+              where: { id: conversation.id },
+              data: { status: "waiting_agent", humanTakeover: true },
+            });
+            getIo().emit("conversation:updated", {
+              id: conversation.id,
+              status: "waiting_agent",
+              humanTakeover: true,
+            });
+            return;
+          }
         }
       }
       break;

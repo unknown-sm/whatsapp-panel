@@ -119,6 +119,37 @@ function formatQuantityRange(min: number, max?: number | null): string {
   return `${min} o más unidades`;
 }
 
+const FREE_DELIVERY_MIN_GS = 150_000;
+
+function formatDeliveryRule(p: StoreProduct): string {
+  if (p.delivery_gratis) {
+    return "Delivery (área de cobertura): GRATIS incluido incluso llevando 1 unidad";
+  }
+  const basePrice = Number(p.precio) || 0;
+  if (basePrice >= FREE_DELIVERY_MIN_GS) {
+    return "Delivery (área de cobertura): GRATIS desde 1 unidad (alcanza 150.000 Gs.)";
+  }
+  const tiers = Array.isArray(p.price_tiers)
+    ? [...p.price_tiers].filter((t) => t && Number(t.min_cantidad) > 0).sort((a, b) => a.min_cantidad - b.min_cantidad)
+    : [];
+  let freeAtQty: number | null = null;
+  let freeAtTotal = 0;
+  for (let qty = 2; qty <= 10; qty++) {
+    const tier = [...tiers].reverse().find((t) => qty >= t.min_cantidad && (!t.max_cantidad || qty <= t.max_cantidad));
+    const unit = tier ? Math.max(0, basePrice - Number(tier.descuento)) : basePrice;
+    const total = unit * qty;
+    if (total >= FREE_DELIVERY_MIN_GS) {
+      freeAtQty = qty;
+      freeAtTotal = total;
+      break;
+    }
+  }
+  if (freeAtQty) {
+    return `Delivery (área de cobertura): 1 unidad NO tiene delivery gratis (costo según zona); desde ${freeAtQty} unidades (${formatPriceGs(freeAtTotal)}) SÍ califica para delivery gratis`;
+  }
+  return "Delivery (área de cobertura): gratis en pedidos desde 150.000 Gs. (compras menores tienen costo según zona)";
+}
+
 function formatPromotions(p: StoreProduct): string[] {
   const promos: string[] = [];
   const basePrice = Number(p.precio) || 0;
@@ -156,6 +187,7 @@ function formatPromotions(p: StoreProduct): string[] {
   if (p.delivery_gratis) {
     promos.push("Delivery gratis incluido");
   }
+  promos.push(formatDeliveryRule(p));
 
   return promos;
 }
@@ -279,6 +311,7 @@ export function formatMatchingInventory(
     "Indica si está disponible o agotado, pero NO menciones al cliente la cantidad exacta de unidades en stock.",
     "Si el producto tiene 'Promociones por cantidad', menciónala proactivamente incluso si consulta por 1 unidad para que conozca el ahorro por llevar 2 o más.",
     "Si el producto tiene 'Complementos/alternativas disponibles', sugiere uno de forma natural cuando ayude al objetivo del cliente o si el producto consultado está agotado.",
+    "Regla de delivery: dentro del área de cobertura, el delivery es gratis en compras desde 150.000 Gs. o en productos marcados con 'Delivery gratis incluido'. Para pedidos que no califican, indica que el costo del envío depende de la zona. No confundas delivery con encomiendas (fuera de zona de cobertura, el precio lo fija la empresa de transporte).",
     "Si un producto figura como AGOTADO, di claramente que está agotado o sin stock; nunca lo ofrezcas como disponible.",
     "Si el cliente consulta por un producto específico y solo hay UNA opción DISPONIBLE (aunque otras presentaciones estén agotadas), incluye de una vez su [[IMAGEN:url_exacta]] usando su IMAGEN_PRODUCTO.",
     ...lines,

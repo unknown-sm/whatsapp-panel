@@ -62,6 +62,7 @@ describe("store-inventory.service", () => {
     assert.match(context, /Inventario en tiempo real de la tienda/);
     assert.match(context, /Berberina 120 capsulas 500mg UE \| Precio unitario: 85\.000 Gs\. \| Estado: DISPONIBLE$/m);
     assert.match(context, /Promociones por cantidad: 2 o más unidades: 75\.000 Gs\. c\/u \(2 unidades = 150\.000 Gs\.\)/);
+    assert.match(context, /1 unidad NO tiene delivery gratis.*desde 2 unidades \(150\.000 Gs\.\) SÍ califica para delivery gratis/);
     assert.match(context, /Complementos\/alternativas disponibles \(cross-sell\/upsell\): Magnesio Bisglicinato 90 capsulas \(120\.000 Gs\.\)/);
     assert.doesNotMatch(context, /stock: 5/i);
     assert.match(context, /IMAGEN_PRODUCTO: https:\/\/seiva\.com\.py\/img\/productos\/berberina-120-capsulas-500mg-ue\.webp/);

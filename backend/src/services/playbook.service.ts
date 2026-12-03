@@ -312,8 +312,8 @@ export async function seedPlaybooks() {
       stages: [
         { order: 1, name: "Atencion", prompt: "Confirma disponibilidad y precio real al instante con el beneficio principal del suplemento." },
         { order: 2, name: "Interes", prompt: "Destaca el ahorro si tiene promo por cantidad (ej. llevando 2 o más unidades) o delivery gratis." },
-        { order: 3, name: "Deseo", prompt: "Conecta el suplemento con el objetivo del cliente y sugiere 1 complemento disponible (cross-sell/upsell) si aporta valor." },
-        { order: 4, name: "Accion", prompt: "Cierra con una pregunta concreta: cantidad deseada, zona/ciudad de envío y forma de pago." },
+        { order: 3, name: "Deseo", prompt: "Conecta el suplemento con el objetivo del cliente y pregunta cuántos frascos desea (1, 2 o 3+), aplicando la regla de delivery gratis (>= 150.000 Gs. o promo incluida)." },
+        { order: 4, name: "Accion", prompt: "NO pidas datos personales todavía. Primero confirma la cantidad deseada, aclara si califica para delivery gratis o según zona, y pregunta si tiene alguna otra duda antes de pedir sus datos." },
       ],
     },
     {
@@ -324,7 +324,7 @@ export async function seedPlaybooks() {
         { order: 1, name: "Situacion", prompt: "Haz máximo 1 pregunta corta para entender su objetivo (energía, descanso, digestión, control metabólico, etc.)." },
         { order: 2, name: "Problema", prompt: "Identifica qué le preocupa o qué ha probado antes sin hacer afirmaciones médicas." },
         { order: 3, name: "Implicacion", prompt: "Explica brevemente cómo la constancia y la dosis adecuada del suplemento ayudan a su objetivo." },
-        { order: 4, name: "Necesidad-Cierre", prompt: "Recomienda la mejor opción disponible con foto, promo por cantidad y pide zona de envío para cerrar." },
+        { order: 4, name: "Necesidad-Cierre", prompt: "Recomienda la mejor opción disponible con foto y promo por cantidad, pregunta cuántos frascos desea (1, 2 o 3+) y si tiene otra duda ANTES de pedir datos para el envío." },
       ],
     },
   ];
@@ -344,12 +344,31 @@ export async function seedPlaybooks() {
   // Asegurar que existan los playbooks e-commerce en instalaciones ya existentes
   let aidaSupId: string | null = null;
   for (const pb of ecommercePlaybooks) {
-    const found = await prisma.salesPlaybook.findFirst({ where: { name: pb.name } });
+    const found = await prisma.salesPlaybook.findFirst({
+      where: { name: pb.name },
+      include: { stages: true },
+    });
     if (!found) {
       const created = await createPlaybook(pb);
       if (pb.methodology === "AIDA") aidaSupId = created.id;
-    } else if (pb.methodology === "AIDA") {
-      aidaSupId = found.id;
+    } else {
+      if (pb.methodology === "AIDA") aidaSupId = found.id;
+      const hasOldSeedPrompt = found.stages.some(
+        (s) =>
+          s.prompt === "Cierra con una pregunta concreta: cantidad deseada, zona/ciudad de envío y forma de pago." ||
+          s.prompt === "Recomienda la mejor opción disponible con foto, promo por cantidad y pide zona de envío para cerrar.",
+      );
+      if (hasOldSeedPrompt) {
+        for (const st of pb.stages) {
+          const existingStage = found.stages.find((s) => s.order === st.order);
+          if (existingStage) {
+            await prisma.playbookStage.update({
+              where: { id: existingStage.id },
+              data: { name: st.name, prompt: st.prompt },
+            });
+          }
+        }
+      }
     }
   }
 

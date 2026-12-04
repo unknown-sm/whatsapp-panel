@@ -131,6 +131,7 @@ export async function generateResponse(
 - Ya estás atendiendo al cliente DENTRO de WhatsApp: NUNCA le digas que "escriba por WhatsApp" ni lo mandes a otro número (como +595 992 120 303) para concretar su pedido; coordina el pedido directamente en este chat.
 - Si el cliente dice algo ambiguo sin producto previo (ej. "sí quiero", "dale", "cuál es mi pedido?") y no hay producto reciente en esta conversación, pregúntale amablemente qué producto le gustaría consultar o pedir.
 - Usa formato de WhatsApp válido: negrita con un solo asterisco (*texto*), NUNCA doble asterisco (**texto**).
+- Si un producto no aparece en el inventario web pero sí figura en una Promoción activa o en el Conocimiento del negocio, SÍ está a la venta con los precios y condiciones allí indicados.
 
 ## Derivación a asesor humano
 - Si el cliente se muestra molesto, agresivo, insiste en algo fuera de política (ej. exigir entrega por la mañana o en horario fijo, pedir MotoBolt para cotizar según ubicación, reclamos, devoluciones o discusiones sin avance), mantén la calma, responde con amabilidad indicando que un asesor humano continuará atendiéndolo y añade al final: [[DERIVAR_HUMANO]].

@@ -63,6 +63,7 @@ export function formatActivePromoPrompt(promo: {
     `## Promoción activa en esta conversación: ${promo.name}`,
     ...(promo.message ? [`Mensaje inicial ya enviado al cliente: ${promo.message}`] : []),
     ...(promo.aiContext?.trim() ? [`Reglas específicas de esta promo: ${promo.aiContext.trim()}`] : []),
+    "Si este producto no aparece en el inventario de la web, SÍ lo vendemos según los precios y condiciones de esta promo.",
     "Continúa atendiendo esta promoción sin repetir innecesariamente la bienvenida ni contradecir sus condiciones.",
   ].join("\n");
 }

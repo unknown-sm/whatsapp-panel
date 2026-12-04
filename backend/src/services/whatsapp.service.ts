@@ -385,23 +385,80 @@ async function processBotFlow(conversation: any, userMessage: string) {
 
       const aiIndex = bot.flowSteps.findIndex((s) => s.stepType === "AI_AGENT");
       const nextStepIdx = aiIndex !== -1 ? aiIndex : contextVars.currentStepIndex || 0;
+      const activePromo = {
+        id: matchedPromo.id,
+        name: matchedPromo.name,
+        message: matchedPromo.message,
+        aiContext: matchedPromo.aiContext || null,
+        activatedAt: new Date().toISOString(),
+      };
       await prisma.conversation.update({
         where: { id: conversation.id },
         data: {
           contextVars: {
             ...contextVars,
             currentStepIndex: nextStepIdx,
-            activePromo: {
-              id: matchedPromo.id,
-              name: matchedPromo.name,
-              message: matchedPromo.message,
-              aiContext: matchedPromo.aiContext || null,
-              activatedAt: new Date().toISOString(),
-            },
+            activePromo,
           },
           currentStepId: bot.flowSteps[nextStepIdx]?.id || null,
         },
       });
+
+      // Intervencion automatica de apertura de venta tras enviar la foto+texto de la promo
+      if (aiIndex !== -1) {
+        const aiStep = bot.flowSteps[aiIndex];
+        const cfg = (aiStep.config as any) || {};
+        let configId = cfg.configId;
+        if (!configId) {
+          const defaultConfig = await prisma.aIConfig.findFirst({ where: { isDefault: true, isActive: true } });
+          configId = defaultConfig?.id;
+        }
+        if (configId) {
+          try {
+            const openerInstruction = [
+              formatActivePromoPrompt(activePromo),
+              "ACABAS DE ENVIAR la imagen y el texto inicial de arriba al cliente.",
+              "NO repitas la descripcion, precios ni medidas que ya estan en la imagen/texto.",
+              "Envia SOLO 1 o 2 lineas amables para iniciar la venta: pregunta cuantas unidades desea llevar y de que ciudad nos escribe (o resuelve lo que ya pregunto en su primer mensaje).",
+            ].join("\n");
+            const openerMessages: { role: string; content: string }[] = [];
+            const sys = bot.systemPrompt || cfg.systemPrompt;
+            if (sys) openerMessages.push({ role: "system", content: sys });
+            openerMessages.push({ role: "user", content: userMessage });
+
+            const [knowledge, playbookPrompt] = await Promise.all([
+              getKnowledgeContent(bot.id),
+              getPlaybookPromptForContact(conversation.contactId).catch(() => ""),
+            ]);
+            const rawOpener = await generateResponse(configId, openerMessages, {
+              botId: bot.id,
+              knowledge,
+              playbookPrompt,
+              promoPrompt: openerInstruction,
+              maxTokens: 180,
+            });
+            if (rawOpener) {
+              const preparedOpener = prepareBotResponse(rawOpener, userMessage, knowledge, openerMessages);
+              if (preparedOpener.text) {
+                const sentOpener = await engine.sendText(contact.phone, preparedOpener.text);
+                if (sentOpener) {
+                  const openerMsg = await prisma.message.create({
+                    data: {
+                      conversationId: conversation.id,
+                      direction: "outbound",
+                      type: "text",
+                      content: preparedOpener.text,
+                    },
+                  });
+                  getIo().emit("message:new", { ...openerMsg, timestamp: openerMsg.timestamp.toISOString() });
+                }
+              }
+            }
+          } catch (err) {
+            console.warn("[BOT] No se pudo enviar pregunta de apertura tras promo:", (err as Error).message);
+          }
+        }
+      }
       return;
     }
   }

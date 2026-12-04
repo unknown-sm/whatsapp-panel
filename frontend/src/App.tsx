@@ -6,6 +6,7 @@ import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import BotGrid from "./pages/BotGrid";
 import BotEditor from "./pages/BotEditor";
+import Promos from "./pages/Promos";
 import Conversations from "./pages/Conversations";
 import FollowUp from "./pages/FollowUp";
 import Settings from "./pages/Settings";
@@ -47,6 +48,7 @@ function App() {
         <Route index element={<Dashboard />} />
         <Route path="bots" element={<BotGrid />} />
         <Route path="bots/:id" element={<BotEditor />} />
+        <Route path="promos" element={<Promos />} />
         <Route path="conversations" element={<Conversations />} />
         <Route path="followup" element={<FollowUp />} />
         <Route path="pipeline" element={<Pipeline />} />

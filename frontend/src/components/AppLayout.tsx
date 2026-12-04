@@ -8,7 +8,7 @@ import AgentChatPanel from "./AgentChatPanel";
 import {
   LayoutDashboard, Bot, MessageSquare, Clock, Settings, LogOut,
   Menu, ChevronLeft, KanbanSquare, Target, Megaphone, BarChart3, FileText,
-  FlaskConical, Send, Star, ClipboardList, Globe, MessageCircle, Webhook, X,
+  FlaskConical, Send, Star, ClipboardList, Globe, MessageCircle, Webhook, X, Tag,
 } from "lucide-react";
 
 const languages: Record<string, { label: string; flag: string }> = {
@@ -49,6 +49,7 @@ export default function AppLayout() {
       title: "Automatizacion",
       items: [
         { to: "/bots", icon: Bot, label: t("sidebar.bots") },
+        { to: "/promos", icon: Tag, label: "Promos" },
         { to: "/followup", icon: Clock, label: t("sidebar.followup") },
         { to: "/broadcasts", icon: Megaphone, label: t("sidebar.broadcasts") },
         { to: "/templates", icon: Send, label: t("sidebar.templates") },

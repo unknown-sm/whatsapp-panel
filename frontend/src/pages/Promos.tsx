@@ -1,0 +1,430 @@
+import { useEffect, useState } from "react";
+import { useBotStore } from "../store/botStore";
+import api from "../services/api";
+import {
+  Tag, Plus, Search, Image as ImageIcon, Edit3, Trash2, Copy, Loader2, X,
+} from "lucide-react";
+import { Badge } from "../components/ui/Badge";
+
+interface PromoFormState {
+  id?: string;
+  name: string;
+  keywords: string;
+  message: string;
+  imageUrl: string;
+  aiContext: string;
+  priority: number;
+  isActive: boolean;
+}
+
+const EMPTY_FORM: PromoFormState = {
+  name: "",
+  keywords: "",
+  message: "",
+  imageUrl: "",
+  aiContext: "",
+  priority: 0,
+  isActive: true,
+};
+
+export default function Promos() {
+  const { bots, fetchBots } = useBotStore();
+  const [selectedBotId, setSelectedBotId] = useState("");
+  const [promos, setPromos] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "paused">("all");
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState<PromoFormState>(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    fetchBots();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedBotId && bots.length > 0) {
+      const def = bots.find((b) => b.isDefault) || bots[0];
+      setSelectedBotId(def.id);
+    }
+  }, [bots, selectedBotId]);
+
+  useEffect(() => {
+    if (selectedBotId) loadPromos(selectedBotId);
+    else if (bots.length === 0) setLoading(false);
+  }, [selectedBotId, bots.length]);
+
+  async function loadPromos(botId: string) {
+    setLoading(true);
+    try {
+      const { data } = await api.get(`/api/bots/${botId}/promos`);
+      setPromos(data.promos || []);
+    } catch {
+      setPromos([]);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleUploadImage(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !selectedBotId) return;
+    setUploading(true);
+    setError("");
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const { data } = await api.post(`/api/bots/${selectedBotId}/promos/upload`, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      setForm((prev) => ({ ...prev, imageUrl: data.imageUrl || "" }));
+    } catch (err: any) {
+      setError(err.response?.data?.error || "No se pudo subir la imagen");
+    } finally {
+      setUploading(false);
+      e.target.value = "";
+    }
+  }
+
+  async function handleSave() {
+    if (!selectedBotId) return;
+    if (!form.name.trim() || !form.keywords.trim() || !form.message.trim()) {
+      setError("Completa nombre, al menos una palabra clave y el mensaje inicial.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const payload = {
+        name: form.name.trim(),
+        keywords: form.keywords.split(",").map((k) => k.trim()).filter(Boolean),
+        message: form.message.trim(),
+        imageUrl: form.imageUrl.trim() || null,
+        aiContext: form.aiContext.trim() || null,
+        priority: Number(form.priority) || 0,
+        isActive: form.isActive,
+      };
+      if (form.id) {
+        await api.put(`/api/bots/${selectedBotId}/promos/${form.id}`, payload);
+      } else {
+        await api.post(`/api/bots/${selectedBotId}/promos`, payload);
+      }
+      setForm(EMPTY_FORM);
+      setShowForm(false);
+      await loadPromos(selectedBotId);
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Error guardando promo");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleToggle(promo: any) {
+    if (!selectedBotId) return;
+    await api.put(`/api/bots/${selectedBotId}/promos/${promo.id}`, { isActive: !promo.isActive });
+    await loadPromos(selectedBotId);
+  }
+
+  async function handleDelete(promoId: string) {
+    if (!selectedBotId) return;
+    await api.delete(`/api/bots/${selectedBotId}/promos/${promoId}`);
+    if (form.id === promoId) {
+      setForm(EMPTY_FORM);
+      setShowForm(false);
+    }
+    await loadPromos(selectedBotId);
+  }
+
+  function startEdit(promo: any) {
+    setForm({
+      id: promo.id,
+      name: promo.name,
+      keywords: (promo.keywords || []).join(", "),
+      message: promo.message,
+      imageUrl: promo.imageUrl || "",
+      aiContext: promo.aiContext || "",
+      priority: Number(promo.priority) || 0,
+      isActive: promo.isActive,
+    });
+    setError("");
+    setShowForm(true);
+  }
+
+  function startDuplicate(promo: any) {
+    setForm({
+      name: `${promo.name} (copia)`,
+      keywords: "",
+      message: promo.message,
+      imageUrl: promo.imageUrl || "",
+      aiContext: promo.aiContext || "",
+      priority: Number(promo.priority) || 0,
+      isActive: true,
+    });
+    setError("");
+    setShowForm(true);
+  }
+
+  const filtered = promos.filter((p) => {
+    if (statusFilter === "active" && !p.isActive) return false;
+    if (statusFilter === "paused" && p.isActive) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      p.name.toLowerCase().includes(q) ||
+      p.message.toLowerCase().includes(q) ||
+      (p.keywords || []).some((k: string) => k.toLowerCase().includes(q))
+    );
+  });
+
+  return (
+    <div>
+      <div className="page-header">
+        <div>
+          <h1>Promos por palabra clave</h1>
+          <p>Dispara imagen + mensaje automatico y contexto IA segun el codigo o frase de cada anuncio</p>
+        </div>
+        <button
+          onClick={() => {
+            setForm(EMPTY_FORM);
+            setError("");
+            setShowForm(!showForm);
+          }}
+          disabled={!selectedBotId}
+          className="btn-primary disabled:opacity-50"
+        >
+          {showForm && !form.id ? <X size={16} /> : <Plus size={16} />}
+          {showForm && !form.id ? "Cerrar" : "Nueva promo"}
+        </button>
+      </div>
+
+      {/* Barra de filtros */}
+      <div className="card p-3 mb-4 flex flex-wrap items-center gap-3">
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium text-ink-3">Bot:</span>
+          <select
+            value={selectedBotId}
+            onChange={(e) => setSelectedBotId(e.target.value)}
+            className="input text-sm !py-1.5"
+          >
+            {bots.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}{b.isDefault ? " (Por defecto)" : ""}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="relative flex-1 min-w-[200px]">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar por nombre o codigo (ej: ORE)..."
+            className="input w-full text-sm !py-1.5 !pl-8"
+          />
+        </div>
+
+        <div className="flex items-center gap-1">
+          {([
+            { id: "all", label: `Todas (${promos.length})` },
+            { id: "active", label: `Activas (${promos.filter((p) => p.isActive).length})` },
+            { id: "paused", label: `Pausadas (${promos.filter((p) => !p.isActive).length})` },
+          ] as const).map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setStatusFilter(tab.id)}
+              className={`px-2.5 py-1 rounded text-xs font-medium transition-colors ${
+                statusFilter === tab.id ? "bg-[var(--accent)] text-white" : "text-ink-2 hover:bg-[var(--bg-hover)]"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Formulario crear/editar */}
+      {showForm && (
+        <div className="card p-5 mb-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-ink">
+              {form.id ? "Editar promocion" : "Crear promocion"}
+            </h2>
+            <button
+              onClick={() => {
+                setShowForm(false);
+                setForm(EMPTY_FORM);
+              }}
+              className="btn-icon"
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs mb-1 text-ink-3">Nombre de la promo</label>
+              <input
+                value={form.name}
+                onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+                placeholder="Ej: Oregano 60 caps Delivery Gratis"
+                className="input w-full text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs mb-1 text-ink-3">Codigos / palabras clave (separados por coma)</label>
+              <input
+                value={form.keywords}
+                onChange={(e) => setForm((p) => ({ ...p, keywords: e.target.value }))}
+                placeholder="Ej: ORE, promo oregano"
+                className="input w-full text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs mb-1 text-ink-3">Prioridad (mayor se evalua primero)</label>
+              <input
+                type="number"
+                value={form.priority}
+                onChange={(e) => setForm((p) => ({ ...p, priority: Number(e.target.value) || 0 }))}
+                className="input w-full text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs mb-1 text-ink-3">Imagen de la promo (subir archivo o pegar URL)</label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={form.imageUrl}
+                onChange={(e) => setForm((p) => ({ ...p, imageUrl: e.target.value }))}
+                placeholder="https://... o /uploads/..."
+                className="input flex-1 text-sm min-w-[220px]"
+              />
+              <label className="btn-secondary text-xs py-2 px-3 cursor-pointer flex items-center gap-1.5">
+                <ImageIcon size={14} />
+                {uploading ? "Subiendo..." : "Subir imagen"}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  disabled={uploading}
+                  onChange={handleUploadImage}
+                />
+              </label>
+            </div>
+            {form.imageUrl && (
+              <div className="mt-2 flex items-center gap-3">
+                <img src={form.imageUrl} alt="Preview promo" className="w-16 h-16 object-cover rounded border border-border" />
+                <button onClick={() => setForm((p) => ({ ...p, imageUrl: "" }))} className="text-xs text-[var(--danger)] hover:underline">
+                  Quitar imagen
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs mb-1 text-ink-3">Mensaje inicial automatico (se envia con la imagen)</label>
+              <textarea
+                value={form.message}
+                onChange={(e) => setForm((p) => ({ ...p, message: e.target.value }))}
+                placeholder="Ej: ¡Hola! Gracias por consultar la promo de *Aceite de Oregano*..."
+                className="input w-full text-sm min-h-[90px] resize-y"
+              />
+            </div>
+            <div>
+              <label className="block text-xs mb-1 text-ink-3">Reglas adicionales para la IA en esta promo (opcional)</label>
+              <textarea
+                value={form.aiContext}
+                onChange={(e) => setForm((p) => ({ ...p, aiContext: e.target.value }))}
+                placeholder="Ej: Incluye delivery gratis en Asuncion y alrededores desde 1 unidad. Interior va por encomienda."
+                className="input w-full text-sm min-h-[90px] resize-y"
+              />
+            </div>
+          </div>
+
+          {error && <p className="text-xs text-[var(--danger)]">{error}</p>}
+
+          <div className="flex justify-end gap-2">
+            <button onClick={() => { setShowForm(false); setForm(EMPTY_FORM); }} className="btn-secondary text-sm">
+              Cancelar
+            </button>
+            <button onClick={handleSave} disabled={saving} className="btn-primary text-sm disabled:opacity-50">
+              {saving ? "Guardando..." : form.id ? "Actualizar promo" : "Guardar promo"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Listado */}
+      {loading ? (
+        <div className="flex items-center justify-center py-12 text-ink-3">
+          <Loader2 className="animate-spin mr-2" size={18} /> Cargando promos...
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="card text-center py-12">
+          <Tag size={36} className="mx-auto mb-3 text-ink-3 opacity-40" />
+          <p className="text-sm text-ink-2 font-medium">No hay promos para mostrar</p>
+          <p className="text-xs text-ink-3 mt-1">Crea una promo con su codigo (ej: ORE) y su imagen para activarla automaticamente.</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {filtered.map((promo) => (
+            <div key={promo.id} className="card p-4 flex items-start gap-3.5">
+              {promo.imageUrl ? (
+                <img src={promo.imageUrl} alt={promo.name} className="w-20 h-20 object-cover rounded-lg flex-shrink-0 border border-border" />
+              ) : (
+                <div className="w-20 h-20 rounded-lg flex items-center justify-center flex-shrink-0 bg-[var(--bg-panel)] text-ink-3">
+                  <ImageIcon size={22} />
+                </div>
+              )}
+
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h3 className="text-sm font-semibold text-ink truncate">{promo.name}</h3>
+                    <Badge variant={promo.isActive ? "success" : "default"}>
+                      {promo.isActive ? "Activa" : "Pausada"}
+                    </Badge>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {(promo.keywords || []).map((kw: string, i: number) => (
+                    <span key={i} className="pill text-[11px]">{kw}</span>
+                  ))}
+                </div>
+
+                <p className="text-xs text-ink-2 mt-2 whitespace-pre-line line-clamp-2">{promo.message}</p>
+                {promo.aiContext && (
+                  <p className="text-[11px] text-ink-3 mt-1 line-clamp-1">IA: {promo.aiContext}</p>
+                )}
+
+                <div className="flex items-center gap-2 mt-3">
+                  <button onClick={() => handleToggle(promo)} className="btn-secondary text-xs !py-1 !px-2.5">
+                    {promo.isActive ? "Pausar" : "Activar"}
+                  </button>
+                  <button onClick={() => startEdit(promo)} className="btn-icon !w-7 !h-7" title="Editar">
+                    <Edit3 size={13} />
+                  </button>
+                  <button onClick={() => startDuplicate(promo)} className="btn-icon !w-7 !h-7" title="Duplicar">
+                    <Copy size={13} />
+                  </button>
+                  <button
+                    onClick={() => handleDelete(promo.id)}
+                    className="btn-icon !w-7 !h-7 hover:!bg-[var(--danger-muted)] hover:!text-[var(--danger)]"
+                    title="Eliminar"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

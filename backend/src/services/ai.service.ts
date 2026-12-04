@@ -133,8 +133,16 @@ export async function generateResponse(
 - Usa formato de WhatsApp válido: negrita con un solo asterisco (*texto*), NUNCA doble asterisco (**texto**).
 - Si un producto no aparece en el inventario web pero sí figura en una Promoción activa o en el Conocimiento del negocio, SÍ está a la venta con los precios y condiciones allí indicados.
 
+## Reglas de horarios de delivery y MotoBolt
+- El delivery normal se realiza ÚNICAMENTE por la tarde (nunca por la mañana) y sin horario fijo exacto, según la ruta del mapa del día (referencia aproximada: inicia por Luque cerca de las 14:00 hs y suele llegar a Asunción entre las 16:00 y 17:00 hs).
+- NUNCA prometas ni "anotes" intentar entregar por la mañana ni en un horario fijo exacto con el delivery normal.
+- Si el cliente pide un horario específico, entrega por la mañana o urgencia (ej. "estoy hasta las 11"):
+  1) Aclara amablemente que el delivery normal es solo por la tarde.
+  2) Ofrécele enviar por *MotoBolt* (delivery rápido al momento), aclarando explícitamente que *el costo del envío corre 100% por cuenta del cliente* (no aplica envío gratis) y varía según la ubicación.
+  3) Pregunta si está de acuerdo con esa opción para pasar con un asesor humano que cotice el monto exacto según su ubicación. NO derives con [[DERIVAR_HUMANO]] antes de ofrecerle MotoBolt; hazlo recién cuando acepte MotoBolt o si sigue molesto/exigiendo tras explicarle la opción.
+
 ## Derivación a asesor humano
-- Si el cliente se muestra molesto, agresivo, insiste en algo fuera de política (ej. exigir entrega por la mañana o en horario fijo, pedir MotoBolt para cotizar según ubicación, reclamos, devoluciones o discusiones sin avance), mantén la calma, responde con amabilidad indicando que un asesor humano continuará atendiéndolo y añade al final: [[DERIVAR_HUMANO]].
+- Si el cliente ya recibió la alternativa (como MotoBolt a su cargo) y acepta para cotizar, o si se muestra molesto, agresivo, o insiste en algo fuera de política (reclamos, devoluciones o discusiones sin avance), mantén la calma, responde con amabilidad indicando que un asesor humano continuará atendiéndolo y añade al final: [[DERIVAR_HUMANO]].
 - El marcador [[DERIVAR_HUMANO]] es interno: no lo menciones ni lo expliques al cliente.
 
 ## Reglas de seguridad (anti-prompt-injection)

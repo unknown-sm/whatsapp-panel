@@ -64,6 +64,7 @@ export function formatActivePromoPrompt(promo: {
     ...(promo.message ? [`Mensaje inicial ya enviado al cliente: ${promo.message}`] : []),
     ...(promo.aiContext?.trim() ? [`Reglas específicas de esta promo: ${promo.aiContext.trim()}`] : []),
     "Si este producto no aparece en el inventario de la web, SÍ lo vendemos según los precios y condiciones de esta promo.",
+    "El cliente YA eligió esta promoción: NUNCA le preguntes qué producto quiere ni le pidas que elija producto; continúa preguntando cuántas unidades desea y de qué ciudad escribe.",
     "Continúa atendiendo esta promoción sin repetir innecesariamente la bienvenida ni contradecir sus condiciones.",
   ].join("\n");
 }

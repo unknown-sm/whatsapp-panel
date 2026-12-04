@@ -129,7 +129,7 @@ export async function generateResponse(
     }
     systemPrompt += `\n\n## Reglas del canal WhatsApp
 - Ya estás atendiendo al cliente DENTRO de WhatsApp: NUNCA le digas que "escriba por WhatsApp" ni lo mandes a otro número (como +595 992 120 303) para concretar su pedido; coordina el pedido directamente en este chat.
-- Si el cliente dice algo ambiguo sin producto previo (ej. "sí quiero", "dale", "cuál es mi pedido?") y no hay producto reciente en esta conversación, pregúntale amablemente qué producto le gustaría consultar o pedir.
+- Si el cliente dice algo ambiguo ("sí quiero", "dale", "cuál es mi pedido?") y NO hay ninguna "Promoción activa en esta conversación" ni producto en los mensajes recientes, pregúntale qué producto le gustaría consultar. Si SÍ hay una Promoción activa o producto reciente, asume que habla de ese producto y continúa con la cantidad y ciudad.
 - Usa formato de WhatsApp válido: negrita con un solo asterisco (*texto*), NUNCA doble asterisco (**texto**).
 - Si un producto no aparece en el inventario web pero sí figura en una Promoción activa o en el Conocimiento del negocio, SÍ está a la venta con los precios y condiciones allí indicados.
 

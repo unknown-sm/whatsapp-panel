@@ -123,11 +123,11 @@ const FREE_DELIVERY_MIN_GS = 150_000;
 
 function formatDeliveryRule(p: StoreProduct): string {
   if (p.delivery_gratis) {
-    return "Envío: puede tener delivery gratis SOLO dentro del área de cobertura (consultar ciudad antes de confirmarlo; fuera de zona va por encomienda)";
+    return "Delivery / Encomienda: puede tener delivery gratis SOLO en Asunción y alrededores (consultar ciudad antes de confirmarlo; al interior va por encomienda)";
   }
   const basePrice = Number(p.precio) || 0;
   if (basePrice >= FREE_DELIVERY_MIN_GS) {
-    return "Envío: puede calificar para delivery gratis desde 1 unidad SOLO dentro del área de cobertura (consultar ciudad antes de confirmarlo)";
+    return "Delivery / Encomienda: puede calificar para delivery gratis desde 1 unidad SOLO en Asunción y alrededores (consultar ciudad antes de confirmarlo)";
   }
   const tiers = Array.isArray(p.price_tiers)
     ? [...p.price_tiers].filter((t) => t && Number(t.min_cantidad) > 0).sort((a, b) => a.min_cantidad - b.min_cantidad)
@@ -145,9 +145,9 @@ function formatDeliveryRule(p: StoreProduct): string {
     }
   }
   if (freeAtQty) {
-    return `Envío: 1 unidad no tiene delivery gratis; desde ${freeAtQty} unidades (${formatPriceGs(freeAtTotal)}) puede calificar para delivery gratis SOLO si está dentro del área de cobertura (preguntar ciudad antes de prometerlo)`;
+    return `Delivery / Encomienda: 1 unidad no tiene delivery gratis; desde ${freeAtQty} unidades (${formatPriceGs(freeAtTotal)}) puede calificar para delivery gratis SOLO si está en Asunción y alrededores (preguntar ciudad antes de prometerlo)`;
   }
-  return "Envío: en pedidos desde 150.000 Gs. puede calificar para delivery gratis SOLO dentro del área de cobertura (consultar ciudad antes de confirmarlo)";
+  return "Delivery / Encomienda: en pedidos desde 150.000 Gs. puede calificar para delivery gratis SOLO en Asunción y alrededores (consultar ciudad antes de confirmarlo)";
 }
 
 function formatPromotions(p: StoreProduct): string[] {
@@ -311,7 +311,7 @@ export function formatMatchingInventory(
     "Indica si está disponible o agotado, pero NO menciones al cliente la cantidad exacta de unidades en stock.",
     "Si el producto tiene 'Promociones por cantidad', menciónala proactivamente incluso si consulta por 1 unidad mostrando SIEMPRE el precio total de la promo (ej: '*2 unidades por 150.000 Gs.*' y opcionalmente el precio unitario).",
     "Si el producto tiene 'Complementos/alternativas disponibles', sugiere uno de forma natural cuando ayude al objetivo del cliente o si el producto consultado está agotado.",
-    "Regla de delivery: NUNCA prometas ni digas que el cliente 'ya tiene delivery gratis' sin saber primero su ciudad. Si aún no dijo su ciudad, menciona siempre 'delivery gratis en Asunción y alrededores' (en pedidos desde 150.000 Gs. o productos con promo incluida) y pregúntale de qué ciudad es. Recién cuando confirme su ciudad: si está en Asunción o alrededores confirma si califica; si es del interior del país, aclara que se envía por encomienda (el costo lo fija la empresa de transporte).",
+    "Regla de delivery: NUNCA digas 'envío gratis' ni prometas delivery gratis sin saber primero su ciudad. Si aún no dijo su ciudad, menciona siempre 'delivery gratis en Asunción y alrededores' (en pedidos desde 150.000 Gs. o productos con promo incluida) y pregúntale de qué ciudad es. Recién cuando confirme su ciudad: si está en Asunción o alrededores confirma si califica; si es del interior del país, aclara que se envía por encomienda (costo a cargo del cliente según la transportadora, y el pedido se abona previo al despacho).",
     "Si un producto figura como AGOTADO, di claramente que está agotado o sin stock; nunca lo ofrezcas como disponible.",
     "Si el cliente consulta por un producto específico y solo hay UNA opción DISPONIBLE (aunque otras presentaciones estén agotadas), incluye de una vez su [[IMAGEN:url_exacta]] usando su IMAGEN_PRODUCTO.",
     ...lines,

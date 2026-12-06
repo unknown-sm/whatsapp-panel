@@ -21,7 +21,7 @@ export async function createPromo(req: Request, res: Response) {
   try {
     const orgId = getOrgId(req);
     if (!orgId) return res.status(400).json({ error: "Usuario sin organizacion" });
-    const { name, keywords, message, imageUrl, aiContext, isActive, priority } = req.body || {};
+    const { name, category, keywords, message, imageUrl, aiContext, isActive, priority } = req.body || {};
     const kwList = Array.isArray(keywords)
       ? keywords
       : typeof keywords === "string"
@@ -32,6 +32,7 @@ export async function createPromo(req: Request, res: Response) {
     }
     const promo = await promoService.createPromo(req.params.id, orgId, {
       name,
+      category,
       keywords: kwList,
       message,
       imageUrl,

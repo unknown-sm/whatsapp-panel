@@ -403,6 +403,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
       const activePromo = {
         id: matchedPromo.id,
         name: matchedPromo.name,
+        category: matchedPromo.category || "general",
         message: matchedPromo.message,
         aiContext: matchedPromo.aiContext || null,
         activatedAt: new Date().toISOString(),
@@ -434,7 +435,10 @@ async function processBotFlow(conversation: any, userMessage: string) {
               formatActivePromoPrompt(activePromo),
               "ACABAS DE ENVIAR la imagen y el texto inicial de arriba al cliente.",
               "NO repitas la descripcion, precios ni medidas que ya estan en la imagen/texto.",
-              "Envia SOLO 1 o 2 lineas amables para iniciar la venta: pregunta cuantas unidades desea llevar y de que ciudad nos escribe (o resuelve lo que ya pregunto en su primer mensaje).",
+              "Envia SOLO 1 o 2 lineas amables para iniciar la venta siguiendo la ETAPA 1 de la Estrategia de venta activa (Playbook) y el enfoque del nicho arriba indicado:",
+              "- Si el Playbook activo es AIDA (directo): pregunta cuantas unidades/frascos desea llevar y de que ciudad nos escribe (si el texto inicial no incluyo precio, indicalo brevemente desde las reglas o inventario).",
+              "- Si el Playbook activo es SPIN (consultivo): haz primero 1 pregunta consultiva corta segun el nicho (en Suplementos: objetivo de bienestar o si ya lo probo; en Hogar: para cuantas puertas/ambientes o que problema busca resolver) ANTES de empujar cantidad.",
+              "- Si el cliente ya hizo una pregunta concreta en su primer mensaje, respondela primero brevemente.",
             ].join("\n");
             const openerMessages: { role: string; content: string }[] = [];
             const sys = bot.systemPrompt || cfg.systemPrompt;

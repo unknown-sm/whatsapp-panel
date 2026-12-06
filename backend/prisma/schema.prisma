@@ -166,6 +166,7 @@ model BotPromo {
   orgId     String?
   botId     String
   name      String
+  category  String   @default("general")
   keywords  String[]
   message   String
   imageUrl  String?

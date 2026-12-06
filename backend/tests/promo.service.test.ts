@@ -39,4 +39,14 @@ describe("promo.service", () => {
     assert.match(text, /Promoción activa en esta conversación: Oregano 60 caps Delivery Gratis/);
     assert.match(text, /Delivery gratis en Asuncion y alrededores desde 1 unidad/);
   });
+
+  it("incluye guia de nicho para suplementos y hogar", () => {
+    const sup = formatActivePromoPrompt({ ...PROMOS[0], category: "suplementos" });
+    assert.match(sup, /Nicho: SUPLEMENTOS/);
+    assert.match(sup, /Playbook activo/);
+
+    const hogar = formatActivePromoPrompt({ ...PROMOS[1], name: "Goma Sello", category: "hogar" });
+    assert.match(hogar, /Nicho: PRODUCTOS PARA EL HOGAR/);
+    assert.match(hogar, /enfoque práctico/i);
+  });
 });

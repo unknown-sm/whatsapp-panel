@@ -3,6 +3,7 @@ import prisma from "../lib/prisma";
 export interface PromoLike {
   id: string;
   name: string;
+  category?: string | null;
   keywords: string[];
   message: string;
   imageUrl?: string | null;
@@ -56,15 +57,25 @@ export function matchBotPromo<T extends PromoLike>(text: string, promos: T[]): T
 
 export function formatActivePromoPrompt(promo: {
   name: string;
+  category?: string | null;
   message?: string | null;
   aiContext?: string | null;
 }): string {
+  const cat = (promo.category || "general").toLowerCase();
+  const nicheHint =
+    cat === "suplementos"
+      ? "Nicho: SUPLEMENTOS (enfoque consultivo en bienestar y objetivo del cliente, sin afirmaciones médicas; hablar de frascos/presentaciones)."
+      : cat === "hogar"
+        ? "Nicho: PRODUCTOS PARA EL HOGAR (enfoque práctico en utilidad, medidas, colores, facilidad de uso y cantidad de unidades/ambientes/puertas)."
+        : null;
+
   return [
     `## Promoción activa en esta conversación: ${promo.name}`,
+    ...(nicheHint ? [nicheHint] : []),
     ...(promo.message ? [`Mensaje inicial ya enviado al cliente: ${promo.message}`] : []),
     ...(promo.aiContext?.trim() ? [`Reglas específicas de esta promo: ${promo.aiContext.trim()}`] : []),
     "Si este producto no aparece en el inventario de la web, SÍ lo vendemos según los precios y condiciones de esta promo.",
-    "El cliente YA eligió esta promoción: NUNCA le preguntes qué producto quiere ni le pidas que elija producto; continúa preguntando cuántas unidades desea y de qué ciudad escribe.",
+    "El cliente YA eligió esta promoción: NUNCA le preguntes qué producto quiere ni le pidas que elija producto; continúa la venta respetando el Playbook activo.",
     "Continúa atendiendo esta promoción sin repetir innecesariamente la bienvenida ni contradecir sus condiciones.",
   ].join("\n");
 }
@@ -87,6 +98,7 @@ export async function createPromo(
   orgId: string,
   data: {
     name: string;
+    category?: string | null;
     keywords: string[];
     message: string;
     imageUrl?: string | null;
@@ -101,6 +113,7 @@ export async function createPromo(
       orgId,
       botId,
       name: data.name.trim(),
+      category: data.category?.trim() || "general",
       keywords: data.keywords.map((k) => k.trim()).filter(Boolean),
       message: data.message.trim(),
       imageUrl: data.imageUrl?.trim() || null,
@@ -117,6 +130,7 @@ export async function updatePromo(
   orgId: string,
   data: Partial<{
     name: string;
+    category: string;
     keywords: string[];
     message: string;
     imageUrl: string | null;
@@ -133,6 +147,7 @@ export async function updatePromo(
     where: { id: promoId },
     data: {
       ...(data.name !== undefined ? { name: data.name.trim() } : {}),
+      ...(data.category !== undefined ? { category: data.category?.trim() || "general" } : {}),
       ...(data.keywords !== undefined ? { keywords: data.keywords.map((k) => k.trim()).filter(Boolean) } : {}),
       ...(data.message !== undefined ? { message: data.message.trim() } : {}),
       ...(data.imageUrl !== undefined ? { imageUrl: data.imageUrl?.trim() || null } : {}),

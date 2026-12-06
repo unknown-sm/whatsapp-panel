@@ -65,12 +65,13 @@ export default function BotEditor() {
   const [promoForm, setPromoForm] = useState<{
     id?: string;
     name: string;
+    category: "general" | "suplementos" | "hogar";
     keywords: string;
     message: string;
     imageUrl: string;
     aiContext: string;
     isActive: boolean;
-  }>({ name: "", keywords: "", message: "", imageUrl: "", aiContext: "", isActive: true });
+  }>({ name: "", category: "general", keywords: "", message: "", imageUrl: "", aiContext: "", isActive: true });
   const [promoSaving, setPromoSaving] = useState(false);
   const [promoUploading, setPromoUploading] = useState(false);
   const [promoError, setPromoError] = useState("");
@@ -121,6 +122,7 @@ export default function BotEditor() {
     try {
       const payload = {
         name: promoForm.name.trim(),
+        category: promoForm.category,
         keywords: promoForm.keywords.split(",").map((k) => k.trim()).filter(Boolean),
         message: promoForm.message.trim(),
         imageUrl: promoForm.imageUrl.trim() || null,
@@ -132,7 +134,7 @@ export default function BotEditor() {
       } else {
         await api.post(`/api/bots/${id}/promos`, payload);
       }
-      setPromoForm({ name: "", keywords: "", message: "", imageUrl: "", aiContext: "", isActive: true });
+      setPromoForm({ name: "", category: "general", keywords: "", message: "", imageUrl: "", aiContext: "", isActive: true });
       await loadPromos();
     } catch (err: any) {
       setPromoError(err.response?.data?.error || "Error guardando promo");
@@ -151,7 +153,7 @@ export default function BotEditor() {
     if (!id) return;
     await api.delete(`/api/bots/${id}/promos/${promoId}`);
     if (promoForm.id === promoId) {
-      setPromoForm({ name: "", keywords: "", message: "", imageUrl: "", aiContext: "", isActive: true });
+      setPromoForm({ name: "", category: "general", keywords: "", message: "", imageUrl: "", aiContext: "", isActive: true });
     }
     await loadPromos();
   }
@@ -477,7 +479,7 @@ export default function BotEditor() {
                 </h3>
                 {promoForm.id && (
                   <button
-                    onClick={() => setPromoForm({ name: "", keywords: "", message: "", imageUrl: "", aiContext: "", isActive: true })}
+                    onClick={() => setPromoForm({ name: "", category: "general", keywords: "", message: "", imageUrl: "", aiContext: "", isActive: true })}
                     className="text-xs underline"
                     style={{ color: "var(--text-tertiary)" }}
                   >
@@ -486,7 +488,7 @@ export default function BotEditor() {
                 )}
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs mb-1" style={{ color: "var(--text-tertiary)" }}>Nombre de la promo</label>
                   <input
@@ -495,6 +497,18 @@ export default function BotEditor() {
                     placeholder="Ej: Oregano 60 caps Delivery Gratis"
                     className="input w-full text-sm"
                   />
+                </div>
+                <div>
+                  <label className="block text-xs mb-1" style={{ color: "var(--text-tertiary)" }}>Nicho / tipo de producto</label>
+                  <select
+                    value={promoForm.category}
+                    onChange={(e) => setPromoForm((p) => ({ ...p, category: e.target.value as "general" | "suplementos" | "hogar" }))}
+                    className="input w-full text-sm"
+                  >
+                    <option value="general">General</option>
+                    <option value="suplementos">Suplementos</option>
+                    <option value="hogar">Hogar</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-xs mb-1" style={{ color: "var(--text-tertiary)" }}>Palabras clave / codigos (separados por coma)</label>
@@ -589,6 +603,11 @@ export default function BotEditor() {
                         <span className={`text-[10px] px-2 py-0.5 rounded-full ${promo.isActive ? "bg-emerald-500/15 text-emerald-400" : "bg-zinc-500/15 text-zinc-400"}`}>
                           {promo.isActive ? "Activa" : "Pausada"}
                         </span>
+                        {promo.category && promo.category !== "general" && (
+                          <span className={`text-[10px] px-2 py-0.5 rounded-full ${promo.category === "suplementos" ? "bg-sky-500/15 text-sky-400" : "bg-amber-500/15 text-amber-400"}`}>
+                            {promo.category === "suplementos" ? "Suplementos" : "Hogar"}
+                          </span>
+                        )}
                       </div>
                       <div className="flex flex-wrap gap-1 mt-1">
                         {(promo.keywords || []).map((kw: string, i: number) => (
@@ -613,6 +632,7 @@ export default function BotEditor() {
                           setPromoForm({
                             id: promo.id,
                             name: promo.name,
+                            category: promo.category === "suplementos" || promo.category === "hogar" ? promo.category : "general",
                             keywords: (promo.keywords || []).join(", "),
                             message: promo.message,
                             imageUrl: promo.imageUrl || "",

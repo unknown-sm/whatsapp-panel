@@ -307,24 +307,24 @@ export async function seedPlaybooks() {
   const ecommercePlaybooks = [
     {
       name: "AIDA - Venta Suplementos",
-      description: "Para consultas de producto por WhatsApp: respuesta directa, promo por cantidad, complemento y cierre.",
+      description: "Venta directa por WhatsApp (suplementos u hogar): respuesta rápida, promo por cantidad y cierre ágil.",
       methodology: "AIDA",
       stages: [
-        { order: 1, name: "Atencion", prompt: "Confirma disponibilidad y precio real al instante con el beneficio principal del suplemento." },
-        { order: 2, name: "Interes", prompt: "Destaca el ahorro si tiene promo por cantidad (ej. llevando 2 o más unidades) o delivery gratis." },
-        { order: 3, name: "Deseo", prompt: "Conecta el suplemento con el objetivo del cliente y pregunta cuántos frascos desea (1, 2 o 3+), aplicando la regla de delivery gratis (>= 150.000 Gs. o promo incluida)." },
-        { order: 4, name: "Accion", prompt: "NO pidas datos personales todavía. Primero confirma la cantidad deseada, aclara si califica para delivery gratis o según zona, y pregunta si tiene alguna otra duda antes de pedir sus datos." },
+        { order: 1, name: "Atencion", prompt: "Confirma disponibilidad y precio real al instante con el beneficio principal del producto (suplemento o artículo del hogar)." },
+        { order: 2, name: "Interes", prompt: "Destaca el ahorro si tiene promo por cantidad (ej. llevando 2 o más unidades) o delivery gratis en Asunción y alrededores." },
+        { order: 3, name: "Deseo", prompt: "Conecta el producto con el objetivo del cliente y pregunta cuántas unidades o frascos desea (1, 2 o 3+), aplicando la regla de delivery gratis (>= 150.000 Gs. o promo incluida)." },
+        { order: 4, name: "Accion", prompt: "NO pidas datos personales todavía. Primero confirma la cantidad deseada, aclara si califica para delivery gratis o encomienda según ciudad, y pregunta si tiene alguna otra duda antes de pedir sus datos." },
       ],
     },
     {
       name: "SPIN - Venta Consultiva Suplementos",
-      description: "Ideal cuando el cliente consulta por objetivo o molestia sin pedir un producto concreto.",
+      description: "Venta consultiva por WhatsApp (suplementos u hogar): primero entiende la necesidad antes de empujar cantidad.",
       methodology: "SPIN",
       stages: [
-        { order: 1, name: "Situacion", prompt: "Haz máximo 1 pregunta corta para entender su objetivo (energía, descanso, digestión, control metabólico, etc.)." },
-        { order: 2, name: "Problema", prompt: "Identifica qué le preocupa o qué ha probado antes sin hacer afirmaciones médicas." },
-        { order: 3, name: "Implicacion", prompt: "Explica brevemente cómo la constancia y la dosis adecuada del suplemento ayudan a su objetivo." },
-        { order: 4, name: "Necesidad-Cierre", prompt: "Recomienda la mejor opción disponible con foto y promo por cantidad, pregunta cuántos frascos desea (1, 2 o 3+) y si tiene otra duda ANTES de pedir datos para el envío." },
+        { order: 1, name: "Situacion", prompt: "Haz máximo 1 pregunta corta para entender su situación (en suplementos: objetivo de bienestar; en hogar: cuántas puertas/ambientes o qué problema busca resolver)." },
+        { order: 2, name: "Problema", prompt: "Identifica qué le preocupa o qué necesita mejorar (sin hacer afirmaciones médicas en suplementos)." },
+        { order: 3, name: "Implicacion", prompt: "Explica brevemente cómo el producto adecuado y la cantidad correcta resuelven mejor su necesidad (constancia en suplementos o cobertura completa en hogar)." },
+        { order: 4, name: "Necesidad-Cierre", prompt: "Recomienda la mejor opción disponible con promo por cantidad, pregunta cuántas unidades o frascos desea (1, 2 o 3+) y si tiene otra duda ANTES de pedir datos para el envío." },
       ],
     },
   ];
@@ -356,7 +356,9 @@ export async function seedPlaybooks() {
       const hasOldSeedPrompt = found.stages.some(
         (s) =>
           s.prompt === "Cierra con una pregunta concreta: cantidad deseada, zona/ciudad de envío y forma de pago." ||
-          s.prompt === "Recomienda la mejor opción disponible con foto, promo por cantidad y pide zona de envío para cerrar.",
+          s.prompt === "Recomienda la mejor opción disponible con foto, promo por cantidad y pide zona de envío para cerrar." ||
+          s.prompt === "Confirma disponibilidad y precio real al instante con el beneficio principal del suplemento." ||
+          s.prompt === "Haz máximo 1 pregunta corta para entender su objetivo (energía, descanso, digestión, control metabólico, etc.).",
       );
       if (hasOldSeedPrompt) {
         for (const st of pb.stages) {

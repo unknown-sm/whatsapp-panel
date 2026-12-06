@@ -6,9 +6,18 @@ import {
 } from "lucide-react";
 import { Badge } from "../components/ui/Badge";
 
+type PromoCategory = "general" | "suplementos" | "hogar";
+
+const CATEGORY_LABELS: Record<PromoCategory, string> = {
+  general: "General",
+  suplementos: "Suplementos",
+  hogar: "Hogar",
+};
+
 interface PromoFormState {
   id?: string;
   name: string;
+  category: PromoCategory;
   keywords: string;
   message: string;
   imageUrl: string;
@@ -19,6 +28,7 @@ interface PromoFormState {
 
 const EMPTY_FORM: PromoFormState = {
   name: "",
+  category: "general",
   keywords: "",
   message: "",
   imageUrl: "",
@@ -34,6 +44,7 @@ export default function Promos() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "paused">("all");
+  const [categoryFilter, setCategoryFilter] = useState<"all" | PromoCategory>("all");
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<PromoFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -99,6 +110,7 @@ export default function Promos() {
     try {
       const payload = {
         name: form.name.trim(),
+        category: form.category,
         keywords: form.keywords.split(",").map((k) => k.trim()).filter(Boolean),
         message: form.message.trim(),
         imageUrl: form.imageUrl.trim() || null,
@@ -141,6 +153,7 @@ export default function Promos() {
     setForm({
       id: promo.id,
       name: promo.name,
+      category: (promo.category === "suplementos" || promo.category === "hogar" ? promo.category : "general"),
       keywords: (promo.keywords || []).join(", "),
       message: promo.message,
       imageUrl: promo.imageUrl || "",
@@ -155,6 +168,7 @@ export default function Promos() {
   function startDuplicate(promo: any) {
     setForm({
       name: `${promo.name} (copia)`,
+      category: (promo.category === "suplementos" || promo.category === "hogar" ? promo.category : "general"),
       keywords: "",
       message: promo.message,
       imageUrl: promo.imageUrl || "",
@@ -169,6 +183,8 @@ export default function Promos() {
   const filtered = promos.filter((p) => {
     if (statusFilter === "active" && !p.isActive) return false;
     if (statusFilter === "paused" && p.isActive) return false;
+    const cat = p.category || "general";
+    if (categoryFilter !== "all" && cat !== categoryFilter) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -226,6 +242,20 @@ export default function Promos() {
           />
         </div>
 
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium text-ink-3">Nicho:</span>
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value as "all" | PromoCategory)}
+            className="input text-sm !py-1.5"
+          >
+            <option value="all">Todos</option>
+            <option value="suplementos">Suplementos</option>
+            <option value="hogar">Hogar</option>
+            <option value="general">General</option>
+          </select>
+        </div>
+
         <div className="flex items-center gap-1">
           {([
             { id: "all", label: `Todas (${promos.length})` },
@@ -263,7 +293,7 @@ export default function Promos() {
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
             <div>
               <label className="block text-xs mb-1 text-ink-3">Nombre de la promo</label>
               <input
@@ -272,6 +302,18 @@ export default function Promos() {
                 placeholder="Ej: Oregano 60 caps Delivery Gratis"
                 className="input w-full text-sm"
               />
+            </div>
+            <div>
+              <label className="block text-xs mb-1 text-ink-3">Nicho / tipo de producto</label>
+              <select
+                value={form.category}
+                onChange={(e) => setForm((p) => ({ ...p, category: e.target.value as PromoCategory }))}
+                className="input w-full text-sm"
+              >
+                <option value="general">General</option>
+                <option value="suplementos">Suplementos</option>
+                <option value="hogar">Hogar</option>
+              </select>
             </div>
             <div>
               <label className="block text-xs mb-1 text-ink-3">Codigos / palabras clave (separados por coma)</label>
@@ -383,11 +425,16 @@ export default function Promos() {
 
               <div className="flex-1 min-w-0">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap">
                     <h3 className="text-sm font-semibold text-ink truncate">{promo.name}</h3>
                     <Badge variant={promo.isActive ? "success" : "default"}>
                       {promo.isActive ? "Activa" : "Pausada"}
                     </Badge>
+                    {promo.category && promo.category !== "general" && (
+                      <Badge variant={promo.category === "suplementos" ? "brand" : "warning"}>
+                        {CATEGORY_LABELS[(promo.category as PromoCategory)] || promo.category}
+                      </Badge>
+                    )}
                   </div>
                 </div>
 

@@ -48,6 +48,9 @@ services:
       # Seguridad del comando /reset por WhatsApp
       ALLOW_CHAT_RESET: ${ALLOW_CHAT_RESET:-false}
       RESET_ALLOWED_PHONES: ${RESET_ALLOWED_PHONES:-}
+      # Transcripcion de notas de voz via OpenRouter
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_TRANSCRIBE_MODEL: ${OPENROUTER_TRANSCRIBE_MODEL:-openai/whisper-large-v3-turbo}
     depends_on:
       whatsapp-db:
         condition: service_healthy

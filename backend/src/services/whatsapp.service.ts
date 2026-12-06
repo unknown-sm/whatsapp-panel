@@ -51,6 +51,17 @@ export async function sendWhatsAppMedia(phoneNumber: string, buffer: Buffer, mim
   return engine.sendMedia(phoneNumber, buffer, mimeType, type, caption, filename);
 }
 
+/** Combina el texto del mensaje con la transcripcion de voz para que la IA entienda audios. */
+export function formatInboundContentForAI(content: string, transcription?: string | null): string {
+  const cleanTranscript = transcription?.trim();
+  if (!cleanTranscript) return content;
+  const cleanContent = (content || "").trim();
+  if (!cleanContent || cleanContent === "[audio]" || cleanContent === "[voice]") {
+    return `[Nota de voz]: ${cleanTranscript}`;
+  }
+  return `${cleanContent}\n[Nota de voz]: ${cleanTranscript}`;
+}
+
 export async function processIncomingMessage(data: any, organizationId?: string) {
   const entry = data.entry?.[0];
   if (!entry) return;
@@ -165,13 +176,16 @@ export async function processIncomingMessage(data: any, organizationId?: string)
       }
 
       // Download + save media locally (if any)
-      let savedMedia: { localPath: string; url: string; filename: string; size: number } | null = null;
+      let savedMedia: { localPath: string; url: string; filename: string; size: number; buffer: Buffer; mimeType: string } | null = null;
       let transcription: string | null = null;
       if (media) {
         try {
           savedMedia = await mediaService.saveMediaLocally(media.mediaId, media.mimeType || "application/octet-stream");
           if (media.type === "audio" || media.type === "voice") {
-            transcription = await mediaService.transcribeAudioIfPossible(media.mediaId);
+            transcription = await mediaService.transcribeAudioIfPossible(
+              media.mediaId,
+              savedMedia ? { buffer: savedMedia.buffer, mimeType: savedMedia.mimeType } : undefined,
+            );
           }
         } catch (mediaErr) {
           console.error(`[MEDIA] No se pudo descargar archivo ${media.mediaId}:`, mediaErr);
@@ -271,7 +285,8 @@ export async function processIncomingMessage(data: any, organizationId?: string)
             await sendWhatsAppMessage(phone, "Memoria del bot reiniciada. Empezamos de cero: escribi tu consulta.");
             continue;
           }
-          botMessageBatcher.push(conversation.id, { text, inboundMessageId: msg.id });
+          const botInputText = formatInboundContentForAI(text, transcription);
+          botMessageBatcher.push(conversation.id, { text: botInputText, inboundMessageId: msg.id });
         }
       }
     }
@@ -562,7 +577,9 @@ async function processBotFlow(conversation: any, userMessage: string) {
       for (const msg of messages) {
         aiMessages.push({
           role: msg.direction === "inbound" ? "user" : "assistant",
-          content: msg.content,
+          content: msg.direction === "inbound"
+            ? formatInboundContentForAI(msg.content, msg.transcription)
+            : msg.content,
         });
       }
 

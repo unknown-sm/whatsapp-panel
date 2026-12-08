@@ -134,6 +134,12 @@ export async function processIncomingMessage(data: any, organizationId?: string)
 
       // Attribution: referral CTWA (ctwa_clid + IDs de campaña) o ref legacy
       const wabaId = typeof entry.id === "string" ? entry.id : undefined;
+      if (wabaId && value?.metadata?.phone_number_id) {
+        prisma.whatsappConfig.updateMany({
+          where: { phoneNumberId: String(value.metadata.phone_number_id), wabaId: null },
+          data: { wabaId },
+        }).catch(() => {});
+      }
       const ctwaClid = typeof referral?.ctwa_clid === "string" ? referral.ctwa_clid : undefined;
       const ref = ctwaClid || data.ref || data.entry?.[0]?.changes?.[0]?.value?.ref;
       if (ref || referral) {

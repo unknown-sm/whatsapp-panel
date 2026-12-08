@@ -28,6 +28,13 @@ export async function exchangeForLongLivedToken(shortLivedToken: string): Promis
   }
 }
 
+export function extractWabaIdFromWebhookPayload(payload: any): string | null {
+  const raw = payload?.entry?.[0]?.id;
+  if (typeof raw === "string" && raw.trim()) return raw.trim();
+  if (typeof raw === "number") return String(raw);
+  return null;
+}
+
 export function extractWabaIdsFromDebugToken(debugData: any): string[] {
   const scopes = debugData?.data?.granular_scopes || debugData?.granular_scopes || [];
   if (!Array.isArray(scopes)) return [];
@@ -106,7 +113,30 @@ export async function discoverWabaId(
     }
   } catch {}
 
-  // Strategy C: DB AdAttribution or env fallback
+  // Strategy C1: Stored WebhookEvent payloads (Meta sends entry[0].id = WABA ID on every message)
+  try {
+    let events = await prisma.webhookEvent.findMany({
+      where: phoneNumberId ? { phoneNumberId: String(phoneNumberId) } : undefined,
+      orderBy: { createdAt: "desc" },
+      take: 5,
+      select: { payload: true },
+    });
+    if (events.length === 0 && phoneNumberId) {
+      events = await prisma.webhookEvent.findMany({
+        orderBy: { createdAt: "desc" },
+        take: 5,
+        select: { payload: true },
+      });
+    }
+    for (const ev of events) {
+      const wabaFromWebhook = extractWabaIdFromWebhookPayload(ev.payload);
+      if (wabaFromWebhook) {
+        return { wabaId: wabaFromWebhook, wabas: [{ id: wabaFromWebhook }] };
+      }
+    }
+  } catch {}
+
+  // Strategy C2: DB AdAttribution or env fallback
   const attr = await prisma.adAttribution.findFirst({
     where: { wabaId: { not: null } },
     orderBy: { createdAt: "desc" },

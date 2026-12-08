@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { buildBusinessMessagingPayload } from "../src/services/meta-conversions.service";
-import { extractWabaIdsFromDebugToken } from "../src/services/meta-oauth.service";
+import { extractWabaIdFromWebhookPayload, extractWabaIdsFromDebugToken } from "../src/services/meta-oauth.service";
 import { inferStageKind } from "../src/services/pipeline.service";
 
 describe("meta-conversions.service (Business Messaging CAPI)", () => {
@@ -106,5 +106,13 @@ describe("meta-conversions.service (Business Messaging CAPI)", () => {
     });
     assert.deepEqual(ids, ["103172896143334", "1991302835005549"]);
     assert.deepEqual(extractWabaIdsFromDebugToken({}), []);
+  });
+
+  it("extractWabaIdFromWebhookPayload extrae el WABA ID desde entry[0].id", () => {
+    assert.equal(
+      extractWabaIdFromWebhookPayload({ entry: [{ id: "103172896143334", changes: [] }] }),
+      "103172896143334",
+    );
+    assert.equal(extractWabaIdFromWebhookPayload({}), null);
   });
 });

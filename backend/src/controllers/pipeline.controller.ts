@@ -2,8 +2,7 @@ import { Request, Response } from "express";
 import * as pipelineService from "../services/pipeline.service";
 import { addScoreByCondition } from "../services/leadscore.service";
 import { emitN8nEvent } from "../services/n8n.service";
-import { sendPurchaseEvent, sendLeadEvent } from "../services/meta-conversions.service";
-import { markContactConversion } from "../services/playbook.service";
+import { sendLeadEvent } from "../services/meta-conversions.service";
 import prisma from "../lib/prisma";
 
 function getOrgId(req: Request): string | undefined {
@@ -91,7 +90,7 @@ export async function deleteStage(req: Request, res: Response) {
 
 export async function createDeal(req: Request, res: Response) {
   try {
-    const data = { ...req.body, orgId: getOrgId(req) };
+    const data = { currency: "PYG", ...req.body, orgId: getOrgId(req) };
     const deal = await pipelineService.createDeal(data);
 
     // Lead scoring: DEAL_CREATED
@@ -108,10 +107,23 @@ export async function createDeal(req: Request, res: Response) {
       agentId: deal.assignedToId,
     }, deal.orgId || undefined);
 
-    // Enviar evento Lead a Meta Conversions API
+    // Enviar evento LeadSubmitted a Meta Business Messaging CAPI (solo si hay atribución CTWA)
     try {
-      const contact = await prisma.contact.findUnique({ where: { id: deal.contactId || "" } });
-      if (contact) sendLeadEvent({ contactPhone: contact.phone || "", contactName: contact.name || undefined });
+      if (deal.contactId) {
+        const attribution = await prisma.adAttribution.findFirst({
+          where: { contactId: deal.contactId },
+          orderBy: { createdAt: "desc" },
+        });
+        if (attribution?.ctwaClid || attribution?.refParameter) {
+          sendLeadEvent({
+            ctwaClid: attribution.ctwaClid || attribution.refParameter,
+            wabaId: attribution.wabaId,
+            attributedAt: attribution.firstMessageAt || attribution.createdAt,
+            dealName: deal.name,
+            currency: deal.currency || "PYG",
+          }).catch(() => {});
+        }
+      }
     } catch {}
 
     res.status(201).json(deal);
@@ -141,8 +153,13 @@ export async function getDealById(req: Request, res: Response) {
 
 export async function updateDeal(req: Request, res: Response) {
   try {
+    const prev = await prisma.deal.findUnique({ where: { id: req.params.id }, select: { status: true } });
     const deal = await pipelineService.updateDeal(req.params.id, req.body);
-    res.json(deal);
+    let meta = null;
+    if (deal.status !== prev?.status && (deal.status === "WON" || deal.status === "LOST")) {
+      meta = await pipelineService.applyDealOutcomeSideEffects(deal, deal.status);
+    }
+    res.json({ ...deal, ...(meta ? { meta } : {}) });
   } catch (err: any) {
     res.status(400).json({ error: err.message });
   }
@@ -152,57 +169,51 @@ export async function moveDeal(req: Request, res: Response) {
   try {
     const { dealId, stageId } = req.body;
     const deal = await pipelineService.moveDeal(dealId, stageId);
+    let meta = null;
 
-    // Lead scoring: DEAL_WON
-    if (deal.status === "WON" && deal.contactId) {
-      addScoreByCondition(deal.orgId || "", deal.contactId, "DEAL_WON", `Deal ganado: ${deal.name}`).catch(() => {});
-      markContactConversion(deal.contactId, deal.value).catch(() => {});
-
-      // Emitir evento a n8n: NPS, notificaciones, integraciones externas
-      try {
-        const contact = await prisma.contact.findUnique({ where: { id: deal.contactId } });
-        emitN8nEvent("deal.won", {
-          dealId: deal.id,
-          dealName: deal.name,
-          dealValue: deal.value,
-          contactId: deal.contactId,
-          contactName: contact?.name,
-          contactPhone: contact?.phone,
-          agentId: deal.assignedToId,
-        }, deal.orgId || undefined);
-
-        // Enviar evento Purchase a Meta Conversions API (pixel tracking)
-        try {
-          const attribution = await prisma.adAttribution.findFirst({
-            where: { contactId: deal.contactId },
-            orderBy: { createdAt: "desc" },
-          });
-          sendPurchaseEvent({
-            contactPhone: contact?.phone || "",
-            contactName: contact?.name || undefined,
-            dealValue: deal.value,
-            dealName: deal.name,
-            currency: deal.currency,
-            adId: attribution?.adId || undefined,
-            campaignId: attribution?.campaignId || undefined,
-          });
-        } catch {}
-      } catch {}
-    } else if (deal.status === "LOST" && deal.contactId) {
-      // Emitir evento deal.lost
-      try {
-        const contact = await prisma.contact.findUnique({ where: { id: deal.contactId } });
-        emitN8nEvent("deal.lost", {
-          dealId: deal.id,
-          dealName: deal.name,
-          contactId: deal.contactId,
-          contactName: contact?.name,
-          agentId: deal.assignedToId,
-        }, deal.orgId || undefined);
-      } catch {}
+    if (deal.status === "WON" || deal.status === "LOST") {
+      meta = await pipelineService.applyDealOutcomeSideEffects(deal, deal.status);
     }
 
-    res.json(deal);
+    const updated = await prisma.deal.findUnique({
+      where: { id: deal.id },
+      include: {
+        contact: true,
+        assignedTo: { select: { id: true, name: true, email: true } },
+        stage: true,
+      },
+    });
+
+    res.json({ ...(updated || deal), meta });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+export async function getLatestDealForContact(req: Request, res: Response) {
+  try {
+    const deal = await pipelineService.getLatestDealForContact(req.params.contactId, getOrgId(req));
+    res.json({ deal });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+export async function resolveContactSaleOutcome(req: Request, res: Response) {
+  try {
+    const { outcome, value, dealName } = req.body || {};
+    if (outcome !== "WON" && outcome !== "LOST") {
+      return res.status(400).json({ error: "outcome debe ser WON o LOST" });
+    }
+    const parsedValue = value !== undefined && value !== null && value !== "" ? Number(value) : undefined;
+    const result = await pipelineService.resolveContactSaleOutcome({
+      contactId: req.params.contactId,
+      outcome,
+      value: parsedValue !== undefined && Number.isFinite(parsedValue) ? parsedValue : undefined,
+      dealName,
+      orgId: getOrgId(req),
+    });
+    res.json(result);
   } catch (err: any) {
     res.status(400).json({ error: err.message });
   }

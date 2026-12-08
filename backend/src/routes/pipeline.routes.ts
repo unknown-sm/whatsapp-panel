@@ -7,11 +7,13 @@ const router = Router();
 // Pipelines
 router.get("/", authenticate, ctrl.getPipelines);
 router.post("/", authenticate, requireAdmin, ctrl.createPipeline);
+router.get("/revenue/summary", authenticate, ctrl.getRevenueSummary);
+router.get("/contacts/:contactId/latest-deal", authenticate, ctrl.getLatestDealForContact);
+router.post("/contacts/:contactId/outcome", authenticate, ctrl.resolveContactSaleOutcome);
 router.get("/:id", authenticate, ctrl.getPipelineById);
 router.patch("/:id", authenticate, requireAdmin, ctrl.updatePipeline);
 router.delete("/:id", authenticate, requireAdmin, ctrl.deletePipeline);
 router.get("/:id/stats", authenticate, ctrl.getPipelineStats);
-router.get("/revenue/summary", authenticate, ctrl.getRevenueSummary);
 
 // Stages
 router.post("/stages", authenticate, requireAdmin, ctrl.createStage);

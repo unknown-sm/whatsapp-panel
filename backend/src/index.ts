@@ -156,15 +156,22 @@ async function seedDatabase() {
       });
       await prisma.pipelineStage.createMany({
         data: [
-          { name: "Nuevo Contacto", pipelineId: pipeline.id, order: 0, color: "#3B82F6" },
-          { name: "Calificacion", pipelineId: pipeline.id, order: 1, color: "#8B5CF6" },
-          { name: "Propuesta", pipelineId: pipeline.id, order: 2, color: "#F59E0B" },
-          { name: "Negociacion", pipelineId: pipeline.id, order: 3, color: "#EF4444" },
-          { name: "Cerrado Ganado", pipelineId: pipeline.id, order: 4, color: "#10B981" },
-          { name: "Cerrado Perdido", pipelineId: pipeline.id, order: 5, color: "#6B7280" },
+          { name: "Nuevo Contacto", pipelineId: pipeline.id, order: 0, color: "#3B82F6", kind: "open" },
+          { name: "Calificacion", pipelineId: pipeline.id, order: 1, color: "#8B5CF6", kind: "open" },
+          { name: "Propuesta", pipelineId: pipeline.id, order: 2, color: "#F59E0B", kind: "open" },
+          { name: "Pedido por Entregar", pipelineId: pipeline.id, order: 3, color: "#EC4899", kind: "open" },
+          { name: "Cerrado Ganado", pipelineId: pipeline.id, order: 4, color: "#10B981", kind: "won" },
+          { name: "Cerrado Perdido", pipelineId: pipeline.id, order: 5, color: "#6B7280", kind: "lost" },
         ],
       });
       console.log("Pipeline por defecto creado: Ventas WhatsApp");
+    } else {
+      const stagesToBackfill = await prisma.pipelineStage.findMany({ where: { kind: null } });
+      for (const st of stagesToBackfill) {
+        const lower = st.name.toLowerCase();
+        const kind = /ganad|won/.test(lower) ? "won" : /perdid|lost|cancelad/.test(lower) ? "lost" : "open";
+        await prisma.pipelineStage.update({ where: { id: st.id }, data: { kind } });
+      }
     }
     console.log("Seed: Pipeline OK");
   } catch (e) {

@@ -40,6 +40,10 @@ export interface Deal {
   tags: string[];
   notes: string | null;
   createdAt: string;
+  metaOrderEventSentAt?: string | null;
+  metaOutcomeEvent?: string | null;
+  metaOutcomeEventSentAt?: string | null;
+  stage?: { id: string; name: string; kind?: string | null; color?: string } | null;
   contact: { id: string; name: string | null; phone: string } | null;
   assignedTo: { id: string; name: string | null; email: string } | null;
 }
@@ -143,10 +147,23 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
 
   moveDeal: async (dealId, stageId) => {
     try {
-      await api.post("/api/pipeline/deals/move", { dealId, stageId });
+      const { data } = await api.post("/api/pipeline/deals/move", { dealId, stageId });
       set((state) => ({
-        deals: state.deals.map((d) => (d.id === dealId ? { ...d, stageId } : d)),
+        deals: state.deals.map((d) =>
+          d.id === dealId
+            ? {
+                ...d,
+                stageId,
+                status: data.status || d.status,
+                stage: data.stage || d.stage,
+                metaOutcomeEvent: data.metaOutcomeEvent ?? d.metaOutcomeEvent,
+                metaOutcomeEventSentAt: data.metaOutcomeEventSentAt ?? d.metaOutcomeEventSentAt,
+              }
+            : d,
+        ),
       }));
+      const pid = data.pipelineId || get().currentPipeline?.id;
+      if (pid) get().fetchStats(pid).catch(() => {});
     } catch (err: any) {
       set({ error: err.response?.data?.error || "Error al mover deal" });
     }

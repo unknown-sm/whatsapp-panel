@@ -1,4 +1,27 @@
 import prisma from "../lib/prisma";
+import { addScoreByCondition } from "./leadscore.service";
+import { emitN8nEvent } from "./n8n.service";
+import { markContactConversion } from "./playbook.service";
+import * as attributionService from "./attribution.service";
+import {
+  sendOrderCreatedEvent,
+  sendPurchaseEvent,
+  sendOrderCanceledEvent,
+  type MetaEventResult,
+} from "./meta-conversions.service";
+
+export function inferStageKind(stage: { name?: string | null; kind?: string | null }): "won" | "lost" | "open" {
+  if (stage.kind === "won" || stage.kind === "lost" || stage.kind === "open") {
+    return stage.kind;
+  }
+  const normalized = (stage.name || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  if (/\b(ganad[oa]?|won)\b/.test(normalized)) return "won";
+  if (/\b(perdid[oa]?|lost|cancelad[oa]?)\b/.test(normalized)) return "lost";
+  return "open";
+}
 
 export async function createPipeline(data: { name: string; description?: string }, orgId?: string) {
   return prisma.pipeline.create({
@@ -47,15 +70,16 @@ export async function deletePipeline(id: string) {
 
 // ─── Stages ────────────────────────────────────────
 
-export async function createStage(data: { name: string; pipelineId: string; order?: number; color?: string }) {
+export async function createStage(data: { name: string; pipelineId: string; order?: number; color?: string; kind?: string }) {
   const order = data.order ?? (await prisma.pipelineStage.count({ where: { pipelineId: data.pipelineId } }));
+  const kind = data.kind || inferStageKind({ name: data.name });
   return prisma.pipelineStage.create({
-    data: { name: data.name, pipelineId: data.pipelineId, order, color: data.color || "#3B82F6" },
+    data: { name: data.name, pipelineId: data.pipelineId, order, color: data.color || "#3B82F6", kind },
     include: { pipeline: true },
   });
 }
 
-export async function updateStage(id: string, data: Partial<{ name: string; order: number; color: string }>) {
+export async function updateStage(id: string, data: Partial<{ name: string; order: number; color: string; kind: string }>) {
   return prisma.pipelineStage.update({ where: { id }, data });
 }
 
@@ -84,7 +108,7 @@ export async function createDeal(data: {
     data: {
       name: data.name,
       value: data.value || 0,
-      currency: data.currency || "USD",
+      currency: data.currency || "PYG",
       contactId: data.contactId || null,
       stageId: data.stageId,
       pipelineId: data.pipelineId,
@@ -145,6 +169,13 @@ export async function updateDeal(id: string, data: Partial<{
 }>) {
   const updateData: any = { ...data };
   if (data.expectedCloseDate) updateData.expectedCloseDate = new Date(data.expectedCloseDate);
+  if (data.stageId && !data.status) {
+    const stage = await prisma.pipelineStage.findUnique({ where: { id: data.stageId } });
+    if (stage) {
+      const kind = inferStageKind(stage);
+      updateData.status = kind === "won" ? "WON" : kind === "lost" ? "LOST" : "OPEN";
+    }
+  }
   return prisma.deal.update({
     where: { id },
     data: updateData,
@@ -158,15 +189,358 @@ export async function updateDeal(id: string, data: Partial<{
 }
 
 export async function moveDeal(dealId: string, stageId: string) {
+  const stage = await prisma.pipelineStage.findUnique({ where: { id: stageId } });
+  if (!stage) throw new Error("Etapa no encontrada");
+  const kind = inferStageKind(stage);
+  const status = kind === "won" ? "WON" : kind === "lost" ? "LOST" : "OPEN";
+
   return prisma.deal.update({
     where: { id: dealId },
-    data: { stageId },
+    data: { stageId, status },
     include: {
       contact: true,
       assignedTo: { select: { id: true, name: true, email: true } },
       stage: true,
     },
   });
+}
+
+async function ensureDefaultPipelineWithStages(orgId?: string | null) {
+  let pipeline = await prisma.pipeline.findFirst({
+    where: orgId ? { orgId } : undefined,
+    orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+    include: { stages: { orderBy: { order: "asc" } } },
+  });
+  if (!pipeline && orgId) {
+    pipeline = await prisma.pipeline.findFirst({
+      orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+      include: { stages: { orderBy: { order: "asc" } } },
+    });
+  }
+  if (pipeline && pipeline.stages.length > 0) return pipeline;
+
+  if (!pipeline) {
+    pipeline = await prisma.pipeline.create({
+      data: {
+        name: "Ventas WhatsApp",
+        description: "Pipeline de ventas por WhatsApp",
+        isDefault: true,
+        orgId: orgId || null,
+      },
+      include: { stages: true },
+    });
+  }
+
+  await prisma.pipelineStage.createMany({
+    data: [
+      { name: "Nuevo Contacto", pipelineId: pipeline.id, order: 0, color: "#3B82F6", kind: "open" },
+      { name: "Calificacion", pipelineId: pipeline.id, order: 1, color: "#8B5CF6", kind: "open" },
+      { name: "Propuesta", pipelineId: pipeline.id, order: 2, color: "#F59E0B", kind: "open" },
+      { name: "Pedido por Entregar", pipelineId: pipeline.id, order: 3, color: "#EC4899", kind: "open" },
+      { name: "Cerrado Ganado", pipelineId: pipeline.id, order: 4, color: "#10B981", kind: "won" },
+      { name: "Cerrado Perdido", pipelineId: pipeline.id, order: 5, color: "#6B7280", kind: "lost" },
+    ],
+  });
+
+  return prisma.pipeline.findUniqueOrThrow({
+    where: { id: pipeline.id },
+    include: { stages: { orderBy: { order: "asc" } } },
+  });
+}
+
+export async function createOrUpdateOrderDealForContact(params: {
+  contactId: string;
+  contactName?: string | null;
+  contactPhone?: string;
+  orgId?: string | null;
+  summary: string;
+  value: number;
+  city?: string;
+}) {
+  const pipeline = await ensureDefaultPipelineWithStages(params.orgId);
+  const openStages = pipeline.stages.filter((s) => inferStageKind(s) === "open");
+  const targetStage =
+    openStages.find((s) => /pedido|entreg|negociac|propuesta/i.test(s.name)) ||
+    openStages[openStages.length - 1] ||
+    pipeline.stages[0];
+
+  const dealTitle = params.summary.trim() || `Pedido WhatsApp — ${params.contactName || params.contactPhone || "Cliente"}`;
+  const noteText = `Pedido detectado por IA${params.city ? ` (${params.city})` : ""}: ${params.summary}`;
+
+  const twelveHoursAgo = new Date(Date.now() - 12 * 60 * 60 * 1000);
+  const recentOpenDeal = await prisma.deal.findFirst({
+    where: {
+      contactId: params.contactId,
+      status: "OPEN",
+      createdAt: { gte: twelveHoursAgo },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  if (recentOpenDeal) {
+    const deal = await prisma.deal.update({
+      where: { id: recentOpenDeal.id },
+      data: {
+        name: dealTitle,
+        ...(params.value > 0 ? { value: params.value } : {}),
+        currency: recentOpenDeal.currency || "PYG",
+        notes: noteText,
+      },
+      include: { contact: true, stage: true },
+    });
+    return { deal, created: false };
+  }
+
+  const deal = await prisma.deal.create({
+    data: {
+      orgId: params.orgId || null,
+      name: dealTitle,
+      value: params.value > 0 ? params.value : 0,
+      currency: "PYG",
+      contactId: params.contactId,
+      stageId: targetStage.id,
+      pipelineId: pipeline.id,
+      status: "OPEN",
+      priority: "HIGH",
+      source: "whatsapp_bot",
+      tags: ["pedido-bot", ...(params.city ? [params.city] : [])],
+      notes: noteText,
+    },
+    include: { contact: true, stage: true },
+  });
+
+  addScoreByCondition(deal.orgId || "", params.contactId, "DEAL_CREATED", `Pedido IA: ${deal.name}`).catch(() => {});
+  return { deal, created: true };
+}
+
+export async function dispatchOrderCreatedToMeta(deal: {
+  id: string;
+  name: string;
+  value: number;
+  currency: string;
+  contactId: string | null;
+  metaOrderEventSentAt?: Date | null;
+}): Promise<MetaEventResult> {
+  if (deal.metaOrderEventSentAt) {
+    return { sent: false, eventName: "OrderCreated", reason: "already_sent" };
+  }
+  if (!deal.contactId) {
+    return { sent: false, eventName: "OrderCreated", reason: "missing_contact" };
+  }
+  const attribution = await prisma.adAttribution.findFirst({
+    where: { contactId: deal.contactId },
+    orderBy: { createdAt: "desc" },
+  });
+  const result = await sendOrderCreatedEvent({
+    ctwaClid: attribution?.ctwaClid || attribution?.refParameter,
+    wabaId: attribution?.wabaId,
+    attributedAt: attribution?.firstMessageAt || attribution?.createdAt,
+    dealValue: deal.value,
+    dealName: deal.name,
+    currency: deal.currency || "PYG",
+  });
+  if (result.sent) {
+    await prisma.deal.update({
+      where: { id: deal.id },
+      data: { metaOrderEventSentAt: new Date() },
+    });
+  }
+  return result;
+}
+
+export async function dispatchDealOutcomeToMeta(
+  deal: {
+    id: string;
+    name: string;
+    value: number;
+    currency: string;
+    contactId: string | null;
+    metaOutcomeEvent?: string | null;
+    metaOutcomeEventSentAt?: Date | null;
+  },
+  outcome: "WON" | "LOST",
+): Promise<MetaEventResult> {
+  const eventName = outcome === "WON" ? "Purchase" : "OrderCanceled";
+  if (deal.metaOutcomeEvent === eventName && deal.metaOutcomeEventSentAt) {
+    return { sent: false, eventName, reason: "already_sent" };
+  }
+  if (!deal.contactId) {
+    return { sent: false, eventName, reason: "missing_contact" };
+  }
+  const attribution = await prisma.adAttribution.findFirst({
+    where: { contactId: deal.contactId },
+    orderBy: { createdAt: "desc" },
+  });
+  const payload = {
+    ctwaClid: attribution?.ctwaClid || attribution?.refParameter,
+    wabaId: attribution?.wabaId,
+    attributedAt: attribution?.firstMessageAt || attribution?.createdAt,
+    dealValue: deal.value,
+    dealName: deal.name,
+    currency: deal.currency || "PYG",
+  };
+  const result = outcome === "WON" ? await sendPurchaseEvent(payload) : await sendOrderCanceledEvent(payload);
+  if (result.sent) {
+    await prisma.deal.update({
+      where: { id: deal.id },
+      data: { metaOutcomeEvent: eventName, metaOutcomeEventSentAt: new Date() },
+    });
+  }
+  return result;
+}
+
+export async function applyDealOutcomeSideEffects(
+  deal: {
+    id: string;
+    name: string;
+    value: number;
+    currency: string;
+    contactId: string | null;
+    orgId: string | null;
+    assignedToId: string | null;
+    metaOutcomeEvent?: string | null;
+    metaOutcomeEventSentAt?: Date | null;
+    contact?: { name: string | null; phone: string } | null;
+  },
+  outcome: "WON" | "LOST",
+): Promise<MetaEventResult> {
+  if (!deal.contactId) {
+    return { sent: false, reason: "missing_contact" };
+  }
+
+  const contact = deal.contact || (await prisma.contact.findUnique({ where: { id: deal.contactId } }));
+
+  if (outcome === "WON") {
+    addScoreByCondition(deal.orgId || "", deal.contactId, "DEAL_WON", `Deal ganado: ${deal.name}`).catch(() => {});
+    markContactConversion(deal.contactId, deal.value).catch(() => {});
+    attributionService.markConversion(deal.contactId, deal.value).catch(() => {});
+    emitN8nEvent(
+      "deal.won",
+      {
+        dealId: deal.id,
+        dealName: deal.name,
+        dealValue: deal.value,
+        contactId: deal.contactId,
+        contactName: contact?.name,
+        contactPhone: contact?.phone,
+        agentId: deal.assignedToId,
+      },
+      deal.orgId || undefined,
+    );
+  } else {
+    emitN8nEvent(
+      "deal.lost",
+      {
+        dealId: deal.id,
+        dealName: deal.name,
+        contactId: deal.contactId,
+        contactName: contact?.name,
+        agentId: deal.assignedToId,
+      },
+      deal.orgId || undefined,
+    );
+  }
+
+  return dispatchDealOutcomeToMeta(deal, outcome);
+}
+
+export async function getLatestDealForContact(contactId: string, orgId?: string) {
+  return prisma.deal.findFirst({
+    where: { contactId, ...(orgId ? { orgId } : {}) },
+    include: {
+      stage: true,
+      contact: { select: { id: true, name: true, phone: true } },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+export async function resolveContactSaleOutcome(params: {
+  contactId: string;
+  outcome: "WON" | "LOST";
+  value?: number;
+  dealName?: string;
+  orgId?: string | null;
+}) {
+  const contact = await prisma.contact.findUnique({ where: { id: params.contactId } });
+  if (!contact) throw new Error("Contacto no encontrado");
+
+  const existingDeal =
+    (await prisma.deal.findFirst({
+      where: { contactId: params.contactId, status: "OPEN" },
+      orderBy: { createdAt: "desc" },
+    })) ||
+    (await prisma.deal.findFirst({
+      where: { contactId: params.contactId },
+      orderBy: { createdAt: "desc" },
+    }));
+
+  let pipeline = existingDeal
+    ? await prisma.pipeline.findUnique({
+        where: { id: existingDeal.pipelineId },
+        include: { stages: { orderBy: { order: "asc" } } },
+      })
+    : null;
+  if (!pipeline || pipeline.stages.length === 0) {
+    pipeline = await ensureDefaultPipelineWithStages(params.orgId || contact.orgId);
+  }
+
+  const desiredKind = params.outcome === "WON" ? "won" : "lost";
+  const targetStage =
+    pipeline.stages.find((s) => inferStageKind(s) === desiredKind) ||
+    pipeline.stages[pipeline.stages.length - 1];
+
+  const validValue =
+    params.value !== undefined && Number.isFinite(params.value) ? params.value : undefined;
+
+  let deal;
+  if (existingDeal) {
+    deal = await prisma.deal.update({
+      where: { id: existingDeal.id },
+      data: {
+        stageId: targetStage.id,
+        status: params.outcome,
+        ...(validValue !== undefined ? { value: validValue } : {}),
+        ...(params.dealName?.trim() ? { name: params.dealName.trim() } : {}),
+      },
+      include: {
+        contact: true,
+        assignedTo: { select: { id: true, name: true, email: true } },
+        stage: true,
+      },
+    });
+  } else {
+    deal = await prisma.deal.create({
+      data: {
+        orgId: params.orgId || contact.orgId || null,
+        name: params.dealName?.trim() || `Venta WhatsApp — ${contact.name || contact.phone}`,
+        value: validValue ?? 0,
+        currency: "PYG",
+        contactId: contact.id,
+        stageId: targetStage.id,
+        pipelineId: pipeline.id,
+        status: params.outcome,
+        priority: "MEDIUM",
+        source: "whatsapp_inbox",
+      },
+      include: {
+        contact: true,
+        assignedTo: { select: { id: true, name: true, email: true } },
+        stage: true,
+      },
+    });
+  }
+
+  const meta = await applyDealOutcomeSideEffects(deal, params.outcome);
+  const refreshed = await prisma.deal.findUnique({
+    where: { id: deal.id },
+    include: {
+      contact: true,
+      assignedTo: { select: { id: true, name: true, email: true } },
+      stage: true,
+    },
+  });
+  return { deal: refreshed || deal, meta };
 }
 
 export async function deleteDeal(id: string) {

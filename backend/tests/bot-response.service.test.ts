@@ -138,3 +138,18 @@ test("[[DERIVAR_HUMANO]] marca escalateToHuman y se oculta del texto enviado", (
   assert.doesNotMatch(result.text, /\[\[DERIVAR_HUMANO\]\]/);
   assert.match(result.text, /un asesor revisará/i);
 });
+
+test("[[PEDIDO_CONFIRMADO:...]] extrae resumen, monto PYG y ciudad sin mostrarlo al cliente", () => {
+  const result = prepareBotResponse(
+    "¡Listo! Tu pedido quedó agendado para Capiatá.\n[[PEDIDO_CONFIRMADO: 2x Goma Sello Blanco | 120000 | Capiatá]]",
+    "si calle pescado salado",
+    comboKnowledge,
+  );
+  assert.deepEqual(result.confirmedOrder, {
+    summary: "2x Goma Sello Blanco",
+    value: 120000,
+    city: "Capiatá",
+  });
+  assert.doesNotMatch(result.text, /\[\[PEDIDO_CONFIRMADO:/);
+  assert.equal(result.text, "¡Listo! Tu pedido quedó agendado para Capiatá.");
+});

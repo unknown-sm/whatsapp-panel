@@ -1,17 +1,20 @@
 const IMAGE_DIRECTIVE = /\[\[IMAGEN:\s*(https?:\/\/[^\s\]]+)\s*\]\]/gi;
 const HANDOFF_DIRECTIVE = /\[\[DERIVAR_HUMANO\]\]/gi;
+const ORDER_DIRECTIVE = /\[\[PEDIDO_CONFIRMADO:\s*([^\]]+)\]\]/gi;
 const CATALOG_REQUEST = /\b(cat[aá]logo|varios|varias|muchos|muchas|todos|todas|comparar|compara|opciones|ver m[aá]s|otros productos|otras opciones)\b/i;
 const VISUAL_REQUEST = /\b(foto|fotos|imagen|im[aá]genes|ver|mostr[aá]|mostrame|mand[aá]|mandame)\b/i;
 const GENERIC_PRODUCT_TOKENS = new Set(["de", "del", "el", "la", "y", "con", "combo", "producto"]);
 
 export type ConversationMessage = { role: string; content: string };
 type ProductMedia = { name: string; pageUrl: string; imageUrl: string };
+export type ConfirmedOrderData = { summary: string; value: number; city?: string };
 
 export type PreparedBotResponse = {
   text: string;
   imageUrl: string | null;
   catalogRequested: boolean;
   escalateToHuman: boolean;
+  confirmedOrder: ConfirmedOrderData | null;
 };
 
 function normalize(text: string): string {
@@ -86,9 +89,21 @@ export function prepareBotResponse(
   const catalogUrl = knowledge.match(/^PAGINA_ORIGEN:\s*(https?:\/\/\S+)\s*$/m)?.[1] || null;
 
   const escalateToHuman = HANDOFF_DIRECTIVE.test(response);
+  let confirmedOrder: ConfirmedOrderData | null = null;
+  const orderMatch = [...response.matchAll(ORDER_DIRECTIVE)][0];
+  if (orderMatch?.[1]) {
+    const [rawSummary = "", rawValue = "", rawCity = ""] = orderMatch[1].split("|");
+    const summary = rawSummary.trim();
+    const value = Number(rawValue.replace(/[^\d]/g, "")) || 0;
+    const city = rawCity.trim() || undefined;
+    if (summary) {
+      confirmedOrder = { summary, value, ...(city ? { city } : {}) };
+    }
+  }
   let text = response
     .replace(IMAGE_DIRECTIVE, "")
     .replace(HANDOFF_DIRECTIVE, "")
+    .replace(ORDER_DIRECTIVE, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   if (catalogRequested && catalogUrl && !text.includes(catalogUrl)) {
@@ -100,5 +115,6 @@ export function prepareBotResponse(
     imageUrl: catalogRequested ? null : selectedProduct?.imageUrl || knownImage,
     catalogRequested,
     escalateToHuman,
+    confirmedOrder,
   };
 }

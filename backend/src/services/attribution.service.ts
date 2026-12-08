@@ -12,6 +12,8 @@ export async function trackAttribution(data: {
   adSetName?: string;
   adName?: string;
   refParameter?: string;
+  ctwaClid?: string;
+  wabaId?: string;
   utmSource?: string;
   utmCampaign?: string;
   utmContent?: string;
@@ -23,8 +25,8 @@ export async function trackAttribution(data: {
     orderBy: { createdAt: "desc" },
   });
 
-  // Don't duplicate if same campaign within 24h
-  if (existing && existing.campaignId === data.campaignId) {
+  // Don't duplicate if same click/campaign within 24h (always save if a fresh ctwaClid arrives)
+  if (existing && existing.campaignId === data.campaignId && existing.ctwaClid === (data.ctwaClid || existing.ctwaClid)) {
     const hoursSince = (Date.now() - existing.createdAt.getTime()) / (1000 * 60 * 60);
     if (hoursSince < 24) return existing;
   }
@@ -42,6 +44,8 @@ export async function trackAttribution(data: {
       adSetName: data.adSetName,
       adName: data.adName,
       refParameter: data.refParameter,
+      ctwaClid: data.ctwaClid,
+      wabaId: data.wabaId,
       utmSource: data.utmSource,
       utmCampaign: data.utmCampaign,
       utmContent: data.utmContent,
@@ -54,16 +58,17 @@ export async function parseRefAndTrack(contactId: string, ref?: string, metadata
   if (!ref && !metadata) return null;
 
   // Parse Meta CTWA ref parameter
-  // Format can be: "ad_123" or custom string set in the ad
+  const ctwaClid = metadata?.ctwa_clid || (metadata?.from_ctwa ? ref : undefined);
   const attribution: any = {
     contactId,
     source: metadata?.source || "facebook",
     medium: "paid_social",
     refParameter: ref,
+    ctwaClid,
+    wabaId: metadata?.waba_id,
   };
 
-  // If ref contains structured data (some setups pass JSON-like strings)
-  if (ref) {
+  if (ref && !ctwaClid) {
     attribution.adId = ref;
   }
 

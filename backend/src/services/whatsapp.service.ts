@@ -19,6 +19,7 @@ import { getPlaybookPromptForContact } from "./playbook.service";
 import { findMatchingPromoForBot, formatActivePromoPrompt } from "./promo.service";
 import { prepareBotResponse } from "./bot-response.service";
 import { MessageBatcher } from "./message-batcher.service";
+import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
 
 const engine = resolveEngine();
 
@@ -132,13 +133,18 @@ export async function processIncomingMessage(data: any, organizationId?: string)
       sessionService.trackInbound(contact.id, { fromAd }).catch(() => {});
 
       // Attribution: referral CTWA (ctwa_clid + IDs de campaña) o ref legacy
-      const ref = referral?.ctwa_clid || data.ref || data.entry?.[0]?.changes?.[0]?.value?.ref;
+      const wabaId = typeof entry.id === "string" ? entry.id : undefined;
+      const ctwaClid = typeof referral?.ctwa_clid === "string" ? referral.ctwa_clid : undefined;
+      const ref = ctwaClid || data.ref || data.entry?.[0]?.changes?.[0]?.value?.ref;
       if (ref || referral) {
         attributionService.parseRefAndTrack(contact.id, ref, {
           ...data.metadata,
           ad_id: referral?.source_id,
           source: referral?.source_url || "facebook",
           headline: referral?.headline,
+          ctwa_clid: ctwaClid,
+          waba_id: wabaId,
+          from_ctwa: Boolean(ctwaClid),
         }).catch(() => {});
       }
 
@@ -636,6 +642,26 @@ async function processBotFlow(conversation: any, userMessage: string) {
           getIo().emit("message:new", { ...message, timestamp: message.timestamp.toISOString() });
           // Lead scoring: MESSAGE_SENT
           addScoreByCondition(conversation.orgId || "", conversation.contactId, "MESSAGE_SENT", "Mensaje enviado por IA").catch(() => {});
+
+          if (prepared.confirmedOrder) {
+            try {
+              const { deal } = await createOrUpdateOrderDealForContact({
+                contactId: contact.id,
+                contactName: contact.name,
+                contactPhone: contact.phone,
+                orgId: conversation.orgId,
+                summary: prepared.confirmedOrder.summary,
+                value: prepared.confirmedOrder.value,
+                city: prepared.confirmedOrder.city,
+              });
+              if (!deal.metaOrderEventSentAt) {
+                dispatchOrderCreatedToMeta(deal).catch(() => {});
+              }
+              getIo().emit("deal:updated", { contactId: contact.id, dealId: deal.id });
+            } catch (orderErr) {
+              console.error("[PIPELINE] Error creando deal automatico desde IA:", orderErr);
+            }
+          }
 
           if (prepared.escalateToHuman) {
             await prisma.conversation.update({

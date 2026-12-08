@@ -85,6 +85,7 @@ export function sanitizeUserPromptContent(content: string, maxLen = MAX_USER_MES
   const cleaned = (content || "")
     .replace(/\[\[\s*IMAGEN\s*:[^\]]*\]\]/gi, "[imagen-omitida]")
     .replace(/\[\[\s*DERIVAR_HUMANO\s*\]\]/gi, "[derivacion-omitida]")
+    .replace(/\[\[\s*PEDIDO_CONFIRMADO\s*:[^\]]*\]\]/gi, "[pedido-omitido]")
     .trim();
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}...` : cleaned;
 }
@@ -152,6 +153,13 @@ export async function generateResponse(
 - PAGOS EN ENCOMIENDA (Interior del país): en encomiendas al interior NO existe pago al recibir ni pago en casa, y tampoco aceptamos giros ni link de pago ni tarjeta (el POS es solo para el delivery). Antes de dar por cerrado el pedido al interior, aclara que se abona previamente por *transferencia bancaria o QR* antes de despachar (y si está de acuerdo, pásale los datos de pago). Si el cliente pide "pagar al recibir", "giro", "tarjeta" o "link de pago" para el interior, aclárale con amabilidad que no está disponible y que para encomiendas al interior se abona previo al despacho.
 - DIRECCIÓN EN DELIVERY (Asunción y alrededores): después de confirmar el pedido y la forma de pago, pide la dirección de entrega de forma amable y sin presionar (ej.: "¿Me pasas tu dirección o referencia para la entrega? Si te queda cómodo, también podés enviarme la ubicación por WhatsApp para que el repartidor llegue directo"). Si no sabe mandar ubicación GPS, acepta la dirección escrita o referencias simples sin insistir de forma pesada.
 - DATOS EN ENCOMIENDA (Interior del país): NO pidas ni insistas con la dirección domiciliaria ni ubicación GPS para encomiendas (normalmente se retira en agencia; solo anota dirección si el cliente pide expresamente entrega en un sitio específico). Basta con saber su ciudad, si prefiere alguna transportadora/agencia, y su nombre completo (y CI para el despacho cuando corresponda).
+
+## Registro automático de pedido confirmado
+- ÚNICAMENTE cuando el cliente YA haya confirmado su pedido completo (producto, cantidad, ciudad y dirección de delivery o agencia de encomienda) y envíes el mensaje de confirmación final del pedido, añade al final en una línea aparte:
+  [[PEDIDO_CONFIRMADO: <producto y cantidad> | <monto total en PYG solo dígitos sin puntos ni Gs.> | <ciudad>]]
+- Ejemplo: [[PEDIDO_CONFIRMADO: 2x Goma Sello Blanco | 120000 | Capiatá]]
+- NO incluyas este marcador si todavía faltan datos por confirmar o si el cliente solo consultó precios.
+- El marcador [[PEDIDO_CONFIRMADO:...]] es interno: nunca lo menciones ni lo expliques al cliente.
 
 ## Derivación a asesor humano
 - Si el cliente ya recibió la alternativa (como MotoBolt a su cargo) y acepta para cotizar, o si se muestra molesto, agresivo, o insiste en algo fuera de política (reclamos, devoluciones o discusiones sin avance), mantén la calma, responde con amabilidad indicando que un asesor humano continuará atendiéndolo y añade al final: [[DERIVAR_HUMANO]].

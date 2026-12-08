@@ -12,6 +12,20 @@ import {
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 
+function formatMoney(value: number, currency?: string | null): string {
+  const num = Number(value || 0);
+  if (currency === "USD") return `$${num.toLocaleString("en-US")}`;
+  return `Gs. ${Math.round(num).toLocaleString("es-PY")}`;
+}
+
+function getStageKind(stage: PipelineStage): "won" | "lost" | "open" {
+  if (stage.kind === "won" || stage.kind === "lost" || stage.kind === "open") return stage.kind;
+  const lower = stage.name.toLowerCase();
+  if (/ganad|won/.test(lower)) return "won";
+  if (/perdid|lost|cancelad/.test(lower)) return "lost";
+  return "open";
+}
+
 export default function Pipeline() {
   const {
     pipelines, deals, isLoading, stats,
@@ -71,11 +85,25 @@ export default function Pipeline() {
     const deal = deals.find((d) => d.id === dealId);
     if (deal && deal.stageId !== newStageId) {
       const stage = stages.find((s) => s.id === newStageId);
-      if (stage?.kind === "won" || stage?.kind === "lost") {
-        if (!confirm(`Mover a "${stage.name}"?`)) return;
+      const kind = stage ? getStageKind(stage) : "open";
+      if (kind === "won" || kind === "lost") {
+        if (!confirm(`¿Mover a "${stage?.name}"?${kind === "won" ? " Se marcará como Venta Ganada (Purchase en Meta)." : " Se marcará como Venta Perdida (OrderCanceled en Meta)."}`)) return;
       }
-      moveDeal(dealId, newStageId);
+      moveDeal(dealId, newStageId).then(() => {
+        if (selectedPipelineId) fetchStats(selectedPipelineId);
+      });
     }
+  }
+
+  async function handleQuickOutcome(deal: Deal, outcome: "WON" | "LOST") {
+    const targetStage = stages.find((s) => getStageKind(s) === (outcome === "WON" ? "won" : "lost"));
+    if (!targetStage) return;
+    const msg = outcome === "WON"
+      ? `¿Confirmar "${deal.name}" como VENTA GANADA (${formatMoney(deal.value, deal.currency)})?`
+      : `¿Marcar "${deal.name}" como VENTA PERDIDA / CANCELADA?`;
+    if (!confirm(msg)) return;
+    await moveDeal(deal.id, targetStage.id);
+    if (selectedPipelineId) fetchStats(selectedPipelineId);
   }
 
   function openCreateModal(stageId?: string) {
@@ -105,6 +133,7 @@ export default function Pipeline() {
     const payload = {
       name: dealForm.name,
       value: parseFloat(dealForm.value) || 0,
+      currency: "PYG",
       stageId: dealForm.stageId,
       pipelineId: dealForm.pipelineId,
       priority: dealForm.priority,
@@ -144,7 +173,7 @@ export default function Pipeline() {
             { label: "Total deals", value: stats.totalDeals, icon: BarChart3 },
             { label: "Open", value: stats.openDeals, icon: AlertCircle },
             { label: "Won", value: stats.wonDeals, icon: Trophy },
-            { label: "Revenue", value: `$${(stats.totalValue || 0).toLocaleString()}`, icon: DollarSign },
+            { label: "Ganado", value: formatMoney(stats.wonValue || 0, "PYG"), icon: DollarSign },
           ].map((s, i) => (
             <div key={i} className="card flex items-center gap-3">
               <div className="w-9 h-9 rounded-md bg-atlas-panel flex items-center justify-center">
@@ -172,6 +201,7 @@ export default function Pipeline() {
                 onAddDeal={() => openCreateModal(stage.id)}
                 onEditDeal={openEditModal}
                 onDeleteDeal={handleDelete}
+                onQuickOutcome={handleQuickOutcome}
               />
             ))}
           </div>
@@ -195,7 +225,7 @@ export default function Pipeline() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[12px] text-ink-2 mb-1">Valor (USD)</label>
+                  <label className="block text-[12px] text-ink-2 mb-1">Valor (Gs.)</label>
                   <input type="number" value={dealForm.value} onChange={(e) => setDealForm({ ...dealForm, value: e.target.value })} className="input" placeholder="0" />
                 </div>
                 <div>
@@ -239,16 +269,18 @@ export default function Pipeline() {
 
 /* ── Stage Column ─────────────────────────────────────── */
 
-function StageColumn({ stage, deals, onAddDeal, onEditDeal, onDeleteDeal }: {
+function StageColumn({ stage, deals, onAddDeal, onEditDeal, onDeleteDeal, onQuickOutcome }: {
   stage: PipelineStage;
   deals: Deal[];
   onAddDeal: () => void;
   onEditDeal: (d: Deal) => void;
   onDeleteDeal: (id: string) => void;
+  onQuickOutcome: (d: Deal, outcome: "WON" | "LOST") => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage.id });
-  const isWon = stage.kind === "won";
-  const isLost = stage.kind === "lost";
+  const stageKind = getStageKind(stage);
+  const isWon = stageKind === "won";
+  const isLost = stageKind === "lost";
   const stageValue = deals.reduce((s, d) => s + (d.value || 0), 0);
   const Icon = isWon ? Trophy : isLost ? XCircle : null;
 
@@ -269,12 +301,18 @@ function StageColumn({ stage, deals, onAddDeal, onEditDeal, onDeleteDeal }: {
       </div>
       {stageValue > 0 && (
         <div className="px-3 py-1.5 text-[11px] text-ink-3 border-b border-border">
-          ${stageValue.toLocaleString()}
+          {formatMoney(stageValue, "PYG")}
         </div>
       )}
       <div className="flex-1 p-2 space-y-2 overflow-y-auto">
         {deals.map((deal) => (
-          <DraggableDealCard key={deal.id} deal={deal} onEdit={() => onEditDeal(deal)} onDelete={() => onDeleteDeal(deal.id)} />
+          <DraggableDealCard
+            key={deal.id}
+            deal={deal}
+            onEdit={() => onEditDeal(deal)}
+            onDelete={() => onDeleteDeal(deal.id)}
+            onQuickOutcome={stageKind === "open" ? onQuickOutcome : undefined}
+          />
         ))}
         {deals.length === 0 && (
           <div className="py-8 text-center text-[11.5px] text-ink-3">
@@ -288,23 +326,36 @@ function StageColumn({ stage, deals, onAddDeal, onEditDeal, onDeleteDeal }: {
 
 /* ── Draggable Deal Card ──────────────────────────────── */
 
-function DraggableDealCard({ deal, onEdit, onDelete }: { deal: Deal; onEdit: () => void; onDelete: () => void }) {
+function DraggableDealCard({ deal, onEdit, onDelete, onQuickOutcome }: {
+  deal: Deal;
+  onEdit: () => void;
+  onDelete: () => void;
+  onQuickOutcome?: (d: Deal, outcome: "WON" | "LOST") => void;
+}) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: deal.id });
   return (
     <div ref={setNodeRef} style={{ opacity: isDragging ? 0.4 : 1 }}>
-      <DealCard deal={deal} dragHandle={{ ...attributes, ...listeners }} onEdit={onEdit} onDelete={onDelete} />
+      <DealCard deal={deal} dragHandle={{ ...attributes, ...listeners }} onEdit={onEdit} onDelete={onDelete} onQuickOutcome={onQuickOutcome} />
     </div>
   );
 }
 
-function DealCard({ deal, isDragging, dragHandle, onEdit }: {
+function DealCard({ deal, isDragging, dragHandle, onEdit, onQuickOutcome }: {
   deal: Deal;
   isDragging?: boolean;
   dragHandle?: any;
   onEdit?: () => void;
   onDelete?: () => void;
+  onQuickOutcome?: (d: Deal, outcome: "WON" | "LOST") => void;
 }) {
   const priorityColors = { LOW: "var(--text-3)", MEDIUM: "var(--info)", HIGH: "var(--warning)" };
+  const contactLabel = deal.contact?.name || deal.contact?.phone;
+  const metaBadge = deal.metaOutcomeEvent
+    ? `Meta: ${deal.metaOutcomeEvent}`
+    : deal.metaOrderEventSentAt
+      ? "Meta: OrderCreated"
+      : null;
+
   return (
     <div
       className={`bg-background border border-border rounded-md p-2.5 cursor-pointer hover:border-border-strong transition-all ${isDragging ? "rotate-2 shadow-pop" : ""}`}
@@ -320,7 +371,7 @@ function DealCard({ deal, isDragging, dragHandle, onEdit }: {
         )}
       </div>
       <div className="flex items-center justify-between text-[11.5px] text-ink-3">
-        <span className="font-[600] text-ink">${(deal.value || 0).toLocaleString()}</span>
+        <span className="font-[600] text-ink">{formatMoney(deal.value || 0, deal.currency)}</span>
         {deal.expectedCloseDate && (
           <span className="flex items-center gap-1">
             <Calendar size={10} />
@@ -328,16 +379,39 @@ function DealCard({ deal, isDragging, dragHandle, onEdit }: {
           </span>
         )}
       </div>
-      {deal.tags && deal.tags.length > 0 && (
+      {(deal.tags?.length > 0 || metaBadge) && (
         <div className="flex flex-wrap gap-1 mt-1.5">
-          {deal.tags.slice(0, 3).map((t, i) => (
+          {metaBadge && (
+            <span className={`text-[10px] px-1.5 py-0.5 rounded-sm font-medium ${deal.status === "WON" ? "bg-[var(--success-muted)] text-success" : deal.status === "LOST" ? "bg-[var(--danger-muted)] text-danger" : "bg-brand-soft text-brand-text"}`}>
+              {metaBadge}
+            </span>
+          )}
+          {(deal.tags || []).slice(0, 3).map((t, i) => (
             <span key={i} className="text-[10px] px-1.5 py-0.5 rounded-sm bg-atlas-panel text-ink-2">{t}</span>
           ))}
         </div>
       )}
-      {deal.contactId && (
-        <div className="mt-1.5 pt-1.5 border-t border-border">
-          <p className="text-[10.5px] text-ink-3 truncate">{deal.contactId}</p>
+      {(contactLabel || onQuickOutcome) && (
+        <div className="mt-1.5 pt-1.5 border-t border-border flex items-center justify-between gap-2">
+          <p className="text-[10.5px] text-ink-3 truncate">{contactLabel || ""}</p>
+          {onQuickOutcome && deal.status === "OPEN" && (
+            <div className="flex items-center gap-1 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
+              <button
+                onClick={() => onQuickOutcome(deal, "WON")}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--success-muted)] text-success hover:opacity-85"
+                title="Confirmar Venta Ganada (envía Purchase a Meta)"
+              >
+                <Trophy size={10} /> Ganada
+              </button>
+              <button
+                onClick={() => onQuickOutcome(deal, "LOST")}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--danger-muted)] text-danger hover:opacity-85"
+                title="Marcar Perdida/Cancelada (envía OrderCanceled a Meta)"
+              >
+                <XCircle size={10} /> Perdida
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

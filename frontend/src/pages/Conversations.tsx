@@ -6,7 +6,7 @@ import {
   Check, CheckCheck, X, Clock, ChevronRight,
   AlertCircle, AlertTriangle, UserCheck, ArrowRight, ArrowLeft, Hash, Plus, Loader2,
   FileText, Mic, Bot, Pause, Play,
-  Paperclip, RotateCcw, MapPin, DollarSign,
+  Paperclip, RotateCcw, MapPin, Trophy, XCircle,
 } from "lucide-react";
 import { Avatar } from "../components/ui/Avatar";
 import { Badge } from "../components/ui/Badge";
@@ -37,10 +37,14 @@ interface PipelineStage {
 interface ConversationDeal {
   id: string;
   name: string;
+  value?: number;
+  currency?: string;
   status: "OPEN" | "WON" | "LOST";
   stageId: string;
+  metaOrderEventSentAt?: string | null;
+  metaOutcomeEvent?: string | null;
   stage: PipelineStage;
-  pipeline: { id: string; name: string; stages: PipelineStage[] };
+  pipeline?: { id: string; name: string; stages: PipelineStage[] };
 }
 
 interface ConversationContact {
@@ -176,6 +180,9 @@ export default function Conversations() {
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [statusSaving, setStatusSaving] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [latestDeal, setLatestDeal] = useState<ConversationDeal | null>(null);
+  const [outcomeSaving, setOutcomeSaving] = useState(false);
+  const [outcomeNotice, setOutcomeNotice] = useState<string | null>(null);
   const [, setClock] = useState(Date.now());
   const [showContactPanel, setShowContactPanel] = useState(() => {
     try { return localStorage.getItem(STORAGE_KEY) !== "false"; } catch { return true; }
@@ -206,6 +213,7 @@ export default function Conversations() {
     // se limpian al cambiar de conversacion y solo se generan con el boton.
     setSuggestions([]);
     setActionError(null);
+    setOutcomeNotice(null);
   }, [selectedConv?.id]);
 
   useEffect(() => {
@@ -225,6 +233,11 @@ export default function Conversations() {
       fetchData();
       if (payload?.id && selectedConvRef.current?.id === payload.id) {
         refreshConversation(payload.id).catch(() => {});
+      }
+    });
+    socket.on("deal:updated", (payload: { contactId?: string }) => {
+      if (payload?.contactId && selectedConvRef.current?.contact?.id === payload.contactId) {
+        fetchLatestDeal(payload.contactId).catch(() => {});
       }
     });
   }
@@ -254,13 +267,26 @@ export default function Conversations() {
     return data.conversation as Conversation;
   }
 
+  async function fetchLatestDeal(contactId: string) {
+    try {
+      const { data } = await api.get(`/api/pipeline/contacts/${contactId}/latest-deal`);
+      setLatestDeal(data.deal || null);
+    } catch {
+      setLatestDeal(null);
+    }
+  }
+
   async function selectConversation(conv: Conversation) {
     selectedConvRef.current = conv;
     setSelectedConv(conv);
     setSelectedContact(null);
+    setLatestDeal(null);
     try {
       await refreshConversation(conv.id);
-      await fetchContactCustomFields(conv.contact.id);
+      await Promise.all([
+        fetchContactCustomFields(conv.contact.id),
+        fetchLatestDeal(conv.contact.id),
+      ]);
       socketRef.current?.emit("join-conversation", conv.id);
     } catch (error: any) {
       setActionError(apiError(error, "No se pudo cargar la conversación."));
@@ -308,19 +334,51 @@ export default function Conversations() {
     }
   }
 
-  async function markSaleConversion() {
-    if (!selectedConv?.contact?.id) return;
-    const raw = window.prompt("Monto de la venta en Gs. (opcional, ej: 150000):", "");
-    if (raw === null) return;
-    const value = raw.trim() ? Number(raw.replace(/[^\d.]/g, "")) : undefined;
+  async function resolveSaleOutcome(outcome: "WON" | "LOST") {
+    if (!selectedConv?.contact?.id || outcomeSaving) return;
+    let value: number | undefined;
+    if (outcome === "WON") {
+      const prefill = latestDeal?.value ? String(Math.round(latestDeal.value)) : "";
+      const raw = window.prompt("Monto cobrado en Gs. (ej: 150000):", prefill);
+      if (raw === null) return;
+      if (raw.trim()) {
+        const parsed = Number(raw.replace(/[^\d.]/g, ""));
+        if (Number.isFinite(parsed)) value = parsed;
+      }
+    } else {
+      if (!window.confirm("¿Marcar esta venta como perdida / cancelada?")) return;
+    }
+
+    setOutcomeSaving(true);
     setActionError(null);
+    setOutcomeNotice(null);
     try {
-      await api.post("/api/playbooks/conversions", {
-        contactId: selectedConv.contact.id,
-        ...(value !== undefined && Number.isFinite(value) ? { value } : {}),
+      const { data } = await api.post(`/api/pipeline/contacts/${selectedConv.contact.id}/outcome`, {
+        outcome,
+        ...(value !== undefined ? { value } : {}),
       });
+      setLatestDeal(data.deal || null);
+      refreshConversation(selectedConv.id).catch(() => {});
+      const meta = data.meta;
+      let metaMsg = "Meta: pendiente de configuración (META_DATASET_ID / META_ACCESS_TOKEN)";
+      if (meta?.sent) {
+        metaMsg = `Meta CAPI: evento ${meta.eventName} enviado`;
+      } else if (meta?.reason === "missing_ctwa_clid") {
+        metaMsg = "Cliente orgánico (sin clic de anuncio CTWA)";
+      } else if (meta?.reason === "window_expired") {
+        metaMsg = "Ventana CTWA de 7 días vencida para Meta";
+      } else if (meta?.reason === "already_sent") {
+        metaMsg = `Meta CAPI: ${meta.eventName} ya enviado antes`;
+      } else if (meta?.reason === "api_error") {
+        metaMsg = `Error Meta CAPI: ${meta.error || "fallo de envío"}`;
+      }
+      setOutcomeNotice(
+        `${outcome === "WON" ? "Venta marcada como GANADA" : "Venta marcada como PERDIDA"} · ${metaMsg}`,
+      );
     } catch (error: any) {
-      setActionError(apiError(error, "No se pudo registrar la venta."));
+      setActionError(apiError(error, "No se pudo registrar el resultado de la venta."));
+    } finally {
+      setOutcomeSaving(false);
     }
   }
 
@@ -498,6 +556,12 @@ export default function Conversations() {
                     {selectedConv.assignedAgent && (
                       <Badge variant="default"><UserCheck size={10} className="mr-1" />{selectedConv.assignedAgent.name}</Badge>
                     )}
+                    {latestDeal && (
+                      <Badge variant={latestDeal.status === "WON" ? "success" : latestDeal.status === "LOST" ? "danger" : "brand"}>
+                        {latestDeal.status === "WON" ? "Ganada" : latestDeal.status === "LOST" ? "Perdida" : "Pedido"}
+                        {latestDeal.value ? ` · Gs. ${Math.round(latestDeal.value).toLocaleString("es-PY")}` : ""}
+                      </Badge>
+                    )}
                   </div>
                   <p className="text-[11.5px] text-ink-3">{selectedConv.contact.phone}</p>
                 </div>
@@ -509,8 +573,21 @@ export default function Conversations() {
                   <option value="silenced">Silenciada</option>
                   <option value="closed">Cerrada</option>
                 </select>
-                <button onClick={markSaleConversion} className="btn-icon !w-8 !h-8" title="Registrar venta (Test A/B)">
-                  <DollarSign size={14} />
+                <button
+                  onClick={() => resolveSaleOutcome("WON")}
+                  disabled={outcomeSaving}
+                  className="btn-icon !w-8 !h-8 text-success hover:bg-[var(--success-muted)] disabled:opacity-50"
+                  title="Venta ganada (actualiza Pipeline, Test A/B y envía Purchase a Meta)"
+                >
+                  <Trophy size={14} />
+                </button>
+                <button
+                  onClick={() => resolveSaleOutcome("LOST")}
+                  disabled={outcomeSaving}
+                  className="btn-icon !w-8 !h-8 text-danger hover:bg-[var(--danger-muted)] disabled:opacity-50"
+                  title="Venta perdida / cancelada (actualiza Pipeline y envía OrderCanceled a Meta)"
+                >
+                  <XCircle size={14} />
                 </button>
                 <button onClick={resetBot} className="btn-icon !w-8 !h-8" title="Reiniciar memoria del bot (para pruebas)">
                   <RotateCcw size={14} />
@@ -524,6 +601,13 @@ export default function Conversations() {
             {actionError && (
               <div className="px-4 py-2 border-b border-border text-danger text-[12px] flex items-center gap-2" style={{ background: "var(--danger-muted)" }} role="alert">
                 <AlertCircle size={13} className="flex-shrink-0" />{actionError}
+              </div>
+            )}
+
+            {outcomeNotice && (
+              <div className="px-4 py-2 border-b border-border text-ink text-[12px] flex items-center justify-between gap-2 bg-brand-tint">
+                <span>{outcomeNotice}</span>
+                <button onClick={() => setOutcomeNotice(null)} className="text-ink-3 hover:text-ink"><X size={13} /></button>
               </div>
             )}
 
@@ -1005,9 +1089,9 @@ function PipelineSection({ contact, onChanged }: { contact: ConversationContact;
               <p className="text-[12px] font-medium text-ink truncate">{deal.name}</p>
             </div>
             <select value={deal.stageId} disabled={saving} onChange={(event) => moveDeal(event.target.value)} className="w-full text-[12px] py-1.5 px-2 rounded-md border border-border bg-background text-ink disabled:opacity-50">
-              {deal.pipeline.stages.map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
+              {(deal.pipeline?.stages || [deal.stage]).map((stage) => <option key={stage.id} value={stage.id}>{stage.name}</option>)}
             </select>
-            <p className="text-[10.5px] text-ink-3 mt-1.5">{deal.pipeline.name}</p>
+            {deal.pipeline?.name && <p className="text-[10.5px] text-ink-3 mt-1.5">{deal.pipeline.name}</p>}
           </>
         ) : loading ? (
           <p className="text-[12px] text-ink-3">Cargando pipeline...</p>

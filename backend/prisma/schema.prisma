@@ -560,6 +560,7 @@ model PipelineStage {
   pipelineId  String
   order       Int      @default(0)
   color       String   @default("#3B82F6")
+  kind        String?  // "open" | "won" | "lost"
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
@@ -583,23 +584,26 @@ enum DealPriority {
 }
 
 model Deal {
-  id                String       @id @default(uuid())
-  orgId             String?
-  name              String
-  value             Float        @default(0)
-  currency          String       @default("USD")
-  contactId         String?
-  stageId           String
-  pipelineId        String
-  status            DealStatus   @default(OPEN)
-  priority          DealPriority @default(MEDIUM)
-  assignedToId      String?
-  expectedCloseDate DateTime?
-  source            String?
-  tags              String[]     @default([])
-  notes             String?
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
+  id                     String       @id @default(uuid())
+  orgId                  String?
+  name                   String
+  value                  Float        @default(0)
+  currency               String       @default("PYG")
+  contactId              String?
+  stageId                String
+  pipelineId             String
+  status                 DealStatus   @default(OPEN)
+  priority               DealPriority @default(MEDIUM)
+  assignedToId           String?
+  expectedCloseDate      DateTime?
+  source                 String?
+  tags                   String[]     @default([])
+  notes                  String?
+  metaOrderEventSentAt   DateTime?
+  metaOutcomeEvent       String?
+  metaOutcomeEventSentAt DateTime?
+  createdAt              DateTime     @default(now())
+  updatedAt              DateTime     @updatedAt
 
   org        Organization? @relation("OrgDeals", fields: [orgId], references: [id], onDelete: Cascade)
   contact    Contact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)
@@ -822,6 +826,8 @@ model AdAttribution {
   adSetName       String?
   adName          String?
   refParameter    String?
+  ctwaClid        String?
+  wabaId          String?
   utmSource       String?
   utmCampaign     String?
   utmContent      String?

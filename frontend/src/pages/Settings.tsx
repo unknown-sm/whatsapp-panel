@@ -198,8 +198,130 @@ function WhatsappSettings() {
   const [analyzing, setAnalyzing] = useState(false);
   const [signupCfg, setSignupCfg] = useState<{ available: boolean; appId?: string; configId?: string }>({ available: false });
   const [fbLoading, setFbLoading] = useState(false);
+  const [metaCapi, setMetaCapi] = useState<{
+    configured: boolean;
+    source: string;
+    wabaId: string;
+    datasetId: string;
+    testEventCode: string;
+    hasCustomToken: boolean;
+    usesWhatsappToken: boolean;
+    whatsappConfigured: boolean;
+    fbLoginAvailable: boolean;
+    appId: string | null;
+  } | null>(null);
+  const [metaCapiForm, setMetaCapiForm] = useState({ wabaId: "", datasetId: "", testEventCode: "", accessToken: "" });
+  const [capiConnecting, setCapiConnecting] = useState(false);
+  const [capiFbLoading, setCapiFbLoading] = useState(false);
+  const [capiTesting, setCapiTesting] = useState(false);
+  const [capiSaving, setCapiSaving] = useState(false);
+  const [capiNotice, setCapiNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => { fetchStatus(); }, []);
+  useEffect(() => { fetchStatus(); fetchMetaCapi(); }, []);
+
+  async function fetchMetaCapi() {
+    try {
+      const { data } = await api.get("/api/whatsapp/meta-capi/config");
+      setMetaCapi(data);
+      setMetaCapiForm((cur) => ({
+        ...cur,
+        wabaId: data.wabaId || "",
+        datasetId: data.datasetId || "",
+        testEventCode: data.testEventCode || "",
+      }));
+    } catch {}
+  }
+
+  async function handleAutoConnectMetaCapi() {
+    setCapiConnecting(true);
+    setCapiNotice(null);
+    try {
+      const { data } = await api.post("/api/whatsapp/meta-capi/connect", {
+        wabaId: metaCapiForm.wabaId.trim() || undefined,
+      });
+      await fetchMetaCapi();
+      setCapiNotice({
+        ok: true,
+        text: `Conectado! Dataset ${data.datasetId} (${data.created ? "creado automaticamente" : "vinculado a tu WABA"}).`,
+      });
+    } catch (e: any) {
+      setCapiNotice({ ok: false, text: e.response?.data?.error || e.message || "No se pudo autodetectar" });
+    } finally {
+      setCapiConnecting(false);
+    }
+  }
+
+  async function handleFbLoginMetaCapi() {
+    if (!metaCapi?.appId) return;
+    setCapiFbLoading(true);
+    setCapiNotice(null);
+    try {
+      await loadFbSdk(metaCapi.appId);
+      const w = window as any;
+      w.FB.login(
+        async (response: any) => {
+          const token = response?.authResponse?.accessToken;
+          if (!token) {
+            setCapiFbLoading(false);
+            setCapiNotice({ ok: false, text: "Inicio de sesion con Meta cancelado o sin permisos." });
+            return;
+          }
+          try {
+            const { data } = await api.post("/api/whatsapp/meta-capi/connect", { accessToken: token });
+            await fetchMetaCapi();
+            setCapiNotice({
+              ok: true,
+              text: `Meta conectado con Facebook! Dataset ${data.datasetId} (${data.created ? "creado automaticamente" : "vinculado"}).`,
+            });
+          } catch (err: any) {
+            setCapiNotice({ ok: false, text: err.response?.data?.error || err.message || "Error conectando con Meta" });
+          } finally {
+            setCapiFbLoading(false);
+          }
+        },
+        { scope: "whatsapp_business_management,whatsapp_business_messaging,business_management" } as any,
+      );
+    } catch (e: any) {
+      setCapiFbLoading(false);
+      setCapiNotice({ ok: false, text: e.message || "No se pudo abrir Facebook Login" });
+    }
+  }
+
+  async function handleTestMetaCapi() {
+    setCapiTesting(true);
+    setCapiNotice(null);
+    try {
+      const { data } = await api.post("/api/whatsapp/meta-capi/test");
+      setCapiNotice({
+        ok: true,
+        text: `Conexion verificada: Dataset ${data.datasetId}${data.datasetName ? ` (${data.datasetName})` : ""} en WABA ${data.wabaId}.`,
+      });
+    } catch (e: any) {
+      setCapiNotice({ ok: false, text: e.response?.data?.error || e.message || "Error verificando Dataset" });
+    } finally {
+      setCapiTesting(false);
+    }
+  }
+
+  async function handleSaveMetaCapiManual() {
+    setCapiSaving(true);
+    setCapiNotice(null);
+    try {
+      await api.put("/api/whatsapp/meta-capi/config", {
+        wabaId: metaCapiForm.wabaId,
+        datasetId: metaCapiForm.datasetId,
+        testEventCode: metaCapiForm.testEventCode,
+        ...(metaCapiForm.accessToken.trim() ? { accessToken: metaCapiForm.accessToken.trim() } : {}),
+      });
+      setMetaCapiForm((cur) => ({ ...cur, accessToken: "" }));
+      await fetchMetaCapi();
+      setCapiNotice({ ok: true, text: "Configuracion de Meta Conversiones API guardada." });
+    } catch (e: any) {
+      setCapiNotice({ ok: false, text: e.response?.data?.error || e.message || "No se pudo guardar" });
+    } finally {
+      setCapiSaving(false);
+    }
+  }
 
   useEffect(() => {
     api.get("/api/whatsapp/signup-config")
@@ -651,6 +773,160 @@ function WhatsappSettings() {
           </details>
         </div>
       )}
+
+      {/* ── Meta Conversions API (WhatsApp CTWA) ────────── */}
+      <div className="card mt-6">
+        <div className="flex items-center justify-between mb-2">
+          <div>
+            <h3 className="text-lg font-semibold" style={{ color: "var(--text-primary)" }}>
+              Meta Conversiones API (WhatsApp CTWA)
+            </h3>
+            <p className="text-xs mt-0.5" style={{ color: "var(--text-tertiary)" }}>
+              Detecta tu WABA y Dataset de WhatsApp para enviar automaticamente ventas ganadas (Purchase) y perdidas (OrderCanceled) a Meta Ads sin tocar Dokploy.
+            </p>
+          </div>
+          <span
+            className="text-[11px] px-2.5 py-1 rounded-full font-medium flex-shrink-0"
+            style={{
+              background: metaCapi?.configured ? "var(--success-muted)" : "var(--bg-hover)",
+              color: metaCapi?.configured ? "var(--success)" : "var(--text-tertiary)",
+            }}
+          >
+            {metaCapi?.configured ? "Conectado" : "Sin configurar"}
+          </span>
+        </div>
+
+        {metaCapi?.configured && (
+          <div className="space-y-1.5 text-sm my-3 p-3 rounded-md" style={{ background: "var(--bg-muted)" }}>
+            {metaCapi.wabaId && (
+              <div className="flex justify-between">
+                <span style={{ color: "var(--text-secondary)" }}>WABA ID</span>
+                <code style={{ fontSize: 12 }}>{metaCapi.wabaId}</code>
+              </div>
+            )}
+            <div className="flex justify-between">
+              <span style={{ color: "var(--text-secondary)" }}>Dataset ID</span>
+              <code style={{ fontSize: 12 }}>{metaCapi.datasetId}</code>
+            </div>
+            <div className="flex justify-between">
+              <span style={{ color: "var(--text-secondary)" }}>Autenticacion</span>
+              <span className="text-xs" style={{ color: "var(--text-primary)" }}>
+                {metaCapi.hasCustomToken
+                  ? "Token Meta OAuth guardado"
+                  : metaCapi.usesWhatsappToken
+                    ? "Token de WhatsApp conectado"
+                    : "Variables de entorno"}
+              </span>
+            </div>
+            {metaCapi.testEventCode && (
+              <div className="flex justify-between">
+                <span style={{ color: "var(--text-secondary)" }}>Test Event Code</span>
+                <code style={{ fontSize: 12 }}>{metaCapi.testEventCode}</code>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2 mt-3">
+          {metaCapi?.fbLoginAvailable && (
+            <button
+              onClick={handleFbLoginMetaCapi}
+              disabled={capiFbLoading || capiConnecting}
+              className="btn-primary text-xs disabled:opacity-50"
+            >
+              {capiFbLoading ? "Conectando con Meta..." : "Conectar con Meta (Facebook)"}
+            </button>
+          )}
+          <button
+            onClick={handleAutoConnectMetaCapi}
+            disabled={capiConnecting || capiFbLoading || !status.configured}
+            className={`${metaCapi?.fbLoginAvailable ? "btn-secondary" : "btn-primary"} text-xs disabled:opacity-50`}
+          >
+            <RefreshCw size={14} /> {capiConnecting ? "Autodetectando..." : "Autodetectar desde mi WhatsApp (1 clic)"}
+          </button>
+          {metaCapi?.configured && (
+            <button
+              onClick={handleTestMetaCapi}
+              disabled={capiTesting}
+              className="btn-secondary text-xs disabled:opacity-50"
+            >
+              <TestTube size={14} /> {capiTesting ? "Probando..." : "Probar conexion"}
+            </button>
+          )}
+        </div>
+
+        {!status.configured && (
+          <p className="text-xs mt-2" style={{ color: "var(--text-tertiary)" }}>
+            Conecta primero tu numero de WhatsApp arriba para poder autodetectar tu Dataset.
+          </p>
+        )}
+
+        {capiNotice && (
+          <div
+            className="mt-3 p-3 rounded-md text-xs"
+            style={{
+              background: capiNotice.ok ? "var(--success-muted)" : "var(--danger-muted)",
+              color: capiNotice.ok ? "var(--success)" : "var(--danger)",
+            }}
+            role="status"
+          >
+            {capiNotice.text}
+          </div>
+        )}
+
+        <details className="mt-4 pt-3" style={{ borderTop: "1px solid var(--border-default)" }}>
+          <summary className="text-xs cursor-pointer" style={{ color: "var(--text-secondary)" }}>
+            Opciones avanzadas / Codigo de prueba (Test Events)
+          </summary>
+          <div className="mt-3 space-y-3">
+            <div>
+              <label className="block text-xs mb-1" style={{ color: "var(--text-secondary)" }}>WABA ID</label>
+              <input
+                value={metaCapiForm.wabaId}
+                onChange={(e) => setMetaCapiForm((p) => ({ ...p, wabaId: e.target.value }))}
+                className="input text-sm"
+                placeholder="Ej: 103172896143334"
+              />
+            </div>
+            <div>
+              <label className="block text-xs mb-1" style={{ color: "var(--text-secondary)" }}>Dataset ID</label>
+              <input
+                value={metaCapiForm.datasetId}
+                onChange={(e) => setMetaCapiForm((p) => ({ ...p, datasetId: e.target.value }))}
+                className="input text-sm"
+                placeholder="Se completa solo con Autodetectar o pega tu Dataset ID"
+              />
+            </div>
+            <div>
+              <label className="block text-xs mb-1" style={{ color: "var(--text-secondary)" }}>
+                Test Event Code (opcional, para ver eventos en Administrador de Eventos → Probar eventos)
+              </label>
+              <input
+                value={metaCapiForm.testEventCode}
+                onChange={(e) => setMetaCapiForm((p) => ({ ...p, testEventCode: e.target.value }))}
+                className="input text-sm"
+                placeholder="Ej: TEST12345 (dejar vacio en produccion real)"
+              />
+            </div>
+            <div>
+              <label className="block text-xs mb-1" style={{ color: "var(--text-secondary)" }}>
+                Token personalizado (opcional — por defecto usa tu token de WhatsApp)
+              </label>
+              <input
+                type="password"
+                value={metaCapiForm.accessToken}
+                onChange={(e) => setMetaCapiForm((p) => ({ ...p, accessToken: e.target.value }))}
+                className="input text-sm"
+                placeholder="Dejar vacio para usar el token conectado"
+                autoComplete="new-password"
+              />
+            </div>
+            <button onClick={handleSaveMetaCapiManual} disabled={capiSaving} className="btn-secondary text-xs disabled:opacity-50">
+              <Save size={14} /> {capiSaving ? "Guardando..." : "Guardar cambios"}
+            </button>
+          </div>
+        </details>
+      </div>
     </div>
   );
 }

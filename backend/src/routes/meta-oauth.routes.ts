@@ -13,4 +13,10 @@ router.post("/phone-numbers", requireAdmin, metaOAuthController.listPhoneNumbers
 router.post("/complete-signup", requireAdmin, metaOAuthController.completeSignup);
 router.post("/disconnect", requireAdmin, metaOAuthController.disconnect);
 
+// Meta Conversions API (WhatsApp CTWA) auto-config & test
+router.get("/meta-capi/config", metaOAuthController.getMetaCapiConfig);
+router.post("/meta-capi/connect", requireAdmin, metaOAuthController.connectMetaCapi);
+router.put("/meta-capi/config", requireAdmin, metaOAuthController.updateMetaCapiConfig);
+router.post("/meta-capi/test", requireAdmin, metaOAuthController.testMetaCapi);
+
 export default router;

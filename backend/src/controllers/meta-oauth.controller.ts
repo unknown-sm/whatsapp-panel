@@ -1,7 +1,8 @@
 import { Request, Response } from "express";
 import * as metaOAuth from "../services/meta-oauth.service";
+import * as metaConversions from "../services/meta-conversions.service";
 import prisma from "../lib/prisma";
-import { decrypt, isEncrypted } from "../services/crypto.service";
+import { decrypt, encrypt, isEncrypted } from "../services/crypto.service";
 
 /* ── Step 1: Intercambiar code por token (preview) ──────── */
 
@@ -117,4 +118,145 @@ export async function signupConfig(req: Request, res: Response) {
     });
   }
   res.json({ available: true, appId, configId });
+}
+
+async function findWhatsappConfigForOrg(orgId?: string) {
+  return (
+    (orgId ? await prisma.whatsappConfig.findFirst({ where: { orgId } }) : null) ||
+    (await prisma.whatsappConfig.findFirst())
+  );
+}
+
+/* ── Meta Conversions API (WhatsApp CTWA): leer config sanitizada ── */
+
+export async function getMetaCapiConfig(req: Request, res: Response) {
+  try {
+    const orgId = (req as any).user?.orgId as string | undefined;
+    const [config, creds] = await Promise.all([
+      findWhatsappConfigForOrg(orgId),
+      metaConversions.resolveMetaCapiCredentials(orgId),
+    ]);
+
+    res.json({
+      configured: Boolean(creds.datasetId && creds.accessToken),
+      source: creds.source,
+      wabaId: creds.wabaId || "",
+      datasetId: creds.datasetId || "",
+      testEventCode: creds.testEventCode || "",
+      hasCustomToken: Boolean(config?.metaAccessToken),
+      usesWhatsappToken: Boolean(config?.metaDatasetId && !config?.metaAccessToken && config?.accessToken),
+      whatsappConfigured: Boolean(config?.accessToken),
+      fbLoginAvailable: Boolean(process.env.META_APP_ID),
+      appId: process.env.META_APP_ID || null,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+/* ── Meta CAPI: autodetectar WABA + Dataset en 1 clic ── */
+
+export async function connectMetaCapi(req: Request, res: Response) {
+  try {
+    const orgId = (req as any).user?.orgId as string | undefined;
+    const { accessToken: incomingToken, wabaId: requestedWabaId, autoCreateDataset } = req.body || {};
+
+    const config = await findWhatsappConfigForOrg(orgId);
+    if (!config) {
+      return res.status(400).json({ error: "Primero conecta un numero de WhatsApp en esta seccion." });
+    }
+
+    let token = "";
+    const trimmedIncoming = typeof incomingToken === "string" ? incomingToken.trim() : "";
+    if (trimmedIncoming) {
+      token = await metaOAuth.exchangeForLongLivedToken(trimmedIncoming);
+    } else if (config.accessToken) {
+      token = isEncrypted(config.accessToken) ? decrypt(config.accessToken) : config.accessToken;
+    }
+
+    if (!token) {
+      return res.status(400).json({ error: "No hay un Access Token disponible. Guarda tu token de WhatsApp o conecta con Meta." });
+    }
+
+    let wabaId = typeof requestedWabaId === "string" ? requestedWabaId.trim() : "";
+    if (!wabaId) {
+      const discovered = await metaOAuth.discoverWabaId(token, config.phoneNumberId);
+      wabaId = discovered?.wabaId || config.wabaId || "";
+    }
+
+    if (!wabaId) {
+      return res.status(400).json({
+        error: "No se pudo detectar automaticamente el WABA ID con este token. Pega tu WABA ID en Opciones avanzadas o inicia sesion con Meta.",
+      });
+    }
+
+    const ds = await metaOAuth.getOrCreateWabaDataset(wabaId, token, autoCreateDataset !== false);
+
+    await prisma.whatsappConfig.update({
+      where: { id: config.id },
+      data: {
+        wabaId,
+        metaDatasetId: ds.datasetId,
+        ...(trimmedIncoming ? { metaAccessToken: encrypt(token) } : {}),
+      },
+    });
+
+    res.json({
+      success: true,
+      wabaId,
+      datasetId: ds.datasetId,
+      datasetName: ds.name || null,
+      created: ds.created,
+      usedWhatsappToken: !trimmedIncoming,
+    });
+  } catch (err: any) {
+    const detail = err?.response?.data?.error?.message || err?.message || "No se pudo conectar Meta Conversiones API";
+    res.status(400).json({ error: detail });
+  }
+}
+
+/* ── Meta CAPI: edicion manual / test_event_code ── */
+
+export async function updateMetaCapiConfig(req: Request, res: Response) {
+  try {
+    const orgId = (req as any).user?.orgId as string | undefined;
+    const config = await findWhatsappConfigForOrg(orgId);
+    if (!config) {
+      return res.status(400).json({ error: "Primero conecta un numero de WhatsApp en esta seccion." });
+    }
+
+    const { wabaId, datasetId, testEventCode, accessToken } = req.body || {};
+    const updateData: any = {};
+    if (wabaId !== undefined) updateData.wabaId = String(wabaId || "").trim() || null;
+    if (datasetId !== undefined) updateData.metaDatasetId = String(datasetId || "").trim() || null;
+    if (testEventCode !== undefined) updateData.metaTestEventCode = String(testEventCode || "").trim() || null;
+    if (accessToken !== undefined) {
+      const cleanToken = String(accessToken || "").trim();
+      updateData.metaAccessToken = cleanToken ? encrypt(cleanToken) : null;
+    }
+
+    await prisma.whatsappConfig.update({ where: { id: config.id }, data: updateData });
+    res.json({ success: true });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+/* ── Meta CAPI: probar que el Dataset responde con el token activo ── */
+
+export async function testMetaCapi(req: Request, res: Response) {
+  try {
+    const orgId = (req as any).user?.orgId as string | undefined;
+    const creds = await metaConversions.resolveMetaCapiCredentials(orgId);
+    if (!creds.datasetId || !creds.accessToken || !creds.wabaId) {
+      return res.status(400).json({
+        error: "Falta configurar WABA ID, Dataset ID o Access Token de Meta Conversiones API.",
+      });
+    }
+    const result = await metaOAuth.verifyMetaDataset(creds.wabaId, creds.datasetId, creds.accessToken);
+    res.json(result);
+  } catch (err: any) {
+    const detail = err?.response?.data?.error?.message || err?.message || "No se pudo verificar el Dataset de Meta";
+    res.status(400).json({ error: detail });
+  }
 }

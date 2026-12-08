@@ -1,4 +1,6 @@
 import axios from "axios";
+import prisma from "../lib/prisma";
+import { decrypt, isEncrypted } from "./crypto.service";
 
 export type BusinessMessagingEventName =
   | "OrderCreated"
@@ -25,6 +27,62 @@ export interface BusinessMessagingEventParams {
   contentName?: string;
   eventTime?: number;
   testEventCode?: string;
+  orgId?: string | null;
+}
+
+function unwrapToken(raw?: string | null): string {
+  if (!raw?.trim()) return "";
+  try {
+    return (isEncrypted(raw) ? decrypt(raw) : raw).trim();
+  } catch {
+    return "";
+  }
+}
+
+export async function resolveMetaCapiCredentials(orgId?: string | null): Promise<{
+  datasetId: string;
+  accessToken: string;
+  wabaId: string;
+  testEventCode?: string;
+  source: "db" | "env" | "none";
+}> {
+  let config = null;
+  try {
+    config =
+      (orgId ? await prisma.whatsappConfig.findFirst({ where: { orgId } }) : null) ||
+      (await prisma.whatsappConfig.findFirst());
+  } catch {}
+
+  const envDatasetId = (process.env.META_DATASET_ID || process.env.META_PIXEL_ID || "").trim();
+  const envAccessToken = (process.env.META_ACCESS_TOKEN || "").trim();
+  const envWabaId = (process.env.META_WABA_ID || "").trim();
+  const envTestCode = (process.env.META_TEST_EVENT_CODE || "").trim() || undefined;
+
+  if (config?.metaDatasetId?.trim()) {
+    const accessToken =
+      unwrapToken(config.metaAccessToken) ||
+      unwrapToken(config.accessToken) ||
+      envAccessToken;
+    const wabaId = (config.wabaId || envWabaId).trim();
+    const testEventCode = (config.metaTestEventCode || "").trim() || envTestCode;
+    return {
+      datasetId: config.metaDatasetId.trim(),
+      accessToken,
+      wabaId,
+      ...(testEventCode ? { testEventCode } : {}),
+      source: "db",
+    };
+  }
+
+  return {
+    datasetId: envDatasetId,
+    accessToken: envAccessToken,
+    wabaId: (config?.wabaId || envWabaId).trim(),
+    ...((config?.metaTestEventCode || "").trim() || envTestCode
+      ? { testEventCode: (config?.metaTestEventCode || "").trim() || envTestCode }
+      : {}),
+    source: envDatasetId && envAccessToken ? "env" : "none",
+  };
 }
 
 const API_VERSION = "v22.0";
@@ -110,22 +168,25 @@ export function buildBusinessMessagingPayload(params: BusinessMessagingEventPara
 export async function sendBusinessMessagingEvent(
   params: BusinessMessagingEventParams,
 ): Promise<MetaEventResult> {
-  const datasetId = (process.env.META_DATASET_ID || process.env.META_PIXEL_ID || "").trim();
-  const accessToken = (process.env.META_ACCESS_TOKEN || "").trim();
+  const creds = await resolveMetaCapiCredentials(params.orgId);
 
-  if (!datasetId || !accessToken) {
-    console.log("[Meta] META_DATASET_ID/META_PIXEL_ID o META_ACCESS_TOKEN no configurados, evento ignorado");
+  if (!creds.datasetId || !creds.accessToken) {
+    console.log("[Meta] Dataset ID o Access Token no configurados (DB/env), evento ignorado");
     return { sent: false, eventName: params.eventName, reason: "not_configured" };
   }
 
-  const built = buildBusinessMessagingPayload(params);
+  const built = buildBusinessMessagingPayload({
+    ...params,
+    wabaId: params.wabaId || creds.wabaId,
+    testEventCode: params.testEventCode || creds.testEventCode,
+  });
   if (!built.ok) {
     console.log(`[Meta] Evento ${params.eventName} omitido (${built.reason})`);
     return { sent: false, eventName: params.eventName, reason: built.reason };
   }
 
   try {
-    const url = `https://graph.facebook.com/${API_VERSION}/${datasetId}/events?access_token=${encodeURIComponent(accessToken)}`;
+    const url = `https://graph.facebook.com/${API_VERSION}/${creds.datasetId}/events?access_token=${encodeURIComponent(creds.accessToken)}`;
     await axios.post(url, built.payload, { timeout: 10000 });
     console.log(`[Meta] Evento ${params.eventName} enviado correctamente`);
     return { sent: true, eventName: params.eventName };
@@ -144,6 +205,7 @@ export interface OutcomeEventInput {
   dealValue?: number;
   dealName?: string;
   currency?: string;
+  orgId?: string | null;
 }
 
 export async function sendOrderCreatedEvent(input: OutcomeEventInput): Promise<MetaEventResult> {
@@ -155,6 +217,7 @@ export async function sendOrderCreatedEvent(input: OutcomeEventInput): Promise<M
     value: input.dealValue,
     currency: input.currency || "PYG",
     contentName: input.dealName,
+    orgId: input.orgId,
   });
 }
 
@@ -167,6 +230,7 @@ export async function sendPurchaseEvent(input: OutcomeEventInput): Promise<MetaE
     value: input.dealValue,
     currency: input.currency || "PYG",
     contentName: input.dealName,
+    orgId: input.orgId,
   });
 }
 
@@ -179,6 +243,7 @@ export async function sendOrderCanceledEvent(input: OutcomeEventInput): Promise<
     value: input.dealValue,
     currency: input.currency || "PYG",
     contentName: input.dealName,
+    orgId: input.orgId,
   });
 }
 
@@ -188,6 +253,7 @@ export async function sendLeadEvent(input: {
   attributedAt?: Date | string | null;
   dealName?: string;
   currency?: string;
+  orgId?: string | null;
 }): Promise<MetaEventResult> {
   return sendBusinessMessagingEvent({
     eventName: "LeadSubmitted",
@@ -196,5 +262,6 @@ export async function sendLeadEvent(input: {
     attributedAt: input.attributedAt,
     currency: input.currency || "PYG",
     contentName: input.dealName,
+    orgId: input.orgId,
   });
 }

@@ -6,6 +6,178 @@ import { encrypt } from "./crypto.service";
 
 const META_GRAPH_URL = "https://graph.facebook.com/v21.0";
 const META_OAUTH_URL = "https://graph.facebook.com/v21.0/oauth/access_token";
+const META_CAPI_GRAPH_URL = "https://graph.facebook.com/v22.0";
+
+export async function exchangeForLongLivedToken(shortLivedToken: string): Promise<string> {
+  const appId = process.env.META_APP_ID;
+  const appSecret = process.env.META_APP_SECRET;
+  if (!appId || !appSecret || !shortLivedToken) return shortLivedToken;
+  try {
+    const res = await axios.get(`${META_CAPI_GRAPH_URL}/oauth/access_token`, {
+      params: {
+        grant_type: "fb_exchange_token",
+        client_id: appId,
+        client_secret: appSecret,
+        fb_exchange_token: shortLivedToken,
+      },
+      timeout: 10000,
+    });
+    return res.data?.access_token || shortLivedToken;
+  } catch {
+    return shortLivedToken;
+  }
+}
+
+export function extractWabaIdsFromDebugToken(debugData: any): string[] {
+  const scopes = debugData?.data?.granular_scopes || debugData?.granular_scopes || [];
+  if (!Array.isArray(scopes)) return [];
+  const ids = new Set<string>();
+  for (const s of scopes) {
+    if (
+      (s?.scope === "whatsapp_business_management" || s?.scope === "whatsapp_business_messaging") &&
+      Array.isArray(s?.target_ids)
+    ) {
+      for (const tid of s.target_ids) {
+        if (typeof tid === "string" && tid.trim()) ids.add(tid.trim());
+      }
+    }
+  }
+  return [...ids];
+}
+
+export async function discoverWabaId(
+  accessToken: string,
+  phoneNumberId?: string | null,
+): Promise<{ wabaId: string; wabaName?: string; wabas: Array<{ id: string; name?: string }> } | null> {
+  // Strategy A: /me/businesses -> owned_whatsapp_business_accounts
+  try {
+    const res = await axios.get(`${META_CAPI_GRAPH_URL}/me/businesses`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      params: { fields: "id,name,owned_whatsapp_business_accounts{id,name,phone_numbers{id,display_phone_number}}" },
+      timeout: 10000,
+    });
+    const businesses = res.data?.data || [];
+    const wabas: Array<{ id: string; name?: string; phones?: any[] }> = [];
+    for (const b of businesses) {
+      const owned = b.owned_whatsapp_business_accounts?.data || [];
+      for (const w of owned) {
+        wabas.push({ id: String(w.id), name: w.name, phones: w.phone_numbers?.data || [] });
+      }
+    }
+    if (wabas.length > 0) {
+      const matched =
+        (phoneNumberId && wabas.find((w) => w.phones?.some((p: any) => String(p.id) === String(phoneNumberId)))) ||
+        wabas[0];
+      return {
+        wabaId: matched.id,
+        wabaName: matched.name,
+        wabas: wabas.map(({ id, name }) => ({ id, name })),
+      };
+    }
+  } catch {}
+
+  // Strategy B: /debug_token granular_scopes (System User tokens)
+  try {
+    const appId = process.env.META_APP_ID;
+    const appSecret = process.env.META_APP_SECRET;
+    const appAccessToken = appId && appSecret ? `${appId}|${appSecret}` : accessToken;
+    const res = await axios.get(`${META_CAPI_GRAPH_URL}/debug_token`, {
+      params: { input_token: accessToken, access_token: appAccessToken },
+      timeout: 10000,
+    });
+    const ids = extractWabaIdsFromDebugToken(res.data);
+    if (ids.length > 0) {
+      let chosenId = ids[0];
+      if (phoneNumberId && ids.length > 1) {
+        for (const id of ids) {
+          try {
+            const phones = await getPhoneNumbers(id, accessToken);
+            if (phones.some((p) => String(p.id) === String(phoneNumberId))) {
+              chosenId = id;
+              break;
+            }
+          } catch {}
+        }
+      }
+      return {
+        wabaId: chosenId,
+        wabas: ids.map((id) => ({ id })),
+      };
+    }
+  } catch {}
+
+  // Strategy C: DB AdAttribution or env fallback
+  const attr = await prisma.adAttribution.findFirst({
+    where: { wabaId: { not: null } },
+    orderBy: { createdAt: "desc" },
+    select: { wabaId: true },
+  });
+  const fallbackId = (attr?.wabaId || process.env.META_WABA_ID || "").trim();
+  if (fallbackId) {
+    return { wabaId: fallbackId, wabas: [{ id: fallbackId }] };
+  }
+  return null;
+}
+
+export async function getOrCreateWabaDataset(
+  wabaId: string,
+  accessToken: string,
+  autoCreate = true,
+): Promise<{ datasetId: string; name?: string; created: boolean }> {
+  const getRes = await axios.get(`${META_CAPI_GRAPH_URL}/${wabaId}/dataset`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    timeout: 10000,
+  });
+  const existing = getRes.data?.data?.[0];
+  if (existing?.id) {
+    return { datasetId: String(existing.id), name: existing.name, created: false };
+  }
+
+  if (!autoCreate) {
+    throw new Error("Esta cuenta WABA todavía no tiene un Dataset vinculado en Meta.");
+  }
+
+  const postRes = await axios.post(
+    `${META_CAPI_GRAPH_URL}/${wabaId}/dataset`,
+    {},
+    { headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" }, timeout: 10000 },
+  );
+  const createdId = postRes.data?.id || postRes.data?.data?.[0]?.id;
+  if (!createdId) {
+    throw new Error("Meta no devolvió un Dataset ID al intentar crearlo para esta WABA.");
+  }
+  return { datasetId: String(createdId), name: postRes.data?.name, created: true };
+}
+
+export async function verifyMetaDataset(
+  wabaId: string,
+  datasetId: string,
+  accessToken: string,
+): Promise<{ ok: true; datasetId: string; datasetName?: string; wabaId: string }> {
+  try {
+    const res = await axios.get(`${META_CAPI_GRAPH_URL}/${wabaId}/dataset`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      timeout: 10000,
+    });
+    const list: any[] = res.data?.data || [];
+    const found = list.find((d) => String(d.id) === String(datasetId));
+    if (found) {
+      return { ok: true, datasetId: String(found.id), datasetName: found.name, wabaId };
+    }
+  } catch {}
+
+  const dsRes = await axios.get(`${META_CAPI_GRAPH_URL}/${datasetId}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    params: { fields: "id,name" },
+    timeout: 10000,
+  });
+  return {
+    ok: true,
+    datasetId: String(dsRes.data?.id || datasetId),
+    datasetName: dsRes.data?.name,
+    wabaId,
+  };
+}
 
 interface ExchangeResult {
   accessToken: string;
@@ -254,6 +426,15 @@ export async function completeEmbeddedSignup(data: {
   }
   const coexistence = details?.coexistence ?? false;
 
+  // 7c. Intentar obtener o crear el Dataset de Conversiones API de la WABA
+  let metaDatasetId: string | null = null;
+  try {
+    const ds = await getOrCreateWabaDataset(waba.id, accessToken, true);
+    metaDatasetId = ds.datasetId;
+  } catch (dsErr: any) {
+    console.warn("[EMBEDDED-SIGNUP] No se pudo obtener/crear Dataset CAPI:", dsErr.response?.data?.error?.message || dsErr.message);
+  }
+
   // 8. Save config (encrypted)
   const encryptedToken = encrypt(accessToken);
   const encryptedVerify = encrypt(verifyToken);
@@ -274,6 +455,8 @@ export async function completeEmbeddedSignup(data: {
     displayPhoneNumber: details?.displayPhoneNumber ?? phone.displayPhoneNumber ?? null,
     verifiedName: details?.verifiedName ?? phone.verifiedName ?? null,
     qualityRating: details?.qualityRating ?? phone.qualityRating ?? null,
+    wabaId: waba.id,
+    metaDatasetId: metaDatasetId ?? existing?.metaDatasetId ?? null,
   };
   const config = existing
     ? await prisma.whatsappConfig.update({ where: { id: existing.id }, data: configData })

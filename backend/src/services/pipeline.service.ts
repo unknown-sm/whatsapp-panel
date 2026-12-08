@@ -319,6 +319,7 @@ export async function dispatchOrderCreatedToMeta(deal: {
   value: number;
   currency: string;
   contactId: string | null;
+  orgId?: string | null;
   metaOrderEventSentAt?: Date | null;
 }): Promise<MetaEventResult> {
   if (deal.metaOrderEventSentAt) {
@@ -338,6 +339,7 @@ export async function dispatchOrderCreatedToMeta(deal: {
     dealValue: deal.value,
     dealName: deal.name,
     currency: deal.currency || "PYG",
+    orgId: deal.orgId,
   });
   if (result.sent) {
     await prisma.deal.update({
@@ -355,6 +357,7 @@ export async function dispatchDealOutcomeToMeta(
     value: number;
     currency: string;
     contactId: string | null;
+    orgId?: string | null;
     metaOutcomeEvent?: string | null;
     metaOutcomeEventSentAt?: Date | null;
   },
@@ -378,6 +381,7 @@ export async function dispatchDealOutcomeToMeta(
     dealValue: deal.value,
     dealName: deal.name,
     currency: deal.currency || "PYG",
+    orgId: deal.orgId,
   };
   const result = outcome === "WON" ? await sendPurchaseEvent(payload) : await sendOrderCanceledEvent(payload);
   if (result.sent) {

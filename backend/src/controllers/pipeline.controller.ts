@@ -121,6 +121,7 @@ export async function createDeal(req: Request, res: Response) {
             attributedAt: attribution.firstMessageAt || attribution.createdAt,
             dealName: deal.name,
             currency: deal.currency || "PYG",
+            orgId: deal.orgId,
           }).catch(() => {});
         }
       }

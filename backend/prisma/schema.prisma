@@ -102,6 +102,10 @@ model WhatsappConfig {
   displayPhoneNumber String?
   verifiedName       String?
   qualityRating      String?
+  wabaId             String?
+  metaDatasetId      String?
+  metaAccessToken    String?
+  metaTestEventCode  String?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 

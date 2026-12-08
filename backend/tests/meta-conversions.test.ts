@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { buildBusinessMessagingPayload } from "../src/services/meta-conversions.service";
+import { extractWabaIdsFromDebugToken } from "../src/services/meta-oauth.service";
 import { inferStageKind } from "../src/services/pipeline.service";
 
 describe("meta-conversions.service (Business Messaging CAPI)", () => {
@@ -91,5 +92,19 @@ describe("meta-conversions.service (Business Messaging CAPI)", () => {
     assert.equal(inferStageKind({ name: "Cerrado Perdido", kind: null }), "lost");
     assert.equal(inferStageKind({ name: "Cancelado", kind: null }), "lost");
     assert.equal(inferStageKind({ name: "Pedido por Entregar", kind: null }), "open");
+  });
+
+  it("extractWabaIdsFromDebugToken extrae WABA IDs unicos de granular_scopes", () => {
+    const ids = extractWabaIdsFromDebugToken({
+      data: {
+        granular_scopes: [
+          { scope: "whatsapp_business_management", target_ids: ["103172896143334", "1991302835005549"] },
+          { scope: "whatsapp_business_messaging", target_ids: ["103172896143334"] },
+          { scope: "pages_show_list", target_ids: ["999999"] },
+        ],
+      },
+    });
+    assert.deepEqual(ids, ["103172896143334", "1991302835005549"]);
+    assert.deepEqual(extractWabaIdsFromDebugToken({}), []);
   });
 });

@@ -40,6 +40,55 @@ const CACHE_TTL_MS = 30_000;
 const FETCH_TIMEOUT_MS = 5_000;
 const MAX_MATCHED_PRODUCTS = 15;
 
+const META_RESTRICTED_PATTERNS = [
+  /\b(ozempic|semaglutid\w*|dhea|chitosan|quitosano|efedra|ephedra|comfrey|consuelda|hgh|esteroide\w*|steroid\w*|anabol\w*|sarm\w*|sibutramin\w*|cbd|cannabis|thc|kratom|yohimb\w*|dmaa|dmha|sildenafil|tadalafil|viagra)\b/i,
+  /\b(testosteron\w*|testo\s*booster|libidrol|potenciador\w*\s+sexual\w*|lugol)\b/i,
+];
+
+export function getExcludedStoreSlugs(raw = process.env.STORE_EXCLUDED_SLUGS): string[] {
+  if (!raw?.trim()) return [];
+  return raw
+    .split(",")
+    .map((item) => normalize(item.trim()))
+    .filter(Boolean);
+}
+
+export function isMetaRestrictedProduct(
+  product: StoreProduct,
+  extraExcluded: string[] = getExcludedStoreSlugs(),
+): boolean {
+  const normalizedName = normalize(product.nombre || "");
+  const normalizedSlug = normalize(product.slug || "");
+  const slugifiedName = normalizedName.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const haystack = normalize(
+    `${product.nombre || ""} ${product.slug || ""} ${product.categoria || ""} ${product.subcategoria || ""}`,
+  );
+  if (META_RESTRICTED_PATTERNS.some((re) => re.test(haystack))) {
+    return true;
+  }
+  const productId = String(product.id);
+  return extraExcluded.some(
+    (ex) =>
+      ex === productId ||
+      (normalizedSlug && (ex === normalizedSlug || normalizedSlug.includes(ex))) ||
+      normalizedName.includes(ex) ||
+      slugifiedName.includes(ex),
+  );
+}
+
+function scoreMatchingProducts(products: StoreProduct[], terms: string[]) {
+  return products
+    .filter((p) => p && p.activo !== false && typeof p.nombre === "string")
+    .map((p) => {
+      const haystack = normalize(
+        `${p.nombre} ${p.sku || ""} ${p.marca || ""} ${p.categoria || ""} ${p.subcategoria || ""} ${p.slug || ""}`,
+      );
+      const hits = terms.reduce((acc, term) => acc + (termMatches(term, haystack) ? 1 : 0), 0);
+      return { product: p, hits };
+    })
+    .filter((item) => item.hits > 0);
+}
+
 const STOPWORDS = new Set([
   "hola", "buenas", "buenos", "dias", "tardes", "noches", "como", "estas",
   "tienes", "tenes", "tienen", "hay", "quiero", "necesito", "busco", "precio",
@@ -239,22 +288,28 @@ export function formatMatchingInventory(
   products: StoreProduct[],
   messages: { role: string; content: string }[],
   baseUrl?: string,
+  extraExcluded: string[] = getExcludedStoreSlugs(),
 ): string {
   const terms = extractSearchTerms(messages);
   if (!terms.length || !products.length) return "";
 
-  const scored = products
-    .filter((p) => p && p.activo !== false && typeof p.nombre === "string")
-    .map((p) => {
-      const haystack = normalize(
-        `${p.nombre} ${p.sku || ""} ${p.marca || ""} ${p.categoria || ""} ${p.subcategoria || ""} ${p.slug || ""}`,
-      );
-      const hits = terms.reduce((acc, term) => acc + (termMatches(term, haystack) ? 1 : 0), 0);
-      return { product: p, hits };
-    })
-    .filter((item) => item.hits > 0);
+  const activeProducts = products.filter((p) => p && p.activo !== false && typeof p.nombre === "string");
+  const allowedProducts = activeProducts.filter((p) => !isMetaRestrictedProduct(p, extraExcluded));
+  const restrictedProducts = activeProducts.filter((p) => isMetaRestrictedProduct(p, extraExcluded));
 
-  if (!scored.length) return "";
+  const scored = scoreMatchingProducts(allowedProducts, terms);
+  const restrictedMatch = scoreMatchingProducts(restrictedProducts, terms).length > 0;
+
+  if (!scored.length && !restrictedMatch) return "";
+
+  if (!scored.length && restrictedMatch) {
+    return [
+      "## Cumplimiento de políticas de WhatsApp (Producto no comercializable en este canal)",
+      "El cliente consultó por un artículo que NO se comercializa ni promociona por WhatsApp por políticas de la plataforma.",
+      "NO ofrezcas ese producto, NO envíes su foto ni su enlace, ni des precios de ese artículo.",
+      "Responde brevemente con amabilidad que ese artículo no se gestiona por WhatsApp y ofrece ayuda con nuestras opciones generales de bienestar (vitaminas, minerales o suplementos nutricionales estándar) o artículos del hogar.",
+    ].join("\n");
+  }
 
   scored.sort(
     (a, b) =>
@@ -264,8 +319,8 @@ export function formatMatchingInventory(
   );
 
   const productById = new Map<number, StoreProduct>();
-  for (const p of products) {
-    if (p && p.activo !== false && typeof p.id === "number") {
+  for (const p of allowedProducts) {
+    if (typeof p.id === "number") {
       productById.set(p.id, p);
     }
   }
@@ -314,6 +369,11 @@ export function formatMatchingInventory(
     "Regla de delivery: NUNCA digas 'envío gratis' ni prometas delivery gratis sin saber primero su ciudad. Si aún no dijo su ciudad, menciona siempre 'delivery gratis en Asunción y alrededores' (en pedidos desde 150.000 Gs. o productos con promo incluida) y pregúntale de qué ciudad es. Recién cuando confirme su ciudad: si está en Asunción o alrededores confirma si califica; si es del interior del país, aclara que se envía por encomienda (costo a cargo del cliente según la transportadora, y el pedido se abona previo al despacho).",
     "Si un producto figura como AGOTADO, di claramente que está agotado o sin stock; nunca lo ofrezcas como disponible.",
     "Si el cliente consulta por un producto específico y solo hay UNA opción DISPONIBLE (aunque otras presentaciones estén agotadas), incluye de una vez su [[IMAGEN:url_exacta]] usando su IMAGEN_PRODUCTO.",
+    ...(restrictedMatch
+      ? [
+          "IMPORTANTE (Política de WhatsApp): Si algún término de la consulta corresponde a un producto restringido (hormonas, potenciadores sexuales, imitaciones de medicamentos recetados, Lugol oral), NO lo menciones, cotices ni envíes su enlace.",
+        ]
+      : []),
     ...lines,
   ].join("\n");
 }

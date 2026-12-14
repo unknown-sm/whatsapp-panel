@@ -2,7 +2,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   formatMatchingInventory,
+  getExcludedStoreSlugs,
   getLiveInventoryContext,
+  isMetaRestrictedProduct,
   resetStoreInventoryCacheForTests,
   type StoreProduct,
 } from "../src/services/store-inventory.service";
@@ -121,5 +123,38 @@ describe("store-inventory.service", () => {
       },
     );
     assert.equal(failing, "");
+  });
+
+  it("excluye productos restringidos por politicas de Meta del inventario y del cross-sell", () => {
+    const restricted: StoreProduct[] = [
+      { id: 2, nombre: "Ozempic Natural 60 capsulas 2000mg NB", slug: "ozempic-natural-60-capsulas-2000mg-nb", precio: 150000, stock: 5, activo: true },
+      { id: 139, nombre: "Testosterona Power 120 capsulas 500mg UE", slug: "testosterona-power-120-capsulas-500mg-ue", precio: 120000, stock: 5, activo: true },
+      { id: 131, nombre: "Libidrol Testo Booster 120 capsulas 500mg UE", slug: "libidrol-testo-booster-120-capsulas-500mg-ue", precio: 120000, stock: 5, activo: true },
+      { id: 102, nombre: "Lugol yodo oral 60 capsulas 500mg UE", slug: "lugol-yodo-oral-60-capsulas-500mg-ue", precio: 90000, stock: 5, activo: true },
+    ];
+    for (const item of restricted) {
+      assert.equal(isMetaRestrictedProduct(item), true, `Debio restringirse ${item.nombre}`);
+    }
+    assert.equal(isMetaRestrictedProduct(SAMPLE_PRODUCTS[0]), false);
+    assert.equal(
+      isMetaRestrictedProduct(SAMPLE_PRODUCTS[0], getExcludedStoreSlugs("berberina-120-capsulas-500mg-ue")),
+      true,
+    );
+
+    const catalog: StoreProduct[] = [
+      ...restricted,
+      { ...SAMPLE_PRODUCTS[0], crosssell: [139, 99] },
+      SAMPLE_PRODUCTS[3],
+    ];
+
+    const ozempicCtx = formatMatchingInventory(catalog, [{ role: "user", content: "tienes ozempic natural?" }], "https://seiva.com.py");
+    assert.match(ozempicCtx, /Cumplimiento de políticas de WhatsApp/);
+    assert.doesNotMatch(ozempicCtx, /FICHA_PRODUCTO/);
+    assert.doesNotMatch(ozempicCtx, /150\.000 Gs\./);
+
+    const berberinaCtx = formatMatchingInventory(catalog, [{ role: "user", content: "tienes berberina?" }], "https://seiva.com.py");
+    assert.match(berberinaCtx, /Berberina 120 capsulas 500mg UE/);
+    assert.match(berberinaCtx, /Magnesio Bisglicinato 90 capsulas/);
+    assert.doesNotMatch(berberinaCtx, /Testosterona Power/);
   });
 });

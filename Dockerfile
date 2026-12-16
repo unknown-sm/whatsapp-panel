@@ -10,7 +10,7 @@ COPY . .
 RUN npm run build 2>&1
 
 FROM node:22-alpine
-RUN apk add --no-cache openssl wget
+RUN apk add --no-cache openssl wget ffmpeg
 WORKDIR /app
 COPY --from=builder /app/backend/dist backend/dist
 COPY --from=builder /app/backend/node_modules backend/node_modules

@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mimeToAudioFormat, transcribeViaOpenRouter } from "../src/services/media.service";
 import { formatInboundContentForAI } from "../src/services/whatsapp.service";
+import { normalizeUploadedMime, shouldConvertAudioToOgg } from "../src/controllers/conversation.controller";
 
 describe("media transcription & AI voice wiring", () => {
   it("normaliza mimeTypes de WhatsApp a formatos OpenRouter", () => {
@@ -58,5 +59,13 @@ describe("media transcription & AI voice wiring", () => {
       }),
       "[Ubicación GPS de WhatsApp recibida: Ubicación compartida (-25.28, -57.63)]",
     );
+  });
+
+  it("normaliza MIME de audio grabado y decide conversion OGG para WhatsApp", () => {
+    assert.equal(normalizeUploadedMime("audio/webm;codecs=opus"), "audio/webm");
+    assert.equal(shouldConvertAudioToOgg("audio/webm;codecs=opus", true), true);
+    assert.equal(shouldConvertAudioToOgg("audio/ogg;codecs=opus", true), false);
+    assert.equal(shouldConvertAudioToOgg("audio/mp4", true), true);
+    assert.equal(shouldConvertAudioToOgg("audio/mpeg", false), false);
   });
 });

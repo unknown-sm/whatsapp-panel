@@ -27,13 +27,24 @@ export function withWindowFields<T extends { contact?: { conversationWindow?: Wi
   };
 }
 
-export async function getConversations(filters: { status?: string; botId?: string; agentId?: string; search?: string; page?: number; pageSize?: number; orgId: string }) {
+export async function getConversations(filters: { status?: string; botId?: string; agentId?: string; search?: string; tagId?: string; page?: number; pageSize?: number; orgId: string }) {
   const where: any = { orgId: filters.orgId };
   if (filters.status) where.status = filters.status;
   if (filters.botId) where.botId = filters.botId;
   if (filters.agentId) where.assignedAgentId = filters.agentId;
+
+  const contactFilter: any = {};
   if (filters.search) {
-    where.contact = { phone: { contains: filters.search } };
+    contactFilter.OR = [
+      { phone: { contains: filters.search } },
+      { name: { contains: filters.search, mode: "insensitive" } },
+    ];
+  }
+  if (filters.tagId) {
+    contactFilter.tags = { some: { tagId: filters.tagId } };
+  }
+  if (Object.keys(contactFilter).length > 0) {
+    where.contact = contactFilter;
   }
 
   const page = Math.max(1, filters.page || 1);

@@ -7,7 +7,7 @@ import {
   Check, CheckCheck, X, Clock, ChevronRight,
   AlertCircle, AlertTriangle, UserCheck, ArrowRight, ArrowLeft, Hash, Plus, Loader2,
   FileText, Mic, Bot, Pause, Play,
-  Paperclip, RotateCcw, MapPin, Trophy, XCircle,
+  Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag,
 } from "lucide-react";
 import { Avatar } from "../components/ui/Avatar";
 import { Badge } from "../components/ui/Badge";
@@ -174,6 +174,13 @@ export default function Conversations() {
   const [newMessage, setNewMessage] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [tagFilter, setTagFilter] = useState("");
+  const [availableTags, setAvailableTags] = useState<{ id: string; name: string; color: string }[]>([]);
+  const [showHeaderTags, setShowHeaderTags] = useState(false);
+  const [togglingTagId, setTogglingTagId] = useState<string | null>(null);
+  const headerTagRef = useRef<HTMLDivElement>(null);
+  const filtersRef = useRef({ statusFilter: "", tagFilter: "", search: "" });
+  const didMountFiltersRef = useRef(false);
   const [waitingCount, setWaitingCount] = useState(0);
   const [searchParams, setSearchParams] = useSearchParams();
   const chatQueryId = searchParams.get("chat");
@@ -202,11 +209,40 @@ export default function Conversations() {
   }, [selectedConv]);
 
   useEffect(() => {
+    filtersRef.current = { statusFilter, tagFilter, search };
+  }, [statusFilter, tagFilter, search]);
+
+  useEffect(() => {
     fetchData();
     setupSocket();
+    api.get("/api/tags").then(({ data }) => {
+      if (Array.isArray(data)) setAvailableTags(data);
+    }).catch(() => {});
     const timer = window.setInterval(() => setClock(Date.now()), 30000);
     return () => { socketRef.current?.disconnect(); window.clearInterval(timer); };
   }, []);
+
+  useEffect(() => {
+    if (!didMountFiltersRef.current) {
+      didMountFiltersRef.current = true;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      fetchData();
+    }, search ? 200 : 0);
+    return () => window.clearTimeout(timer);
+  }, [statusFilter, tagFilter, search]);
+
+  useEffect(() => {
+    if (!showHeaderTags) return;
+    function handleOutside(e: MouseEvent) {
+      if (headerTagRef.current && !headerTagRef.current.contains(e.target as Node)) {
+        setShowHeaderTags(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [showHeaderTags]);
 
   useEffect(() => {
     if (!chatQueryId || selectedConvRef.current?.id === chatQueryId) return;
@@ -265,12 +301,14 @@ export default function Conversations() {
   async function fetchData() {
     setLoading(true);
     try {
+      const f = filtersRef.current;
       const params = new URLSearchParams();
-      if (statusFilter) params.set("status", statusFilter);
-      if (search) params.set("search", search);
+      if (f.statusFilter) params.set("status", f.statusFilter);
+      if (f.tagFilter) params.set("tagId", f.tagFilter);
+      if (f.search) params.set("search", f.search);
       const [convRes, contactRes] = await Promise.all([
         api.get(`/api/conversations?${params}`),
-        api.get(`/api/conversations/contacts?${search ? `search=${search}` : ""}`),
+        api.get(`/api/conversations/contacts?${f.search ? `search=${encodeURIComponent(f.search)}` : ""}`),
       ]);
       setConversations(convRes.data.conversations || []);
       setWaitingCount(Number(convRes.data.waitingCount || 0));
@@ -278,6 +316,25 @@ export default function Conversations() {
     } catch (err: any) {
       setActionError(apiError(err, "No se pudieron cargar las conversaciones."));
     } finally { setLoading(false); }
+  }
+
+  async function toggleHeaderTag(tagId: string) {
+    if (!selectedConv || togglingTagId) return;
+    const contact = selectedConv.contact;
+    const hasTag = contact.tags?.some((ct) => ct.tag.id === tagId);
+    setTogglingTagId(tagId);
+    try {
+      if (hasTag) {
+        await api.delete("/api/tags/assign", { data: { contactId: contact.id, tagId } });
+      } else {
+        await api.post("/api/tags/assign", { contactId: contact.id, tagId });
+      }
+      await Promise.all([refreshConversation(selectedConv.id), fetchData()]);
+    } catch {
+      setActionError("No se pudo actualizar la etiqueta.");
+    } finally {
+      setTogglingTagId(null);
+    }
   }
 
   async function refreshConversation(conversationId: string) {
@@ -494,6 +551,42 @@ export default function Conversations() {
               </button>
             ))}
           </div>
+          {availableTags.length > 0 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pt-1.5 mt-1.5 border-t border-border/60">
+              <Tag size={11} className="text-ink-3 flex-shrink-0" />
+              <button
+                type="button"
+                onClick={() => setTagFilter("")}
+                className={`text-[10.5px] px-2 py-0.5 rounded-full whitespace-nowrap transition-colors ${
+                  !tagFilter ? "bg-violet-600 text-white font-medium" : "text-ink-2 hover:bg-atlas-hover border border-border"
+                }`}
+              >
+                Todas
+              </button>
+              {[...availableTags]
+                .sort((a, b) => {
+                  const prio = (n: string) => (n === "Atender humano" ? 0 : n === "Pedido confirmado" ? 1 : 2);
+                  return prio(a.name) - prio(b.name) || a.name.localeCompare(b.name, "es");
+                })
+                .map((tag) => {
+                  const active = tagFilter === tag.id;
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      onClick={() => setTagFilter(active ? "" : tag.id)}
+                      className={`text-[10.5px] px-2 py-0.5 rounded-full whitespace-nowrap inline-flex items-center gap-1 transition-colors border ${
+                        active ? "font-semibold" : "text-ink-2 hover:bg-atlas-hover border-border"
+                      }`}
+                      style={active ? { backgroundColor: tag.color + "22", borderColor: tag.color, color: tag.color } : undefined}
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: tag.color }} />
+                      {tag.name}
+                    </button>
+                  );
+                })}
+            </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto">
@@ -618,9 +711,69 @@ export default function Conversations() {
                     )}
                   </div>
                   <p className="text-[11.5px] text-ink-3">{selectedConv.contact.phone}</p>
+                  {selectedConv.contact.tags && selectedConv.contact.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1">
+                      {selectedConv.contact.tags.map((ct) => (
+                        <span
+                          key={ct.tag.id}
+                          className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
+                          style={{ backgroundColor: ct.tag.color + "22", color: ct.tag.color }}
+                        >
+                          {ct.tag.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <div className="relative" ref={headerTagRef}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!availableTags.length) {
+                        api.get("/api/tags").then(({ data }) => Array.isArray(data) && setAvailableTags(data)).catch(() => {});
+                      }
+                      setShowHeaderTags((v) => !v);
+                    }}
+                    className={`btn-icon !h-8 !px-2 !w-auto inline-flex items-center gap-1 text-[11.5px] ${
+                      selectedConv.contact.tags?.length ? "text-violet-600 dark:text-violet-400 border-violet-500/40" : ""
+                    }`}
+                    title="Etiquetar en 1 toque"
+                  >
+                    <Tag size={13} />
+                    {(selectedConv.contact.tags?.length || 0) > 0 && (
+                      <span className="font-mono text-[10.5px]">{selectedConv.contact.tags?.length}</span>
+                    )}
+                  </button>
+                  {showHeaderTags && (
+                    <div className="absolute right-0 top-full mt-1.5 w-52 rounded-xl border border-border bg-[var(--bg-surface)] shadow-lg z-40 p-1.5 space-y-0.5">
+                      <p className="px-2 py-1 text-[10.5px] font-semibold text-ink-3 uppercase tracking-wider">Etiquetar chat</p>
+                      {availableTags.length === 0 ? (
+                        <p className="px-2 py-2 text-xs text-ink-3">Sin etiquetas creadas</p>
+                      ) : (
+                        availableTags.map((tag) => {
+                          const assigned = selectedConv.contact.tags?.some((ct) => ct.tag.id === tag.id);
+                          return (
+                            <button
+                              key={tag.id}
+                              type="button"
+                              disabled={togglingTagId === tag.id}
+                              onClick={() => toggleHeaderTag(tag.id)}
+                              className="w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center justify-between hover:bg-[var(--bg-hover)] text-ink disabled:opacity-50"
+                            >
+                              <span className="inline-flex items-center gap-2 truncate">
+                                <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: tag.color }} />
+                                <span className="truncate">{tag.name}</span>
+                              </span>
+                              {assigned && <Check size={13} className="text-emerald-500 flex-shrink-0" />}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
                 <select value={selectedConv.status} disabled={statusSaving} onChange={(e) => updateStatus(e.target.value)} className="text-[12px] py-1 px-2 rounded-md border border-border bg-background text-ink disabled:opacity-50">
                   <option value="active">Activa</option>
                   <option value="waiting_agent">Esperando agente</option>
@@ -754,6 +907,14 @@ export default function Conversations() {
                 setNewMessage={setNewMessage}
                 sendMessage={sendMessage}
                 conversationId={selectedConv.id}
+                onMediaSent={(message) => {
+                  if (message && selectedConvRef.current?.id === selectedConv.id) {
+                    setMessages((current) => current.some((item) => item.id === message.id) ? current : [...current, message]);
+                    setSelectedConv((current) => current?.id === selectedConv.id ? { ...current, humanTakeover: true, updatedAt: message.timestamp } : current);
+                  }
+                  fetchData();
+                  refreshConversation(selectedConv.id).catch(() => {});
+                }}
               />
             )}
           </>
@@ -1375,17 +1536,53 @@ function WindowClosedComposer({ conversationId, onSent }: { conversationId: stri
 
 /* ── Composer with media upload + drag-drop ─────────── */
 
-function Composer({ newMessage, setNewMessage, sendMessage, conversationId }: {
+function formatRecordDuration(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMediaSent }: {
   newMessage: string;
   setNewMessage: (v: string) => void;
   sendMessage: (override?: string) => Promise<void>;
   conversationId: string;
+  onMediaSent?: (message: any) => void;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pendingFile, setPendingFile] = useState<{ file: File; preview: string; type: string } | null>(null);
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [caption, setCaption] = useState("");
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [recordError, setRecordError] = useState<string | null>(null);
+
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<BlobPart[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const cancelledRecordRef = useRef(false);
+
+  function cleanupRecorder() {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    mediaStreamRef.current?.getTracks().forEach((t) => t.stop());
+    mediaStreamRef.current = null;
+    mediaRecorderRef.current = null;
+  }
+
+  useEffect(() => {
+    return () => {
+      cancelledRecordRef.current = true;
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        try { mediaRecorderRef.current.stop(); } catch {}
+      }
+      cleanupRecorder();
+    };
+  }, [conversationId]);
 
   function detectType(file: File): string {
     if (file.type.startsWith("image/")) return "image";
@@ -1416,31 +1613,110 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId }: {
     if (f) handleFileSelect(f);
   }
 
-  async function sendFile() {
-    if (!pendingFile) return;
+  async function uploadAndSend(file: File, type: string, extraFields?: Record<string, string>) {
     setUploading(true);
     try {
       const form = new FormData();
-      form.append("file", pendingFile.file);
+      form.append("file", file);
       if (caption) form.append("caption", caption);
-      form.append("type", pendingFile.type);
-      await api.post(`/api/conversations/${conversationId}/media`, form, {
+      form.append("type", type);
+      if (extraFields) {
+        Object.entries(extraFields).forEach(([k, v]) => form.append(k, v));
+      }
+      const { data } = await api.post(`/api/conversations/${conversationId}/media`, form, {
         headers: { "Content-Type": "multipart/form-data" },
       });
-      clearPending();
-      // Trigger a refetch of messages
-      window.dispatchEvent(new Event("focus"));
+      onMediaSent?.(data?.message);
+      return true;
     } catch (err: any) {
       alert("Error: " + (err.response?.data?.error || err.message));
+      return false;
     } finally {
       setUploading(false);
     }
+  }
+
+  async function sendFile() {
+    if (!pendingFile) return;
+    const ok = await uploadAndSend(pendingFile.file, pendingFile.type);
+    if (ok) clearPending();
   }
 
   function clearPending() {
     if (pendingFile?.preview) URL.revokeObjectURL(pendingFile.preview);
     setPendingFile(null);
     setCaption("");
+  }
+
+  async function startRecording() {
+    setRecordError(null);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setRecordError("Tu navegador no permite grabar audio. Podes adjuntar un audio con el clip.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const candidates = [
+        "audio/ogg;codecs=opus",
+        "audio/webm;codecs=opus",
+        "audio/mp4",
+        "audio/webm",
+      ];
+      const chosenMime = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+      const recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+
+      chunksRef.current = [];
+      cancelledRecordRef.current = false;
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        const wasCancelled = cancelledRecordRef.current;
+        const mimeType = recorder.mimeType || chosenMime || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: mimeType });
+        chunksRef.current = [];
+        cleanupRecorder();
+        setRecording(false);
+        setRecordSeconds(0);
+
+        if (wasCancelled || blob.size === 0) return;
+        const ext = mimeType.includes("ogg") ? "ogg" : mimeType.includes("mp4") ? "m4a" : "webm";
+        const audioFile = new File([blob], `nota-voz-${Date.now()}.${ext}`, { type: mimeType });
+        await uploadAndSend(audioFile, "audio", { voiceNote: "true" });
+      };
+
+      recorder.start(250);
+      setRecording(true);
+      setRecordSeconds(0);
+      timerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      cleanupRecorder();
+      setRecordError("Permiso de microfono denegado o no disponible.");
+    }
+  }
+
+  function stopAndSendRecording() {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      cancelledRecordRef.current = false;
+      mediaRecorderRef.current.stop();
+    }
+  }
+
+  function cancelRecording() {
+    cancelledRecordRef.current = true;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    } else {
+      cleanupRecorder();
+      setRecording(false);
+      setRecordSeconds(0);
+    }
   }
 
   return (
@@ -1487,44 +1763,81 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId }: {
         </div>
       )}
 
-      <div className="flex gap-2 items-end">
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.txt"
-          onChange={onFileInput}
-          className="hidden"
-        />
-        <button
-          onClick={() => fileInputRef.current?.click()}
-          className="btn-icon !w-10 !h-10 flex-shrink-0"
-          title="Adjuntar archivo"
-        >
-          <Paperclip size={18} />
-        </button>
-        <Textarea
-          value={newMessage}
-          onChange={(e) => setNewMessage(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              sendMessage();
-            }
-          }}
-          rows={1}
-          className="min-h-[40px] max-h-32"
-          placeholder={pendingFile ? "Caption..." : "Escribe un mensaje o arrastra un archivo..."}
-        />
-        {pendingFile ? (
-          <Button onClick={sendFile} disabled={uploading} size="icon" className="h-10 w-10">
+      {recordError && (
+        <p className="text-[11px] text-rose-500 mb-1.5">{recordError}</p>
+      )}
+
+      {recording ? (
+        <div className="flex items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2">
+          <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse flex-shrink-0" />
+          <span className="text-xs font-medium text-ink">Grabando nota de voz</span>
+          <span className="font-mono text-xs font-semibold text-rose-600 dark:text-rose-400 ml-auto">
+            {formatRecordDuration(recordSeconds)}
+          </span>
+          <button
+            type="button"
+            onClick={cancelRecording}
+            className="btn-icon !w-8 !h-8 text-ink-2 hover:text-rose-500"
+            title="Cancelar audio"
+          >
+            <Trash2 size={15} />
+          </button>
+          <Button onClick={stopAndSendRecording} disabled={uploading} size="icon" className="h-9 w-9" title="Enviar nota de voz">
             {uploading ? <Loader2 className="animate-spin" size={16} /> : <Send size={16} />}
           </Button>
-        ) : (
-          <Button onClick={() => sendMessage()} disabled={!newMessage.trim()} size="icon" className="h-10 w-10">
-            <Send size={16} />
-          </Button>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className="flex gap-2 items-end">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.txt"
+            onChange={onFileInput}
+            className="hidden"
+          />
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+            className="btn-icon !w-10 !h-10 flex-shrink-0 disabled:opacity-50"
+            title="Adjuntar foto, video, audio o documento"
+          >
+            <Paperclip size={18} />
+          </button>
+          <Textarea
+            value={newMessage}
+            onChange={(e) => setNewMessage(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+              }
+            }}
+            rows={1}
+            className="min-h-[40px] max-h-32"
+            placeholder={pendingFile ? "Caption..." : "Escribe un mensaje o graba un audio..."}
+          />
+          {pendingFile ? (
+            <Button onClick={sendFile} disabled={uploading} size="icon" className="h-10 w-10">
+              {uploading ? <Loader2 className="animate-spin" size={16} /> : <Send size={16} />}
+            </Button>
+          ) : newMessage.trim() ? (
+            <Button onClick={() => sendMessage()} size="icon" className="h-10 w-10">
+              <Send size={16} />
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              onClick={startRecording}
+              disabled={uploading}
+              size="icon"
+              className="h-10 w-10"
+              title="Grabar nota de voz"
+            >
+              {uploading ? <Loader2 className="animate-spin" size={16} /> : <Mic size={17} />}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

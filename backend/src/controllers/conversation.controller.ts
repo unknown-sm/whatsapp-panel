@@ -2,6 +2,8 @@ import { Request, Response } from "express";
 import path from "path";
 import fs from "fs";
 import crypto from "crypto";
+import { execFile } from "child_process";
+import { promisify } from "util";
 import multer from "multer";
 import * as convService from "../services/conversation.service";
 import * as templateService from "../services/template.service";
@@ -15,11 +17,24 @@ import { requireOrgId } from "../lib/tenant";
 const UPLOADS_DIR = path.resolve(process.cwd(), "uploads");
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
-/* Allowlist de MIME aceptados (los que Meta soporta para media saliente) */
+const execFileAsync = promisify(execFile);
+
+export function normalizeUploadedMime(mime: string): string {
+  return String(mime || "").split(";")[0].trim().toLowerCase();
+}
+
+export function shouldConvertAudioToOgg(baseMime: string, isVoiceNote: boolean): boolean {
+  const clean = normalizeUploadedMime(baseMime);
+  if (["audio/webm", "audio/wav", "audio/x-wav", "audio/x-m4a"].includes(clean)) return true;
+  if (isVoiceNote && clean !== "audio/ogg") return true;
+  return false;
+}
+
+/* Allowlist de MIME aceptados (incluye audio de grabacion web convertido a OGG Opus) */
 const ALLOWED_MIME = new Set([
   "image/jpeg", "image/png", "image/webp", "image/gif",
-  "video/mp4", "video/3gpp", "video/quicktime",
-  "audio/ogg", "audio/mpeg", "audio/mp4", "audio/amr",
+  "video/mp4", "video/3gpp", "video/quicktime", "video/webm",
+  "audio/ogg", "audio/mpeg", "audio/mp4", "audio/amr", "audio/webm", "audio/wav", "audio/x-wav", "audio/aac", "audio/x-m4a",
   "application/pdf",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -35,7 +50,8 @@ const upload = multer({
     },
   }),
   fileFilter: (_req, file, cb) => {
-    if (ALLOWED_MIME.has(file.mimetype)) return cb(null, true);
+    const cleanMime = normalizeUploadedMime(file.mimetype);
+    if (ALLOWED_MIME.has(cleanMime)) return cb(null, true);
     cb(new Error(`Tipo de archivo no permitido: ${file.mimetype}`));
   },
   limits: { fileSize: 50 * 1024 * 1024 }, // 50MB
@@ -43,7 +59,7 @@ const upload = multer({
 
 export async function listConversations(req: Request, res: Response) {
   try {
-    const { status, botId, agentId, search, page, pageSize } = req.query;
+    const { status, botId, agentId, search, tagId, page, pageSize } = req.query;
     const orgId = requireOrgId(req, res);
     if (!orgId) return;
     const result = await convService.getConversations({
@@ -51,6 +67,7 @@ export async function listConversations(req: Request, res: Response) {
       botId: botId as string,
       agentId: agentId as string,
       search: search as string,
+      tagId: tagId as string,
       page: page ? parseInt(page as string) : undefined,
       pageSize: pageSize ? parseInt(pageSize as string) : undefined,
       orgId,
@@ -310,6 +327,7 @@ const MIME_TO_TYPE: Record<string, "image" | "video" | "document" | "audio"> = {
   "image/jpeg": "image", "image/png": "image", "image/webp": "image", "image/gif": "image",
   "video/mp4": "video", "video/3gpp": "video", "video/quicktime": "video",
   "audio/ogg": "audio", "audio/mpeg": "audio", "audio/mp4": "audio", "audio/amr": "audio",
+  "audio/webm": "audio", "audio/wav": "audio", "audio/x-wav": "audio", "audio/aac": "audio", "audio/x-m4a": "audio",
   "application/pdf": "document",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "document",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "document",
@@ -322,7 +340,7 @@ export async function sendMedia(req: Request, res: Response) {
   try {
     const orgId = requireOrgId(req, res);
     if (!orgId) return;
-    const { caption, type: typeOverride } = req.body as { caption?: string; type?: string };
+    const { caption, type: typeOverride, voiceNote } = req.body as { caption?: string; type?: string; voiceNote?: string };
     const file = (req as any).file;
 
     if (!file) return res.status(400).json({ error: "archivo requerido" });
@@ -333,9 +351,11 @@ export async function sendMedia(req: Request, res: Response) {
     });
     if (!conversation) return res.status(404).json({ error: "Conversacion no encontrada" });
 
-    const mimeType = file.mimetype || "application/octet-stream";
-    const mediaType = (typeOverride as any) || MIME_TO_TYPE[mimeType] || "document";
-    const filename = file.originalname;
+    let finalMime = normalizeUploadedMime(file.mimetype || "application/octet-stream");
+    const mediaType = (typeOverride as any) || MIME_TO_TYPE[finalMime] || "document";
+    let finalPath = file.path;
+    let finalFilename = file.originalname;
+    let finalSize = file.size;
 
     // Gate de la ventana de 24h: media también requiere ventana abierta
     const { canSendFreeForm, trackOutbound } = await import("../services/session.service");
@@ -348,21 +368,52 @@ export async function sendMedia(req: Request, res: Response) {
       });
     }
 
+    if (mediaType === "audio" && shouldConvertAudioToOgg(finalMime, voiceNote === "true")) {
+      const convertedName = `${path.basename(file.path, path.extname(file.path))}.ogg`;
+      const convertedPath = path.join(UPLOADS_DIR, convertedName);
+      try {
+        await execFileAsync("ffmpeg", [
+          "-y",
+          "-i", file.path,
+          "-vn",
+          "-c:a", "libopus",
+          "-b:a", "24k",
+          "-ac", "1",
+          "-ar", "16000",
+          convertedPath,
+        ]);
+        try { fs.unlinkSync(file.path); } catch {}
+        finalPath = convertedPath;
+        finalMime = "audio/ogg";
+        finalFilename = `${path.basename(file.originalname, path.extname(file.originalname)) || "nota-voz"}.ogg`;
+        finalSize = fs.statSync(convertedPath).size;
+      } catch (convErr: any) {
+        console.warn("[MEDIA] No se pudo convertir audio con ffmpeg:", convErr?.message || convErr);
+        try { fs.unlinkSync(convertedPath); } catch {}
+        if (!["audio/ogg", "audio/mpeg", "audio/mp4", "audio/amr", "audio/aac"].includes(finalMime)) {
+          try { fs.unlinkSync(file.path); } catch {}
+          return res.status(500).json({
+            error: "No se pudo convertir la nota de voz a formato OGG compatible con WhatsApp.",
+          });
+        }
+      }
+    }
+
     const engine = resolveEngine();
-    const buffer = fs.readFileSync(file.path);
+    const buffer = fs.readFileSync(finalPath);
     const ok = await engine.sendMedia(
       conversation.contact.phone,
       buffer,
-      mimeType,
+      finalMime,
       mediaType,
       caption,
-      filename
+      finalFilename
     );
     if (ok) trackOutbound(conversation.contact.id).catch(() => {});
 
     if (!ok) {
       // Cleanup file
-      try { fs.unlinkSync(file.path); } catch {}
+      try { fs.unlinkSync(finalPath); } catch {}
       return res.status(500).json({ error: "Meta rechazo el envio. Verifica que el numero esta registrado en Meta." });
     }
 
@@ -373,11 +424,11 @@ export async function sendMedia(req: Request, res: Response) {
         direction: "outbound",
         type: mediaType,
         content: caption || `[${mediaType}]`,
-        mediaUrl: `/uploads/${path.basename(file.path)}`,
-        mediaLocalPath: file.path,
-        mediaMimeType: mimeType,
-        mediaFilename: filename,
-        mediaSize: file.size,
+        mediaUrl: `/uploads/${path.basename(finalPath)}`,
+        mediaLocalPath: finalPath,
+        mediaMimeType: finalMime,
+        mediaFilename: finalFilename,
+        mediaSize: finalSize,
       },
     });
 

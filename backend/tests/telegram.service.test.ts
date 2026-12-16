@@ -1,0 +1,109 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildTelegramEscalationMessage,
+  buildTelegramOrderMessage,
+  detectTelegramChats,
+  escapeTelegramHtml,
+  maskTelegramToken,
+  parseChatIds,
+  sendTelegramHtml,
+} from "../src/services/telegram.service";
+
+describe("telegram.service", () => {
+  it("normaliza chatIds validos (incluidos grupos negativos) y oculta el token", () => {
+    assert.deepEqual(parseChatIds("123456, -100987654321\n123456 invalido"), ["123456", "-100987654321"]);
+    assert.equal(maskTelegramToken("123456789:AAFXWZo4yI3FSQEQ"), "1234...SQEQ");
+    assert.equal(escapeTelegramHtml("<a & b>"), "&lt;a &amp; b&gt;");
+  });
+
+  it("construye alerta de derivacion con deep-link al chat en CRM y enlace wa.me", () => {
+    const msg = buildTelegramEscalationMessage({
+      contactName: "Luis <Cliente>",
+      contactPhone: "+595 983 118 784",
+      lastUserMessage: "Yo vivo en calle los caballos",
+      botReply: "Anoto tu pedido y te paso con una vendedora.",
+      conversationId: "conv-123",
+      appUrl: "https://crm.seiva.com.py/",
+    });
+
+    assert.match(msg.html, /ATENDER CLIENTE/);
+    assert.match(msg.html, /Luis &lt;Cliente&gt;/);
+    assert.match(msg.html, /\+595983118784/);
+    assert.equal(msg.buttons[0][0].url, "https://crm.seiva.com.py/conversations?chat=conv-123");
+    assert.equal(msg.buttons[1][0].url, "https://wa.me/595983118784");
+  });
+
+  it("construye alerta de pedido confirmado con monto, ciudad y estado GPS", () => {
+    const msg = buildTelegramOrderMessage({
+      contactName: "Maria",
+      contactPhone: "595981111222",
+      summary: "3x Filtro Purificador",
+      value: 300000,
+      city: "Luque",
+      hasGps: true,
+      conversationId: "conv-999",
+      appUrl: "https://crm.seiva.com.py",
+    });
+
+    assert.match(msg.html, /PEDIDO CONFIRMADO/);
+    assert.match(msg.html, /300\.000 Gs\./);
+    assert.match(msg.html, /Luque/);
+    assert.match(msg.html, /Recibida/);
+    assert.equal(msg.buttons[0][0].url, "https://crm.seiva.com.py/conversations?chat=conv-999");
+  });
+
+  it("detecta chats unicos desde getUpdates y envia mensajes HTML con inline_keyboard", async () => {
+    const chats = await detectTelegramChats("fake-token", (async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          result: [
+            {
+              update_id: 1,
+              message: {
+                text: "hola viejo",
+                chat: { id: 111222, type: "private", first_name: "Ana", last_name: "Perez", username: "anap" },
+              },
+            },
+            {
+              update_id: 2,
+              message: {
+                text: "hola nuevo",
+                chat: { id: 111222, type: "private", first_name: "Ana", last_name: "Perez", username: "anap" },
+              },
+            },
+            {
+              update_id: 3,
+              message: {
+                text: "/start",
+                chat: { id: -100555666, type: "supergroup", title: "Ventas Seiva" },
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )) as typeof fetch);
+
+    assert.equal(chats.length, 2);
+    assert.equal(chats[0].chatId, "-100555666");
+    assert.equal(chats[1].chatId, "111222");
+    assert.equal(chats[1].lastText, "hola nuevo");
+
+    let sentBody: any = null;
+    const sent = await sendTelegramHtml(
+      "fake-token",
+      "111222",
+      "<b>Hola</b>",
+      [[{ text: "Abrir", url: "https://crm.seiva.com.py/conversations?chat=1" }]],
+      (async (_url, init) => {
+        sentBody = JSON.parse(String(init?.body || "{}"));
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }) as typeof fetch,
+    );
+    assert.equal(sent.ok, true);
+    assert.equal(sentBody.chat_id, "111222");
+    assert.equal(sentBody.parse_mode, "HTML");
+    assert.equal(sentBody.reply_markup.inline_keyboard[0][0].url, "https://crm.seiva.com.py/conversations?chat=1");
+  });
+});

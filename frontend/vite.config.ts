@@ -9,10 +9,10 @@ export default defineConfig({
       registerType: "autoUpdate",
       includeAssets: ["favicon.svg", "icon-192.png", "icon-512.png"],
       manifest: {
-        name: "WhatsApp Panel CRM",
-        short_name: "WA Panel",
+        name: "Seiva CRM",
+        short_name: "Seiva CRM",
         description: "Panel de automatizacion de ventas por WhatsApp",
-        theme_color: "#25D366",
+        theme_color: "#7C3AED",
         background_color: "#0f172a",
         display: "standalone",
         orientation: "portrait",

@@ -61,6 +61,9 @@ services:
       # Transcripcion de notas de voz via OpenRouter
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENROUTER_TRANSCRIBE_MODEL: ${OPENROUTER_TRANSCRIBE_MODEL:-openai/whisper-large-v3-turbo}
+      # Alertas instantaneas por Telegram
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
     depends_on:
       whatsapp-db:
         condition: service_healthy

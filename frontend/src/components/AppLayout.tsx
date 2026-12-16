@@ -84,7 +84,7 @@ export default function AppLayout() {
     "Dashboard";
 
   return (
-    <div className="flex flex-col lg:flex-row h-screen" style={{ background: "var(--bg-canvas)" }}>
+    <div className="flex flex-col lg:flex-row h-[100dvh]" style={{ background: "var(--bg-canvas)" }}>
       {/* ── Desktop Fixed Left Sidebar (256px / lg:w-64) ─── */}
       <aside
         className="hidden lg:flex lg:w-64 flex-col flex-shrink-0"

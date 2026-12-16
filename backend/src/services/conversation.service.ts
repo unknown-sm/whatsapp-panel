@@ -40,11 +40,11 @@ export async function getConversations(filters: { status?: string; botId?: strin
   const pageSize = Math.min(100, Math.max(1, filters.pageSize || 20));
   const skip = (page - 1) * pageSize;
 
-  const [conversations, total] = await Promise.all([
+  const [conversations, total, waitingCount] = await Promise.all([
     prisma.conversation.findMany({
       where,
       include: {
-        contact: { include: { conversationWindow: true } },
+        contact: { include: { conversationWindow: true, tags: { include: { tag: true } } } },
         bot: { select: { name: true } },
         assignedAgent: { select: { name: true, email: true } },
         messages: { orderBy: { timestamp: "desc" }, take: 1 },
@@ -54,10 +54,12 @@ export async function getConversations(filters: { status?: string; botId?: strin
       take: pageSize,
     }),
     prisma.conversation.count({ where }),
+    prisma.conversation.count({ where: { orgId: filters.orgId, status: "waiting_agent" } }),
   ]);
 
   return {
     conversations: conversations.map(withWindowFields),
+    waitingCount,
     pagination: {
       page,
       pageSize,

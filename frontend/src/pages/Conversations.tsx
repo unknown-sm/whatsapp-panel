@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import api from "../services/api";
 import { io } from "socket.io-client";
 import {
@@ -173,6 +174,9 @@ export default function Conversations() {
   const [newMessage, setNewMessage] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [waitingCount, setWaitingCount] = useState(0);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const chatQueryId = searchParams.get("chat");
   const [showContacts, setShowContacts] = useState(false);
   const [selectedContact, setSelectedContact] = useState<Contact | null>(null);
   const [contactCustomValues, setContactCustomValues] = useState<any[]>([]);
@@ -203,6 +207,22 @@ export default function Conversations() {
     const timer = window.setInterval(() => setClock(Date.now()), 30000);
     return () => { socketRef.current?.disconnect(); window.clearInterval(timer); };
   }, []);
+
+  useEffect(() => {
+    if (!chatQueryId || selectedConvRef.current?.id === chatQueryId) return;
+    let cancelled = false;
+    api
+      .get(`/api/conversations/${encodeURIComponent(chatQueryId)}`)
+      .then(({ data }) => {
+        if (!cancelled && data?.conversation) {
+          selectConversation(data.conversation);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [chatQueryId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -253,6 +273,7 @@ export default function Conversations() {
         api.get(`/api/conversations/contacts?${search ? `search=${search}` : ""}`),
       ]);
       setConversations(convRes.data.conversations || []);
+      setWaitingCount(Number(convRes.data.waitingCount || 0));
       setContacts(contactRes.data.contacts || []);
     } catch (err: any) {
       setActionError(apiError(err, "No se pudieron cargar las conversaciones."));
@@ -441,7 +462,7 @@ export default function Conversations() {
   }
 
   return (
-    <div className="relative flex h-[calc(100vh-3.5rem)] -m-4 md:-m-6 bg-background">
+    <div className="relative flex h-[calc(100%+2rem)] md:h-[calc(100%+3rem)] -m-4 md:-m-6 bg-background min-h-0">
       {/* ── Left column: conversation list (360px) ──────────── */}
       <div className={`${selectedConv || selectedContact ? "hidden md:flex" : "flex"} w-full md:w-[360px] flex-col flex-shrink-0 border-r border-border bg-background`}>
         <div className="p-3 border-b border-border flex-shrink-0">
@@ -460,11 +481,16 @@ export default function Conversations() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2" size={14} style={{ color: "var(--text-3)" }} />
             <Input value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9 h-9 text-[13px]" placeholder="Buscar..." />
           </div>
-          <div className="flex gap-1.5">
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
             {["", "active", "waiting_agent", "silenced"].map((s) => (
               <button key={s} onClick={() => setStatusFilter(s)}
-                className={`text-[11px] px-2 py-0.5 rounded-sm transition-colors ${statusFilter === s ? "bg-brand-soft text-brand-text font-medium" : "text-ink-2 hover:bg-atlas-hover"}`}>
-                {s ? statusLabels[s] : "Todos"}
+                className={`text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${statusFilter === s ? "bg-brand-soft text-brand-text font-medium" : "text-ink-2 hover:bg-atlas-hover"}`}>
+                <span>{s === "waiting_agent" ? "Por atender" : s ? statusLabels[s] : "Todos"}</span>
+                {s === "waiting_agent" && waitingCount > 0 && (
+                  <span className="rounded-full bg-rose-500 px-1.5 text-[10px] font-semibold text-white leading-4">
+                    {waitingCount}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -506,7 +532,13 @@ export default function Conversations() {
           ) : (
             conversations.map((conv) => (
               <div key={conv.id} onClick={() => selectConversation(conv)}
-                className={`relative p-3 border-b border-border cursor-pointer transition-colors hover:bg-atlas-hover ${selectedConv?.id === conv.id ? "bg-brand-tint" : ""}`}>
+                className={`relative p-3 border-b border-border cursor-pointer transition-colors hover:bg-atlas-hover ${
+                  selectedConv?.id === conv.id
+                    ? "bg-brand-tint"
+                    : conv.status === "waiting_agent"
+                      ? "border-l-2 border-l-rose-500"
+                      : ""
+                }`}>
                 {selectedConv?.id === conv.id && <div className="absolute left-0 top-0 bottom-0 w-[3px] bg-brand" />}
                 <div className="flex items-center gap-2.5">
                   <Avatar id={conv.contact.id} name={conv.contact.name || conv.contact.phone} size="md" />
@@ -520,7 +552,16 @@ export default function Conversations() {
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-1.5 mt-1.5 ml-10">
+                <div className="flex flex-wrap items-center gap-1.5 mt-1.5 ml-10">
+                  {conv.contact.tags?.slice(0, 2).map((ct) => (
+                    <span
+                      key={ct.tag.id}
+                      className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
+                      style={{ backgroundColor: ct.tag.color + "20", color: ct.tag.color }}
+                    >
+                      {ct.tag.name}
+                    </span>
+                  ))}
                   {conv.bot && <span className="pill text-[10.5px] !py-0 !px-2">{conv.bot.name}</span>}
                   {conv.assignedAgent && <span className="text-[10.5px] text-ink-3">{conv.assignedAgent.name}</span>}
                   <span className="ml-auto w-1.5 h-1.5 rounded-full" style={{ background: statusColors[conv.status] || "var(--text-3)" }} title={statusLabels[conv.status]} />
@@ -543,7 +584,20 @@ export default function Conversations() {
           <>
             <div className="px-4 py-3 border-b border-border flex items-center justify-between flex-shrink-0 bg-background">
               <div className="flex items-center gap-3 min-w-0">
-                <button onClick={() => { selectedConvRef.current = null; setSelectedConv(null); setSelectedContact(null); }} className="md:hidden btn-icon !w-8 !h-8 flex-shrink-0" title="Volver">
+                <button
+                  onClick={() => {
+                    selectedConvRef.current = null;
+                    setSelectedConv(null);
+                    setSelectedContact(null);
+                    if (searchParams.has("chat")) {
+                      const next = new URLSearchParams(searchParams);
+                      next.delete("chat");
+                      setSearchParams(next, { replace: true });
+                    }
+                  }}
+                  className="md:hidden btn-icon !w-8 !h-8 flex-shrink-0"
+                  title="Volver"
+                >
                   <ArrowLeft size={16} />
                 </button>
                 <Avatar id={selectedConv.contact.id} name={selectedConv.contact.name || selectedConv.contact.phone} size="md" />
@@ -1391,7 +1445,7 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId }: {
 
   return (
     <div
-      className={`px-3 py-3 border-t flex-shrink-0 bg-background ${dragOver ? "border-brand bg-brand-tint" : "border-border"}`}
+      className={`px-3 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t flex-shrink-0 bg-background ${dragOver ? "border-brand bg-brand-tint" : "border-border"}`}
       onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
       onDragLeave={() => setDragOver(false)}
       onDrop={onDrop}

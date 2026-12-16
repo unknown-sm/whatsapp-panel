@@ -20,6 +20,20 @@ import { findMatchingPromoForBot, formatActivePromoPrompt } from "./promo.servic
 import { prepareBotResponse } from "./bot-response.service";
 import { MessageBatcher } from "./message-batcher.service";
 import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
+import { notifyTelegramEscalation, notifyTelegramOrder, resolveAppUrl } from "./telegram.service";
+
+async function ensureContactTag(contactId: string, name: string, color: string) {
+  const tag = await prisma.tag.upsert({
+    where: { name },
+    create: { name, color },
+    update: {},
+  });
+  await prisma.contactTags.upsert({
+    where: { contactId_tagId: { contactId, tagId: tag.id } },
+    create: { contactId, tagId: tag.id },
+    update: {},
+  });
+}
 
 const engine = resolveEngine();
 
@@ -704,6 +718,17 @@ async function processBotFlow(conversation: any, userMessage: string) {
           addScoreByCondition(conversation.orgId || "", conversation.contactId, "MESSAGE_SENT", "Mensaje enviado por IA").catch(() => {});
 
           if (prepared.confirmedOrder) {
+            ensureContactTag(contact.id, "Pedido confirmado", "#10B981").catch(() => {});
+            notifyTelegramOrder(conversation.orgId || "", {
+              contactName: contact.name,
+              contactPhone: contact.phone,
+              summary: prepared.confirmedOrder.summary,
+              value: prepared.confirmedOrder.value,
+              city: prepared.confirmedOrder.city,
+              hasGps: contact.latitude !== null && contact.latitude !== undefined,
+              conversationId: conversation.id,
+              appUrl: resolveAppUrl(),
+            }).catch(() => {});
             try {
               const { deal } = await createOrUpdateOrderDealForContact({
                 contactId: contact.id,
@@ -724,6 +749,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
           }
 
           if (prepared.escalateToHuman) {
+            await ensureContactTag(contact.id, "Atender humano", "#EF4444").catch(() => {});
             await prisma.conversation.update({
               where: { id: conversation.id },
               data: { status: "waiting_agent", humanTakeover: true },
@@ -733,6 +759,14 @@ async function processBotFlow(conversation: any, userMessage: string) {
               status: "waiting_agent",
               humanTakeover: true,
             });
+            notifyTelegramEscalation(conversation.orgId || "", {
+              contactName: contact.name,
+              contactPhone: contact.phone,
+              lastUserMessage: userMessage,
+              botReply: prepared.text,
+              conversationId: conversation.id,
+              appUrl: resolveAppUrl(),
+            }).catch(() => {});
             return;
           }
         }

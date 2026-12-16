@@ -2,8 +2,11 @@ const IMAGE_DIRECTIVE = /\[\[IMAGEN:\s*(https?:\/\/[^\s\]]+)\s*\]\]/gi;
 const HANDOFF_DIRECTIVE = /\[\[DERIVAR_HUMANO\]\]/gi;
 const ORDER_DIRECTIVE = /\[\[PEDIDO_CONFIRMADO:\s*([^\]]+)\]\]/gi;
 const CATALOG_REQUEST = /\b(cat[aá]logo|varios|varias|muchos|muchas|todos|todas|comparar|compara|opciones|ver m[aá]s|otros productos|otras opciones)\b/i;
-const VISUAL_REQUEST = /\b(foto|fotos|imagen|im[aá]genes|ver|mostr[aá]|mostrame|mand[aá]|mandame)\b/i;
-const GENERIC_PRODUCT_TOKENS = new Set(["de", "del", "el", "la", "y", "con", "combo", "producto"]);
+const VISUAL_REQUEST = /\b(foto|fotos|imagen|im[aá]genes|ver|mostr[aá]|mostrame)\b/i;
+const GENERIC_PRODUCT_TOKENS = new Set([
+  "de", "del", "el", "la", "y", "con", "combo", "producto",
+  "caps", "capsulas", "mg", "ml", "gr", "unidad", "unidades", "frasco", "frascos", "precio", "promo",
+]);
 
 export type ConversationMessage = { role: string; content: string };
 type ProductMedia = { name: string; pageUrl: string; imageUrl: string };
@@ -29,13 +32,21 @@ function productMediaFromKnowledge(knowledge: string): ProductMedia[] {
   }));
 }
 
-/** Devuelve un producto solo si hay un único ganador; un empate es ambiguo. */
+/** Devuelve un producto solo si hay un único ganador; exige al menos una palabra alfabética completa (no números sueltos). */
 function bestProductMatch(text: string, products: ProductMedia[]): ProductMedia | null {
   const normalized = normalize(text);
+  const textWords = new Set(normalized.split(" ").filter(Boolean));
   const scores = products.map((product) => {
-    const tokens = normalize(product.name).split(" ")
-      .filter((token) => token && !GENERIC_PRODUCT_TOKENS.has(token));
-    const score = new Set(tokens.filter((token) => normalized.includes(token))).size;
+    const tokens = Array.from(
+      new Set(
+        normalize(product.name)
+          .split(" ")
+          .filter((token) => token && !GENERIC_PRODUCT_TOKENS.has(token)),
+      ),
+    );
+    const matched = tokens.filter((token) => textWords.has(token));
+    const hasAlphaMatch = matched.some((token) => /[a-z]{3,}/.test(token));
+    const score = hasAlphaMatch ? matched.length : 0;
     return { product, score };
   }).filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score);
@@ -75,6 +86,7 @@ export function prepareBotResponse(
   userMessage: string,
   knowledge: string,
   history: ConversationMessage[] = [],
+  options?: { activePromoName?: string },
 ): PreparedBotResponse {
   const catalogRequested = CATALOG_REQUEST.test(userMessage);
   const directives = [...response.matchAll(IMAGE_DIRECTIVE)];
@@ -84,7 +96,8 @@ export function prepareBotResponse(
   const lastAssistant = [...history].reverse().find((message) => message.role === "assistant");
   const selectedProduct = productFromNumberedList(userMessage, history, products)
     || (VISUAL_REQUEST.test(userMessage)
-      ? (bestProductMatch(userMessage, products) || (lastAssistant ? bestProductMatch(lastAssistant.content, products) : null))
+      ? (bestProductMatch(userMessage, products)
+        || (!options?.activePromoName && lastAssistant ? bestProductMatch(lastAssistant.content, products) : null))
       : null);
   const catalogUrl = knowledge.match(/^PAGINA_ORIGEN:\s*(https?:\/\/\S+)\s*$/m)?.[1] || null;
 

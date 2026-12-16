@@ -717,7 +717,9 @@ async function processBotFlow(conversation: any, userMessage: string) {
       if (response) {
         const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
         if (contact) {
-          const prepared = prepareBotResponse(response, userMessage, combinedKnowledge, aiMessages);
+          const prepared = prepareBotResponse(response, userMessage, combinedKnowledge, aiMessages, {
+            activePromoName: contextVars.activePromo?.name,
+          });
           let sent = false;
           let sentMediaUrl: string | null = prepared.imageUrl;
           if (prepared.imageUrl) {

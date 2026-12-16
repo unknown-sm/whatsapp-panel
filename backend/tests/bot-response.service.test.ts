@@ -153,3 +153,28 @@ test("[[PEDIDO_CONFIRMADO:...]] extrae resumen, monto PYG y ciudad sin mostrarlo
   assert.doesNotMatch(result.text, /\[\[PEDIDO_CONFIRMADO:/);
   assert.equal(result.text, "¡Listo! Tu pedido quedó agendado para Capiatá.");
 });
+
+test("mandame ahora en una promo de filtro de agua no adjunta foto de Omega 3-6-9 por coincidencia numerica", () => {
+  const filterHistory = [
+    {
+      role: "assistant",
+      content: "El filtro: 120.000 Gs. Gasto anual en botellones: entre 624.000 y 1.560.000 Gs. Cambiar el repuesto cada 3-4 meses (40.000 Gs.).",
+    },
+  ];
+  const withPromo = prepareBotResponse(
+    "¡Dale! Queda anotado 1 filtro purificador a 120.000 Gs.",
+    "si mandame ahjora",
+    comboKnowledge,
+    filterHistory,
+    { activePromoName: "Filtro purificador de agua de 5 capas" },
+  );
+  assert.equal(withPromo.imageUrl, null);
+
+  const withoutPromoNumbersOnly = prepareBotResponse(
+    "El filtro sale 120.000 Gs.",
+    "quiero ver el filtro",
+    comboKnowledge,
+    filterHistory,
+  );
+  assert.equal(withoutPromoNumbersOnly.imageUrl, null);
+});

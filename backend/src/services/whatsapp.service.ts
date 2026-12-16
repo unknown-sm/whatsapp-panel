@@ -39,10 +39,16 @@ const engine = resolveEngine();
 
 const lastBotErrorByConv = new Map<string, { message: string; at: number }>();
 const watchdogTracker = new Map<string, { attempts: number; alerted: boolean; lastAt: number }>();
+const lastAnsweredInboundTsByConv = new Map<string, number>();
 
-const botMessageBatcher = new MessageBatcher<{ text: string; inboundMessageId?: string }>(
+const botMessageBatcher = new MessageBatcher<{ text: string; inboundMessageId?: string; timestampMs?: number }>(
   6000,
   async (conversationId, batch) => {
+    const maxBatchTs = batch.reduce((max, item) => Math.max(max, item.timestampMs || 0), 0);
+    if (maxBatchTs > 0 && (lastAnsweredInboundTsByConv.get(conversationId) || 0) >= maxBatchTs) {
+      console.log(`[BOT] Tanda ya respondida omitida para ${conversationId}`);
+      return;
+    }
     // Releer al vencer la espera: un agente pudo tomar la conversación mientras
     // el cliente escribía y en ese caso el bot no debe responder.
     const conversation = await prisma.conversation.findUnique({ where: { id: conversationId } });
@@ -242,7 +248,7 @@ export async function processIncomingMessage(data: any, organizationId?: string)
         }
       }
 
-      await prisma.message.create({
+      const savedInbound = await prisma.message.create({
         data: {
           conversationId: conversation.id,
           direction: "inbound",
@@ -336,7 +342,11 @@ export async function processIncomingMessage(data: any, organizationId?: string)
             continue;
           }
           const botInputText = formatInboundContentForAI(text, transcription);
-          botMessageBatcher.push(conversation.id, { text: botInputText, inboundMessageId: msg.id });
+          botMessageBatcher.push(conversation.id, {
+            text: botInputText,
+            inboundMessageId: msg.id,
+            timestampMs: savedInbound.timestamp.getTime(),
+          });
         }
       }
     }
@@ -377,6 +387,11 @@ async function processBotFlowHumanized(conversation: any, userMessage: string, i
   }
   try {
     await sleep(4000 + Math.random() * 5000);
+    const fresh = await prisma.conversation.findUnique({
+      where: { id: conversation.id },
+      select: { status: true, humanTakeover: true },
+    });
+    if (!fresh || fresh.status !== "active" || fresh.humanTakeover) return;
     await processBotFlow(conversation, userMessage);
   } finally {
     if (typingTimer) clearInterval(typingTimer);
@@ -658,6 +673,9 @@ async function processBotFlow(conversation: any, userMessage: string) {
         take: 50,
       });
       const messages = recentMessages.reverse();
+      const maxInboundTs = messages
+        .filter((m) => m.direction === "inbound")
+        .reduce((max, m) => Math.max(max, m.timestamp.getTime()), 0);
 
       const aiMessages: { role: string; content: string }[] = [];
 
@@ -726,6 +744,12 @@ async function processBotFlow(conversation: any, userMessage: string) {
             },
           });
           getIo().emit("message:new", { ...message, timestamp: message.timestamp.toISOString() });
+          if (maxInboundTs > 0) {
+            lastAnsweredInboundTsByConv.set(
+              conversation.id,
+              Math.max(lastAnsweredInboundTsByConv.get(conversation.id) || 0, maxInboundTs),
+            );
+          }
           // Lead scoring: MESSAGE_SENT
           addScoreByCondition(conversation.orgId || "", conversation.contactId, "MESSAGE_SENT", "Mensaje enviado por IA").catch(() => {});
 
@@ -885,6 +909,9 @@ export async function recoverUnansweredConversations(options?: {
   }
   for (const [k, v] of lastBotErrorByConv.entries()) {
     if (nowMs - v.at > WATCHDOG_TRACK_TTL_MS) lastBotErrorByConv.delete(k);
+  }
+  for (const [k, ts] of lastAnsweredInboundTsByConv.entries()) {
+    if (nowMs - ts > WATCHDOG_TRACK_TTL_MS) lastAnsweredInboundTsByConv.delete(k);
   }
 
   const candidates = await prisma.conversation.findMany({

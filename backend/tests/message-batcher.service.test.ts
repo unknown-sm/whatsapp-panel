@@ -52,3 +52,31 @@ test("cada mensaje nuevo reinicia el período de silencio", async () => {
   await sleep(40);
   assert.deepEqual(batches, [["primera parte", "segunda parte"]]);
 });
+
+test("serializa ejecuciones en vuelo para la misma conversacion y expone hasPending", async () => {
+  let active = 0;
+  let maxConcurrent = 0;
+  const batches: string[][] = [];
+
+  const batcher = new MessageBatcher<string>(20, async (_key, items) => {
+    active += 1;
+    maxConcurrent = Math.max(maxConcurrent, active);
+    await sleep(80);
+    batches.push(items);
+    active -= 1;
+  });
+
+  batcher.push("conv-serial", "uno");
+  await sleep(35); // flush #1 ya en vuelo (termina a ~115ms)
+  assert.equal(batcher.hasPending("conv-serial"), true);
+
+  batcher.push("conv-serial", "dos");
+  await sleep(35); // timer #2 venció mientras #1 seguía en vuelo
+  assert.equal(maxConcurrent, 1);
+  assert.equal(batches.length, 0);
+
+  await sleep(160);
+  assert.equal(maxConcurrent, 1);
+  assert.deepEqual(batches, [["uno"], ["dos"]]);
+  assert.equal(batcher.hasPending("conv-serial"), false);
+});

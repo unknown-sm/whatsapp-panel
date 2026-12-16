@@ -1,14 +1,16 @@
 type PendingBatch<T> = {
   items: T[];
-  timer: ReturnType<typeof setTimeout>;
+  timer: ReturnType<typeof setTimeout> | null;
 };
 
 /**
  * Agrupa ráfagas por conversación. Cada mensaje nuevo reinicia la espera y el
  * handler recibe una única tanda cuando el cliente deja de escribir.
+ * Además serializa las ejecuciones por conversación para evitar respuestas duplicadas.
  */
 export class MessageBatcher<T> {
   private batches = new Map<string, PendingBatch<T>>();
+  private inFlight = new Set<string>();
 
   constructor(
     private readonly waitMs: number,
@@ -16,22 +18,43 @@ export class MessageBatcher<T> {
   ) {}
 
   hasPending(key: string): boolean {
-    return this.batches.has(key);
+    return this.batches.has(key) || this.inFlight.has(key);
+  }
+
+  private runFlush(key: string, items: T[]): void {
+    this.inFlight.add(key);
+    this.flush(key, items)
+      .catch((error) => {
+        console.error(`[BOT] Error procesando tanda de ${key}:`, error);
+      })
+      .finally(() => {
+        this.inFlight.delete(key);
+        const waiting = this.batches.get(key);
+        if (waiting && waiting.timer === null) {
+          this.batches.delete(key);
+          this.runFlush(key, waiting.items);
+        }
+      });
   }
 
   push(key: string, item: T): void {
     const pending = this.batches.get(key);
-    if (pending) {
+    if (pending?.timer) {
       clearTimeout(pending.timer);
-      pending.items.push(item);
     }
 
-    const items = pending?.items || [item];
+    const items = pending?.items || [];
+    items.push(item);
+
     const timer = setTimeout(() => {
+      const current = this.batches.get(key);
+      if (!current) return;
+      if (this.inFlight.has(key)) {
+        current.timer = null;
+        return;
+      }
       this.batches.delete(key);
-      this.flush(key, items).catch((error) => {
-        console.error(`[BOT] Error procesando tanda de ${key}:`, error);
-      });
+      this.runFlush(key, current.items);
     }, this.waitMs);
     this.batches.set(key, { items, timer });
   }

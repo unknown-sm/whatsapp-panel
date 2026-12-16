@@ -48,4 +48,15 @@ describe("media transcription & AI voice wiring", () => {
     );
     assert.equal(formatInboundContentForAI("Hola", null), "Hola");
   });
+
+  it("distingue un pin GPS real de WhatsApp para que el bot confirme la ubicacion", () => {
+    assert.equal(
+      formatInboundContentForAI("Ubicación compartida", null, {
+        type: "location",
+        latitude: -25.28,
+        longitude: -57.63,
+      }),
+      "[Ubicación GPS de WhatsApp recibida: Ubicación compartida (-25.28, -57.63)]",
+    );
+  });
 });

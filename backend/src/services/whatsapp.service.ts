@@ -52,8 +52,20 @@ export async function sendWhatsAppMedia(phoneNumber: string, buffer: Buffer, mim
   return engine.sendMedia(phoneNumber, buffer, mimeType, type, caption, filename);
 }
 
-/** Combina el texto del mensaje con la transcripcion de voz para que la IA entienda audios. */
-export function formatInboundContentForAI(content: string, transcription?: string | null): string {
+/** Combina el texto del mensaje con ubicacion GPS o transcripcion de voz para que la IA entienda todo. */
+export function formatInboundContentForAI(
+  content: string,
+  transcription?: string | null,
+  location?: { type?: string | null; latitude?: number | null; longitude?: number | null },
+): string {
+  if (location?.type === "location" || (location?.latitude != null && location?.longitude != null)) {
+    const label = (content || "").trim() || "Ubicación compartida";
+    const coords =
+      location?.latitude != null && location?.longitude != null
+        ? ` (${location.latitude}, ${location.longitude})`
+        : "";
+    return `[Ubicación GPS de WhatsApp recibida: ${label}${coords}]`;
+  }
   const cleanTranscript = transcription?.trim();
   if (!cleanTranscript) return content;
   const cleanContent = (content || "").trim();
@@ -632,7 +644,11 @@ async function processBotFlow(conversation: any, userMessage: string) {
         aiMessages.push({
           role: msg.direction === "inbound" ? "user" : "assistant",
           content: msg.direction === "inbound"
-            ? formatInboundContentForAI(msg.content, msg.transcription)
+            ? formatInboundContentForAI(msg.content, msg.transcription, {
+                type: msg.type,
+                latitude: msg.latitude,
+                longitude: msg.longitude,
+              })
             : msg.content,
         });
       }

@@ -704,10 +704,15 @@ export default function Promos() {
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {filtered.map((promo) => (
+          {filtered.map((promo) => {
+            const extraImages = Array.isArray(promo.extraImages) ? promo.extraImages.filter(Boolean) : [];
+            const coverImage = promo.imageUrl || extraImages[0] || "";
+            const extraCount = promo.imageUrl ? extraImages.length : Math.max(0, extraImages.length - 1);
+
+            return (
             <div key={promo.id} className="card p-4 flex items-start gap-3.5">
-              {promo.imageUrl ? (
-                <img src={promo.imageUrl} alt={promo.name} className="w-20 h-20 object-cover rounded-lg flex-shrink-0 border border-border" />
+              {coverImage ? (
+                <img src={coverImage} alt={promo.name} className="w-20 h-20 object-cover rounded-lg flex-shrink-0 border border-border" />
               ) : (
                 <div className="w-20 h-20 rounded-lg flex items-center justify-center flex-shrink-0 bg-[var(--bg-panel)] text-ink-3">
                   <ImageIcon size={22} />
@@ -726,8 +731,8 @@ export default function Promos() {
                         {CATEGORY_LABELS[(promo.category as PromoCategory)] || promo.category}
                       </Badge>
                     )}
-                    {Array.isArray(promo.extraImages) && promo.extraImages.length > 0 && (
-                      <span className="pill text-[10.5px]">+{promo.extraImages.length} {promo.extraImages.length === 1 ? "foto" : "fotos"}</span>
+                    {extraCount > 0 && (
+                      <span className="pill text-[10.5px]">+{extraCount} {extraCount === 1 ? "foto" : "fotos"}</span>
                     )}
                   </div>
                 </div>
@@ -763,7 +768,8 @@ export default function Promos() {
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

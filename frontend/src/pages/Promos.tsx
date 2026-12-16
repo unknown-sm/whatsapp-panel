@@ -3,8 +3,25 @@ import { useBotStore } from "../store/botStore";
 import api from "../services/api";
 import {
   Tag, Plus, Search, Image as ImageIcon, Edit3, Trash2, Copy, Loader2, X,
+  ShoppingBag, CheckCircle2, Package,
 } from "lucide-react";
 import { Badge } from "../components/ui/Badge";
+
+interface StorePromoProduct {
+  id: number;
+  name: string;
+  price: number;
+  stock: number;
+  inStock: boolean;
+  category: PromoCategory;
+  imageUrl: string;
+  productUrl: string;
+  suggestedKeywords: string;
+  suggestedMessage: string;
+  suggestedAiContext: string;
+}
+
+const formatGs = (price: number) => `Gs. ${Math.round(price).toLocaleString("es-PY")}`;
 
 type PromoCategory = "general" | "suplementos" | "hogar";
 
@@ -54,6 +71,63 @@ export default function Promos() {
   const [uploadingExtra, setUploadingExtra] = useState(false);
   const [extraImageInput, setExtraImageInput] = useState("");
   const [error, setError] = useState("");
+  const [storeQuery, setStoreQuery] = useState("");
+  const [storeResults, setStoreResults] = useState<StorePromoProduct[]>([]);
+  const [storeLoading, setStoreLoading] = useState(false);
+  const [storeConfigured, setStoreConfigured] = useState<boolean | null>(null);
+  const [storeError, setStoreError] = useState("");
+  const [showAllStoreProducts, setShowAllStoreProducts] = useState(false);
+  const [importedLabel, setImportedLabel] = useState("");
+
+  useEffect(() => {
+    if (!showForm) {
+      setImportedLabel("");
+      setShowAllStoreProducts(false);
+      setStoreError("");
+      return;
+    }
+    const q = storeQuery.trim();
+    if (!q && !showAllStoreProducts) {
+      setStoreResults([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setStoreLoading(true);
+      setStoreError("");
+      try {
+        const res = await api.get<{ configured: boolean; products: StorePromoProduct[]; error?: string }>(
+          "/bots/store-products/search",
+          { params: { q } },
+        );
+        if (cancelled) return;
+        setStoreConfigured(res.data.configured);
+        setStoreResults(res.data.products || []);
+        if (res.data.error) setStoreError(res.data.error);
+      } catch {
+        if (!cancelled) setStoreError("No se pudo buscar en el catalogo de la tienda");
+      } finally {
+        if (!cancelled) setStoreLoading(false);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [showForm, storeQuery, showAllStoreProducts]);
+
+  const applyStoreProduct = (prod: StorePromoProduct) => {
+    setForm((prev) => ({
+      ...prev,
+      name: prod.name,
+      category: prod.category,
+      imageUrl: prod.imageUrl || prev.imageUrl,
+      message: prod.suggestedMessage,
+      aiContext: prod.suggestedAiContext,
+      keywords: prev.keywords.trim() ? prev.keywords : prod.suggestedKeywords,
+    }));
+    setImportedLabel(prod.name);
+  };
 
   useEffect(() => {
     fetchBots();
@@ -255,6 +329,8 @@ export default function Promos() {
           onClick={() => {
             setForm(EMPTY_FORM);
             setError("");
+            setImportedLabel("");
+            setStoreQuery("");
             setShowForm(!showForm);
           }}
           disabled={!selectedBotId}
@@ -336,11 +412,110 @@ export default function Promos() {
               onClick={() => {
                 setShowForm(false);
                 setForm(EMPTY_FORM);
+                setImportedLabel("");
               }}
               className="btn-icon"
             >
               <X size={15} />
             </button>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShoppingBag size={16} className="text-violet-600 dark:text-violet-400 shrink-0" />
+                <div>
+                  <p className="text-xs font-semibold text-ink">Importar producto desde la tienda (opcional)</p>
+                  <p className="text-[11px] text-ink-3">
+                    Autocompleta nombre, portada, precio y contexto para la IA (excluye productos restringidos por Meta)
+                  </p>
+                </div>
+              </div>
+              {storeConfigured !== false && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllStoreProducts((v) => !v)}
+                  className="text-xs font-medium text-violet-600 dark:text-violet-400 hover:underline"
+                >
+                  {showAllStoreProducts ? "Ocultar catalogo" : "Ver destacados"}
+                </button>
+              )}
+            </div>
+
+            {storeConfigured === false ? (
+              <p className="text-xs text-ink-3">
+                Catalogo web no conectado en este entorno (configura <span className="font-mono">STORE_API_URL</span> en el servidor).
+              </p>
+            ) : (
+              <>
+                <div className="relative">
+                  <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+                  <input
+                    value={storeQuery}
+                    onChange={(e) => setStoreQuery(e.target.value)}
+                    placeholder="Buscar producto en seiva.com.py (ej: magnesio, goma sello, colageno)..."
+                    className="input w-full text-sm !pl-8 !pr-8 rounded-xl"
+                  />
+                  {storeLoading && (
+                    <Loader2 size={14} className="animate-spin absolute right-3 top-1/2 -translate-y-1/2 text-violet-500" />
+                  )}
+                </div>
+
+                {importedLabel && (
+                  <div className="flex items-center gap-2 rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50 dark:bg-emerald-950/30 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 size={14} className="shrink-0" />
+                    <span>
+                      Borrador cargado desde <strong>{importedLabel}</strong>. Podes ajustar los textos o agregar palabras clave antes de guardar.
+                    </span>
+                  </div>
+                )}
+
+                {storeError && <p className="text-xs text-amber-600 dark:text-amber-400">{storeError}</p>}
+
+                {(storeQuery.trim().length > 0 || showAllStoreProducts) && !storeLoading && storeResults.length === 0 && !storeError && (
+                  <p className="text-xs text-ink-3">No se encontraron productos disponibles con ese criterio.</p>
+                )}
+
+                {storeResults.length > 0 && (storeQuery.trim().length > 0 || showAllStoreProducts) && (
+                  <div className="max-h-60 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-2 pr-1">
+                    {storeResults.map((prod) => (
+                      <button
+                        key={prod.id}
+                        type="button"
+                        onClick={() => applyStoreProduct(prod)}
+                        className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-violet-500 dark:hover:border-violet-500 p-2.5 flex items-center gap-3 text-left transition-colors"
+                      >
+                        {prod.imageUrl ? (
+                          <img
+                            src={prod.imageUrl}
+                            alt={prod.name}
+                            className="w-11 h-11 rounded-lg object-cover bg-slate-100 dark:bg-slate-800 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-11 h-11 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0 text-ink-3">
+                            <Package size={16} />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-semibold text-ink truncate">{prod.name}</p>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            <span className="font-mono text-xs font-medium text-ink-2">
+                              {formatGs(prod.price)}
+                            </span>
+                            <Badge variant={prod.inStock ? "success" : "warning"}>
+                              {prod.inStock ? "Disponible" : "Agotado"}
+                            </Badge>
+                            <Badge variant={prod.category === "suplementos" ? "brand" : prod.category === "hogar" ? "info" : "default"}>
+                              {prod.category}
+                            </Badge>
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3">

@@ -1,11 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildPromoDraftFromStoreProduct,
   formatMatchingInventory,
   getExcludedStoreSlugs,
   getLiveInventoryContext,
   isMetaRestrictedProduct,
   resetStoreInventoryCacheForTests,
+  searchStoreProductsForPromo,
   type StoreProduct,
 } from "../src/services/store-inventory.service";
 
@@ -156,5 +158,62 @@ describe("store-inventory.service", () => {
     assert.match(berberinaCtx, /Berberina 120 capsulas 500mg UE/);
     assert.match(berberinaCtx, /Magnesio Bisglicinato 90 capsulas/);
     assert.doesNotMatch(berberinaCtx, /Testosterona Power/);
+  });
+
+  it("genera borradores de promo y busca en tienda excluyendo productos restringidos por Meta", async () => {
+    resetStoreInventoryCacheForTests();
+    const magnesio = SAMPLE_PRODUCTS[3];
+    const gomas: StoreProduct = {
+      id: 401,
+      nombre: "Goma Sello para Puertas",
+      precio: 55000,
+      stock: 15,
+      activo: true,
+      categoria: "Hogar",
+      slug: "goma-sello-puertas",
+      imagen: "goma-sello.jpg",
+      delivery_gratis: true,
+    };
+
+    const draft = buildPromoDraftFromStoreProduct(gomas, "https://seiva.com.py");
+    assert.equal(draft.category, "hogar");
+    assert.equal(draft.imageUrl, "https://seiva.com.py/img/productos/goma-sello.jpg");
+    assert.equal(draft.productUrl, "https://seiva.com.py/producto/goma-sello-puertas");
+    assert.match(draft.suggestedMessage, /Goma Sello para Puertas/);
+    assert.match(draft.suggestedMessage, /55\.000 Gs\./);
+    assert.match(draft.suggestedAiContext, /https:\/\/seiva\.com\.py\/producto\/goma-sello-puertas/);
+
+    const restricted: StoreProduct = {
+      id: 402,
+      nombre: "Ozempic Semaglutida Oral",
+      precio: 300000,
+      stock: 5,
+      activo: true,
+      categoria: "Suplementos",
+      slug: "ozempic-oral",
+    };
+
+    const opts = {
+      ttlMs: 0,
+      validateUrl: async (u: string) => new URL(u),
+      fetchImpl: (async () =>
+        new Response(JSON.stringify([magnesio, gomas, restricted]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })) as typeof fetch,
+    };
+
+    const magResults = await searchStoreProductsForPromo("magnesio", "https://seiva.com.py", opts);
+    assert.equal(magResults.length, 1);
+    assert.equal(magResults[0].id, magnesio.id);
+    assert.equal(magResults[0].category, "suplementos");
+
+    const restrictedResults = await searchStoreProductsForPromo("ozempic", "https://seiva.com.py", opts);
+    assert.equal(restrictedResults.length, 0);
+
+    const allResults = await searchStoreProductsForPromo("", "https://seiva.com.py", opts);
+    assert.equal(allResults.some((p) => p.id === restricted.id), false);
+    assert.equal(allResults.length, 2);
+    resetStoreInventoryCacheForTests();
   });
 });

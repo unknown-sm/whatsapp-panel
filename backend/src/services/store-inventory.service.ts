@@ -393,3 +393,154 @@ export async function getLiveInventoryContext(
     return "";
   }
 }
+
+export interface StorePromoProductDraft {
+  id: number;
+  name: string;
+  price: number;
+  stock: number;
+  inStock: boolean;
+  category: "suplementos" | "hogar" | "general";
+  imageUrl: string;
+  productUrl: string;
+  suggestedKeywords: string;
+  suggestedMessage: string;
+  suggestedAiContext: string;
+}
+
+const SUPPLEMENT_CATEGORY_KEYWORDS = [
+  "suplement", "vitamin", "mineral", "magnes", "colagen", "creatin", "prote",
+  "omega", "probiot", "berberin", "ashwagand", "capsul", "melatonin", "electrolit",
+  "zinc", "hierro", "calcio", "curcum", "glutamin", "bcaa", "nutric",
+];
+
+const HOME_CATEGORY_KEYWORDS = [
+  "hogar", "casa", "cocina", "bano", "puerta", "ventana", "goma", "sello",
+  "organizador", "limpieza", "jardin", "herramienta", "electro", "decora",
+  "iluminacion", "lampara",
+];
+
+const KEYWORD_STOPWORDS = new Set([
+  "de", "del", "la", "el", "los", "las", "para", "con", "sin", "en", "por",
+  "un", "una", "unos", "unas", "y", "o", "al", "mg", "mcg", "ml", "gr", "g",
+  "capsulas", "capsula", "comprimidos", "unidades", "unidad", "pack",
+]);
+
+function inferPromoCategory(p: StoreProduct): "suplementos" | "hogar" | "general" {
+  const haystack = normalize([p.categoria, p.subcategoria, p.nombre, ...(p.etiquetas || [])].filter(Boolean).join(" "));
+  if (SUPPLEMENT_CATEGORY_KEYWORDS.some((kw) => haystack.includes(kw))) return "suplementos";
+  if (HOME_CATEGORY_KEYWORDS.some((kw) => haystack.includes(kw))) return "hogar";
+  return "general";
+}
+
+function resolveStoreImageUrl(imagen: string | null | undefined, cleanBase: string): string {
+  const img = imagen?.trim() || "";
+  if (!img) return "";
+  if (/^https?:\/\//i.test(img)) return img;
+  if (!cleanBase) return img;
+  return img.startsWith("/") ? `${cleanBase}${img}` : `${cleanBase}/img/productos/${img}`;
+}
+
+function buildSuggestedKeywords(name: string): string {
+  const normalized = normalize(name).replace(/[^a-z0-9\s]/g, " ");
+  const words = normalized
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !KEYWORD_STOPWORDS.has(w) && !/^\d+$/.test(w));
+  const uniqueWords = Array.from(new Set(words)).slice(0, 4);
+  const shortPhrase = words.slice(0, 2).join(" ");
+  const keywords = Array.from(new Set([shortPhrase, ...uniqueWords].filter(Boolean)));
+  return keywords.join(", ");
+}
+
+export function buildPromoDraftFromStoreProduct(
+  p: StoreProduct,
+  baseUrl = process.env.STORE_API_URL || "",
+): StorePromoProductDraft {
+  const cleanBase = baseUrl.trim().replace(/\/+$/, "");
+  const name = p.nombre.trim();
+  const category = inferPromoCategory(p);
+  const imageUrl = resolveStoreImageUrl(p.imagen, cleanBase);
+  const slug = p.slug?.trim();
+  const productUrl = cleanBase && slug ? `${cleanBase}/producto/${slug}` : "";
+  const promos = formatPromotions(p);
+  const inStock = p.stock > 0;
+
+  const promoLine = promos.length > 0 ? `\n✨ ${promos[0]}` : "";
+  const suggestedMessage =
+    `¡Hola! 😊 Te paso info de *${name}*.\n` +
+    `💰 Precio: ${formatPriceGs(p.precio)}${promoLine}\n` +
+    `¿Te gustaría saber más detalles o consultar por el envío?`;
+
+  const contextLines = [
+    `Producto de tienda: ${name}${p.marca ? ` (Marca: ${p.marca})` : ""}.`,
+    `Precio lista: ${formatPriceGs(p.precio)}.`,
+    `Estado de stock al importar: ${inStock ? "Disponible" : "Sin stock momentáneo (confirmar disponibilidad actual)"}.`,
+  ];
+  if (promos.length > 0) {
+    contextLines.push(`Promociones vigentes: ${promos.join(" | ")}.`);
+  }
+  if (productUrl) {
+    contextLines.push(`Enlace web: ${productUrl}`);
+  }
+  contextLines.push(
+    "Usar tono cercano y claro; no realizar afirmaciones médicas, curativas ni promesas de resultados garantizados.",
+  );
+
+  return {
+    id: p.id,
+    name,
+    price: p.precio,
+    stock: p.stock,
+    inStock,
+    category,
+    imageUrl,
+    productUrl,
+    suggestedKeywords: buildSuggestedKeywords(name),
+    suggestedMessage,
+    suggestedAiContext: contextLines.join("\n"),
+  };
+}
+
+export async function searchStoreProductsForPromo(
+  query: string,
+  storeUrl = process.env.STORE_API_URL,
+  options: StoreInventoryOptions = {},
+): Promise<StorePromoProductDraft[]> {
+  if (!storeUrl?.trim()) return [];
+  const products = await fetchStoreProducts(storeUrl, options);
+  const cleanBase = storeUrl.trim().replace(/\/+$/, "");
+  const activeSafe = products.filter((p) => p.activo !== false && !isMetaRestrictedProduct(p));
+  const q = normalize(query || "");
+
+  if (!q) {
+    return activeSafe
+      .slice()
+      .sort((a, b) => Number(b.stock > 0) - Number(a.stock > 0) || b.id - a.id)
+      .slice(0, 12)
+      .map((p) => buildPromoDraftFromStoreProduct(p, cleanBase));
+  }
+
+  const rawTokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  const tokens = rawTokens.length > 0 ? rawTokens : [q];
+
+  return activeSafe
+    .map((p) => {
+      const haystack = normalize(
+        [p.nombre, p.marca, p.categoria, p.subcategoria, p.sku, p.slug, ...(p.etiquetas || [])]
+          .filter(Boolean)
+          .join(" "),
+      );
+      let hits = 0;
+      for (const token of tokens) {
+        if (termMatches(token, haystack)) hits += 1;
+      }
+      if (hits > 0 && normalize(p.nombre).includes(q)) {
+        hits += 2;
+      }
+      return { p, hits };
+    })
+    .filter((item) => item.hits > 0)
+    .sort((a, b) => b.hits - a.hits || Number(b.p.stock > 0) - Number(a.p.stock > 0) || b.p.id - a.p.id)
+    .slice(0, 12)
+    .map((item) => buildPromoDraftFromStoreProduct(item.p, cleanBase));
+}

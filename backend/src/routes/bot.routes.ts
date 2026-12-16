@@ -3,7 +3,7 @@ import multer from "multer";
 import path from "path";
 import fs from "fs";
 import { listBots, getBot, createBot, updateBot, deleteBot, addKeyword, removeKeyword, setDefault, testBot } from "../controllers/bot.controller";
-import { listPromos, createPromo, updatePromo, deletePromo, uploadPromoImage } from "../controllers/promo.controller";
+import { listPromos, createPromo, updatePromo, deletePromo, uploadPromoImage, searchStoreProducts } from "../controllers/promo.controller";
 import { authMiddleware } from "../middleware/auth";
 
 const uploadsDir = path.resolve(process.cwd(), "uploads");
@@ -27,6 +27,7 @@ const router = Router();
 router.use(authMiddleware);
 
 router.get("/", listBots);
+router.get("/store-products/search", searchStoreProducts);
 router.get("/:id", getBot);
 router.post("/", createBot);
 router.put("/:id", updateBot);

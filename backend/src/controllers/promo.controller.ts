@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import path from "path";
 import * as promoService from "../services/promo.service";
+import { searchStoreProductsForPromo } from "../services/store-inventory.service";
 
 function getOrgId(req: Request): string | null {
   return (req as any).user?.orgId || null;
@@ -79,6 +80,27 @@ export async function uploadPromoImage(req: Request, res: Response) {
     if (!orgId) return res.status(400).json({ error: "Usuario sin organizacion" });
     if (!req.file) return res.status(400).json({ error: "Archivo requerido" });
     res.json({ imageUrl: `/uploads/${path.basename(req.file.path)}` });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+export async function searchStoreProducts(req: Request, res: Response) {
+  try {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ error: "Usuario sin organizacion" });
+    const storeUrl = process.env.STORE_API_URL?.trim();
+    if (!storeUrl) {
+      return res.json({ configured: false, products: [] });
+    }
+    const q = typeof req.query.q === "string" ? req.query.q : "";
+    try {
+      const products = await searchStoreProductsForPromo(q, storeUrl);
+      return res.json({ configured: true, products });
+    } catch (err: any) {
+      console.warn("[PROMOS] Error buscando productos en tienda:", err?.message || err);
+      return res.json({ configured: true, products: [], error: "No se pudo consultar el catalogo en este momento" });
+    }
   } catch (err: any) {
     res.status(400).json({ error: err.message });
   }

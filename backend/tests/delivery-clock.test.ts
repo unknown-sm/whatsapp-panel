@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { formatParaguayDeliveryClock } from "../src/services/ai.service";
+import { buildConversationStateGuard, formatParaguayDeliveryClock } from "../src/services/ai.service";
 
 describe("formatParaguayDeliveryClock (America/Asuncion)", () => {
   it("antes del corte de las 13:00 en dia habil programa para hoy por la tarde", () => {
@@ -47,5 +47,56 @@ describe("formatParaguayDeliveryClock (America/Asuncion)", () => {
       extraHolidays: ["2026-12-16"],
     });
     assert.match(out, /\*el jueves 17\/12 por la tarde\*/);
+  });
+});
+
+describe("buildConversationStateGuard", () => {
+  it("devuelve vacio en una conversacion nueva sin pedido previo de ubicacion ni consulta horaria", () => {
+    const out = buildConversationStateGuard([
+      { role: "user", content: "hola quiero info del filtro" },
+      { role: "assistant", content: "Hola! Sale 120.000 Gs. Con cuantas unidades te quedas?" },
+    ]);
+    assert.equal(out, "");
+  });
+
+  it("prohibe volver a pedir ubicacion cuando ya se pidio y el cliente pregunta por instalacion", () => {
+    const out = buildConversationStateGuard([
+      {
+        role: "assistant",
+        content: "Para dejar listo tu delivery necesito tu *ubicación por WhatsApp* (tocando el clip 📎 → Ubicación) y tu nombre 😊",
+      },
+      { role: "user", content: "Y quién los instala ?" },
+    ]);
+    assert.match(out, /PROHIBIDO volver a pedir la ubicación GPS/);
+    assert.match(out, /NO vuelvas a pedir datos que el cliente ya dio/);
+    assert.doesNotMatch(out, /El cliente YA escribió una dirección/);
+  });
+
+  it("indica derivar sin bromas cuando el cliente escribe una calle o referencia tras el pedido de ubicacion", () => {
+    const out = buildConversationStateGuard([
+      { role: "assistant", content: "Necesito tu ubicación por WhatsApp (clip 📎 → Ubicación)" },
+      { role: "user", content: "Yo vivo en calle los caballos.locos" },
+    ]);
+    assert.match(out, /PROHIBIDO volver a pedir la ubicación GPS/);
+    assert.match(out, /NO hagas bromas/);
+    assert.match(out, /\[\[DERIVAR_HUMANO\]\]/);
+  });
+
+  it("no emite guardia de ubicacion pendiente si el pin GPS ya fue recibido", () => {
+    const out = buildConversationStateGuard([
+      { role: "assistant", content: "Necesito tu ubicación por WhatsApp (clip 📎 → Ubicación)" },
+      { role: "user", content: "[Ubicación GPS de WhatsApp recibida: Casa (-25.26, -57.52)]" },
+    ]);
+    assert.equal(out, "");
+  });
+
+  it("bloquea promesas de horario y deriva consultas tipo antes de las X o hasta las X al delivery/vendedora", () => {
+    const out = buildConversationStateGuard([
+      { role: "assistant", content: "Necesito tu ubicación por WhatsApp (clip 📎 → Ubicación)" },
+      { role: "user", content: "Y en Asunción antes de las 15 puede ser ?" },
+    ]);
+    assert.match(out, /NUNCA estimes, calcules ni prometas/);
+    assert.match(out, /únicamente al delivery o a una vendedora/);
+    assert.match(out, /\[\[DERIVAR_HUMANO\]\]/);
   });
 });

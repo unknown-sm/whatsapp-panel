@@ -96,7 +96,7 @@ export function formatActivePromoPrompt(promo: {
     ...(promo.message ? [`Mensaje inicial ya enviado al cliente: ${promo.message}`] : []),
     ...(promo.aiContext?.trim() ? [`Reglas específicas de esta promo: ${promo.aiContext.trim()}`] : []),
     "Si este producto no aparece en el inventario de la web, SÍ lo vendemos según los precios y condiciones de esta promo.",
-    "Cálculo por 3 o más unidades: si la promo muestra precios por cantidad (ej. 1 x 120.000 Gs y 2 x 200.000 Gs = 100.000 Gs c/u) y el cliente pide más unidades (3, 4, 5...) sin un precio distinto publicado para esa cantidad, aplica el precio unitario promocional del tramo más alto a TODAS las unidades (ej. 3 x 300.000 Gs, 4 x 400.000 Gs). NUNCA sumes 'promo de 2 + 1 a precio lleno' (ej. 200.000 + 120.000 = 320.000). Si existe un precio explícito para 3 o más unidades, respeta ese precio.",
+    "Cálculo por 3 o más unidades (SOLO del mismo producto): si la promo muestra precios por cantidad de un mismo producto (ej. 1 x 120.000 Gs y 2 x 200.000 Gs = 100.000 Gs c/u) y el cliente pide más unidades (3, 4, 5...) sin un precio distinto publicado para esa cantidad, aplica el precio unitario promocional del tramo más alto a TODAS las unidades (ej. 3 x 300.000 Gs, 4 x 400.000 Gs). NUNCA sumes 'promo de 2 + 1 a precio lleno' (ej. 200.000 + 120.000 = 320.000). Esta regla NO aplica a combos de productos distintos ni reemplaza un precio explícito publicado para 3 o más unidades.",
     "El cliente YA eligió esta promoción: NUNCA le preguntes qué producto quiere ni le pidas que elija producto; continúa la venta respetando el Playbook activo.",
     "Continúa atendiendo esta promoción sin repetir innecesariamente la bienvenida ni contradecir sus condiciones.",
   ].join("\n");

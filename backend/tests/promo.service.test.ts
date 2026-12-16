@@ -40,6 +40,7 @@ describe("promo.service", () => {
     assert.match(text, /Delivery gratis en Asuncion y alrededores desde 1 unidad/);
     assert.match(text, /3 x 300\.000 Gs/);
     assert.match(text, /NUNCA sumes/);
+    assert.match(text, /mismo producto/);
   });
 
   it("incluye guia de nicho para suplementos y hogar", () => {

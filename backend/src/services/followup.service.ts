@@ -1,7 +1,7 @@
 import prisma from "../lib/prisma";
 import { z } from "zod";
 import { sendWhatsAppMessage } from "./whatsapp.service";
-import { sendTemplate } from "./template.service";
+import { sendTemplate, resolveFollowUpTemplateVariables } from "./template.service";
 import { isBlacklisted } from "./blacklist.service";
 import { addScoreByCondition } from "./leadscore.service";
 import { canSendFreeForm, trackOutbound } from "./session.service";
@@ -147,10 +147,27 @@ export async function checkFollowUps() {
       } else if (rule.templateId && conv.orgId) {
         // Ventana cerrada: solo template aprobado (gratis si hay FEP activo)
         try {
-          await sendTemplate(conv.contact.phone, rule.templateId, [], conv.orgId);
-          sent = true;
-          content = `[template] ${rule.templateId}`;
-          trackOutbound(conv.contactId).catch(() => {});
+          const template = await prisma.messageTemplate.findFirst({
+            where: { id: rule.templateId, orgId: conv.orgId },
+          });
+          if (!template || template.status !== "APPROVED") {
+            sent = false;
+          } else {
+            const deal = await prisma.deal.findFirst({
+              where: { contactId: conv.contactId },
+              orderBy: { updatedAt: "desc" },
+              select: { name: true, value: true },
+            });
+            const vars = resolveFollowUpTemplateVariables(template, {
+              contactName: conv.contact.name,
+              activePromo: (conv.contextVars as any)?.activePromo,
+              deal,
+            });
+            await sendTemplate(conv.contact.phone, rule.templateId, vars, conv.orgId);
+            sent = true;
+            content = `[Plantilla: ${template.name}] ${template.bodyText.replace(/\{\{(\d+)\}\}/g, (p, i) => vars[Number(i) - 1] || p)}`;
+            trackOutbound(conv.contactId).catch(() => {});
+          }
         } catch {
           sent = false;
         }

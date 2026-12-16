@@ -85,6 +85,7 @@ interface Conversation {
   id: string;
   status: string;
   humanTakeover?: boolean;
+  contextVars?: { activePromo?: { name?: string; message?: string } } | null;
   contact: ConversationContact;
   bot: { name: string } | null;
   assignedAgent: { name: string } | null;
@@ -892,6 +893,7 @@ export default function Conversations() {
             {!getWindowState(selectedConv).open ? (
               <WindowClosedComposer
                 conversationId={selectedConv.id}
+                conversation={selectedConv}
                 onSent={(message) => {
                   if (selectedConvRef.current?.id === selectedConv.id) {
                     setMessages((current) => current.some((item) => item.id === message.id) ? current : [...current, message]);
@@ -1416,7 +1418,15 @@ function templateVariableIndexes(bodyText: string) {
   return [...new Set([...bodyText.matchAll(/\{\{(\d+)\}\}/g)].map((match) => Number(match[1])))].sort((a, b) => a - b);
 }
 
-function WindowClosedComposer({ conversationId, onSent }: { conversationId: string; onSent: (message: any) => void }) {
+function WindowClosedComposer({
+  conversationId,
+  conversation,
+  onSent,
+}: {
+  conversationId: string;
+  conversation: Conversation;
+  onSent: (message: any) => void;
+}) {
   const [templates, setTemplates] = useState<any[]>([]);
   const [showTemplates, setShowTemplates] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<any | null>(null);
@@ -1448,8 +1458,23 @@ function WindowClosedComposer({ conversationId, onSent }: { conversationId: stri
 
   function selectTemplate(template: any) {
     const indexes = templateVariableIndexes(template.bodyText || "");
+    const defs: Array<{ key?: string; label?: string }> = Array.isArray(template.variables) ? template.variables : [];
+    const rawName = (conversation.contact?.name || "").trim();
+    const firstHumanName =
+      rawName && !/^\+?\d[\d\s-]{5,}$/.test(rawName)
+        ? rawName.split(/\s+/)[0]?.replace(/[^a-zA-ZÁÉÍÓÚáéíóúÑñüÜ-]/g, "") || ""
+        : "";
+    const activePromoName = conversation.contextVars?.activePromo?.name || "";
+
     setSelectedTemplate(template);
-    setVariables(indexes.map(() => ""));
+    setVariables(
+      indexes.map((idx, pos) => {
+        const key = defs[pos]?.key || (idx === 1 ? "contact_name" : idx === 2 ? "product_name" : "");
+        if (key === "contact_name" && firstHumanName) return firstHumanName;
+        if (key === "product_name" && activePromoName) return activePromoName;
+        return "";
+      }),
+    );
     setError(null);
   }
 
@@ -1504,7 +1529,7 @@ function WindowClosedComposer({ conversationId, onSent }: { conversationId: stri
             <p className="text-[11.5px] text-warn-chip-text/80 text-center py-2">No hay templates aprobados</p>
           ) : (
             <div className="space-y-1.5 max-h-40 overflow-y-auto">
-              {templates.slice(0, 5).map((t) => (
+              {templates.map((t) => (
                 <button key={t.id} onClick={() => selectTemplate(t)} disabled={sending}
                   className={`w-full text-left p-2 rounded-md border bg-background hover:bg-warn-chip-bg transition-colors ${selectedTemplate?.id === t.id ? "border-brand" : "border-warn-chip-border"}`}>
                   <p className="text-[11.5px] font-[600] text-ink">{t.name}</p>
@@ -1515,11 +1540,23 @@ function WindowClosedComposer({ conversationId, onSent }: { conversationId: stri
           )}
           {selectedTemplate && (
             <div className="mt-3 space-y-2">
-              {variableIndexes.map((index, position) => (
-                <Input key={index} value={variables[position] || ""} disabled={sending}
-                  onChange={(event) => setVariables((current) => current.map((value, i) => i === position ? event.target.value : value))}
-                  placeholder={`Valor para {{${index}}}`} aria-label={`Variable ${index}`} />
-              ))}
+              {variableIndexes.map((index, position) => {
+                const varLabel = selectedTemplate?.variables?.[position]?.label;
+                return (
+                  <Input
+                    key={index}
+                    value={variables[position] || ""}
+                    disabled={sending}
+                    onChange={(event) =>
+                      setVariables((current) =>
+                        current.map((value, i) => (i === position ? event.target.value : value)),
+                      )
+                    }
+                    placeholder={varLabel ? `${varLabel} ({{${index}}})` : `Valor para {{${index}}}`}
+                    aria-label={varLabel || `Variable ${index}`}
+                  />
+                );
+              })}
               <Button size="sm" className="w-full" onClick={sendSelectedTemplate}
                 disabled={sending || variables.some((value) => !value.trim())}>
                 {sending ? <Loader2 className="animate-spin" size={14} /> : <Send size={14} />}

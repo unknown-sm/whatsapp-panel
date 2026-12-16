@@ -72,6 +72,41 @@ export async function deleteTemplate(req: Request, res: Response) {
   }
 }
 
+export async function getStarterPack(req: Request, res: Response) {
+  try {
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    res.json({ templates: templateService.getStarterTemplates() });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+export async function installStarterPack(req: Request, res: Response) {
+  try {
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const submitToMeta = req.body?.submitToMeta !== false;
+    const names = Array.isArray(req.body?.names) ? req.body.names : undefined;
+    const result = await templateService.installStarterTemplates(orgId, { submitToMeta, names });
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+export async function submitToMeta(req: Request, res: Response) {
+  try {
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const template = await templateService.submitTemplateToMeta(req.params.id, orgId);
+    res.json({ template });
+  } catch (err: any) {
+    const status = err?.message === "Template no encontrado" ? 404 : 400;
+    res.status(status).json({ error: err.message });
+  }
+}
+
 export async function syncWithMeta(req: Request, res: Response) {
   try {
     const orgId = requireOrgId(req, res);
@@ -79,7 +114,7 @@ export async function syncWithMeta(req: Request, res: Response) {
     const result = await templateService.syncWithMeta(orgId);
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    res.status(400).json({ error: templateService.formatMetaTemplateError(err) });
   }
 }
 

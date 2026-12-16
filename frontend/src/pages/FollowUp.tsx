@@ -8,7 +8,15 @@ interface FollowUpRule {
   delayHours: number;
   maxAttempts: number;
   message: string;
+  templateId?: string | null;
   isActive: boolean;
+}
+
+interface ApprovedTemplate {
+  id: string;
+  name: string;
+  category: string;
+  bodyText: string;
 }
 
 interface Bot {
@@ -19,9 +27,10 @@ interface Bot {
 export default function FollowUp() {
   const [rules, setRules] = useState<FollowUpRule[]>([]);
   const [bots, setBots] = useState<Bot[]>([]);
+  const [templates, setTemplates] = useState<ApprovedTemplate[]>([]);
   const [stats, setStats] = useState<any[]>([]);
   const [showCreate, setShowCreate] = useState(false);
-  const [newRule, setNewRule] = useState({ botId: "", delayHours: 24, maxAttempts: 3, message: "", isActive: true });
+  const [newRule, setNewRule] = useState({ botId: "", delayHours: 24, maxAttempts: 3, message: "", templateId: "", isActive: true });
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -30,14 +39,16 @@ export default function FollowUp() {
   async function fetchData() {
     setLoading(true);
     try {
-      const [rulesRes, botsRes, statsRes] = await Promise.all([
+      const [rulesRes, botsRes, statsRes, tplRes] = await Promise.all([
         api.get("/api/followup"),
         api.get("/api/bots"),
         api.get("/api/followup/stats"),
+        api.get("/api/templates/approved").catch(() => ({ data: { templates: [] } })),
       ]);
       setRules(rulesRes.data.rules);
       setBots(botsRes.data.bots);
       setStats(statsRes.data.stats);
+      setTemplates(tplRes.data.templates || []);
     } finally { setLoading(false); }
   }
 
@@ -45,8 +56,11 @@ export default function FollowUp() {
     if (!newRule.botId || !newRule.message) return;
     setSaving(true);
     try {
-      await api.post("/api/followup", newRule);
-      setNewRule({ botId: "", delayHours: 24, maxAttempts: 3, message: "", isActive: true });
+      await api.post("/api/followup", {
+        ...newRule,
+        templateId: newRule.templateId || undefined,
+      });
+      setNewRule({ botId: "", delayHours: 24, maxAttempts: 3, message: "", templateId: "", isActive: true });
       setShowCreate(false);
       fetchData();
     } finally { setSaving(false); }
@@ -125,8 +139,20 @@ export default function FollowUp() {
               <input type="number" value={newRule.maxAttempts} onChange={(e) => setNewRule({ ...newRule, maxAttempts: parseInt(e.target.value) })} className="input" min="1" max="5" />
             </div>
             <div>
-              <label className="block text-sm mb-1" style={{ color: "var(--text-secondary)" }}>Mensaje de seguimiento</label>
+              <label className="block text-sm mb-1" style={{ color: "var(--text-secondary)" }}>Mensaje de seguimiento (dentro de ventana 24h)</label>
               <textarea value={newRule.message} onChange={(e) => setNewRule({ ...newRule, message: e.target.value })} className="input min-h-[60px]" placeholder="Hola, notamos que no respondiste..." />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block text-sm mb-1" style={{ color: "var(--text-secondary)" }}>Template aprobado fuera de ventana 24h (opcional)</label>
+              <select value={newRule.templateId} onChange={(e) => setNewRule({ ...newRule, templateId: e.target.value })} className="input">
+                <option value="">Sin template (solo enviar si la ventana de 24h sigue abierta)</option>
+                {templates.map((t) => (
+                  <option key={t.id} value={t.id}>{t.name} ({t.category})</option>
+                ))}
+              </select>
+              <p className="text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>
+                Si el template usa variables de nombre, producto y precio, el CRM las completará automáticamente desde la promo activa o pedido del cliente.
+              </p>
             </div>
           </div>
           <div className="flex gap-2 mt-4">
@@ -146,13 +172,17 @@ export default function FollowUp() {
           {rules.map((rule) => {
             const bot = bots.find((b) => b.id === rule.botId);
             const stat = stats.find((s) => s.ruleId === rule.id);
+            const linkedTemplate = rule.templateId ? templates.find((t) => t.id === rule.templateId) : null;
             return (
               <div key={rule.id} className={`card ${!rule.isActive ? "opacity-60" : ""}`}>
                 <div className="flex items-start justify-between">
                   <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-2">
+                    <div className="flex flex-wrap items-center gap-2 mb-2">
                       <span className={`status-dot ${rule.isActive ? "status-online" : "status-offline"}`} />
                       <span className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>{bot?.name || "Bot eliminado"}</span>
+                      <span className="text-[11px] px-2 py-0.5 rounded-full border border-border text-ink-3">
+                        {linkedTemplate ? `Template: ${linkedTemplate.name}` : rule.templateId ? "Template vinculado" : "Solo ventana 24h"}
+                      </span>
                     </div>
                     <div className="flex items-center gap-4 text-sm" style={{ color: "var(--text-tertiary)" }}>
                       <span className="flex items-center gap-1"><Clock size={14} /> Cada {rule.delayHours}h</span>

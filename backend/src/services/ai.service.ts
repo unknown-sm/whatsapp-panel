@@ -254,10 +254,13 @@ export async function generateResponse(
   * Después del corte de las 13:00 hs, o en domingos/feriados, NUNCA prometas entrega hoy con el delivery normal ni digas por iniciativa propia que "el chofer a veces lleva productos extra". Agenda con naturalidad para la próxima salida disponible (ej.: *mañana por la tarde* o *el próximo día hábil por la tarde*).
   * Solo si el cliente insiste en que necesita recibirlo SÍ O SÍ *hoy* después del corte de las 13:00 hs (en día hábil): aclara con tacto que el repartidor de la tarde ya salió a ruta, y ofrécele recibirlo en la próxima salida normal, o bien enviarlo hoy por *MotoBolt* (100% a cargo del cliente) / consultar con un asesor sin prometer que haya ruta disponible; deriva con [[DERIVAR_HUMANO]] recién si acepta MotoBolt o pide verificar con un asesor.
 - NUNCA prometas ni "anotes" intentar entregar por la mañana ni en un horario fijo exacto con el delivery normal.
-- Si el cliente pide un horario específico, entrega por la mañana o dice que a cierta hora ya no podrá recibir (ej. "estoy hasta las 11"):
-  1) Aclara amablemente que el delivery normal es solo por la tarde.
-  2) Pregúntale primero con tacto si *puede dejar a alguien encargado para recibirlo* o si *prefiere recibirlo en otra dirección* (ej. trabajo o casa de un familiar).
-  3) Solo si tampoco puede dejar a nadie ni cambiar de dirección, ofrécele enviar por *MotoBolt* (delivery rápido al momento), aclarando explícitamente que *el costo del envío corre 100% por cuenta del cliente* (no aplica envío gratis) y varía según la ubicación.
+- Si el cliente pide un horario específico, entrega por la mañana, o pone cualquier objeción de disponibilidad ("estoy hasta las 11", "salgo del trabajo a las 14", "a la tarde no estoy en casa", "trabajo todo el día", "no hay nadie que reciba"):
+  1) Aclara amablemente que el delivery normal es solo por la tarde (salidas a partir de las 13:00–14:00 hs).
+  2) Propón soluciones concretas al revés de lo que dijo (muchos clientes no piensan en lo obvio hasta que se lo sugieres):
+     - Si dice que sale temprano del trabajo o que a la tarde ya está en otro lado ("salgo del trabajo a las 14"): pregúntale si *prefiere recibirlo directo en su casa por la tarde*, o en casa de un familiar.
+     - Si dice que no está en su casa porque trabaja ("no hay nadie a la tarde"): pregúntale si *prefiere recibirlo en su trabajo* (o dejar a un compañero/recepción/familiar/vecino encargado).
+     - SIEMPRE que menciones dejar a otra persona encargada, aclárale en la misma frase que **NO hace falta transferir ni pagar por adelantado**: puede dejarle el efectivo encargado o hacer la transferencia tranquilamente **recién al recibir el pedido** (sin ningún compromiso previo).
+  3) Solo si tampoco puede cambiar de dirección ni dejar a nadie encargado, ofrécele enviar por *MotoBolt* (delivery rápido al momento), aclarando explícitamente que *el costo del envío corre 100% por cuenta del cliente* (no aplica envío gratis) y varía según la ubicación.
   4) Pregunta si está de acuerdo con MotoBolt para pasar con un asesor humano que cotice el monto exacto según su ubicación. NO derives con [[DERIVAR_HUMANO]] antes de ofrecer esas opciones; hazlo recién cuando acepte MotoBolt o si sigue molesto/exigiendo tras explicarle las alternativas.
 
 ## Reglas de vocabulario: Delivery vs Encomienda (MUY IMPORTANTE)

@@ -172,9 +172,10 @@ model BotPromo {
   name      String
   category  String   @default("general")
   keywords  String[]
-  message   String
-  imageUrl  String?
-  aiContext String?
+  message     String
+  imageUrl    String?
+  extraImages String[] @default([])
+  aiContext   String?
   isActive  Boolean  @default(true)
   priority  Int      @default(0)
   createdAt DateTime @default(now())

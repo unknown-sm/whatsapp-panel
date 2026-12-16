@@ -1,5 +1,7 @@
 import prisma from "../lib/prisma";
 
+export const MAX_EXTRA_PROMO_IMAGES = 4;
+
 export interface PromoLike {
   id: string;
   name: string;
@@ -7,9 +9,28 @@ export interface PromoLike {
   keywords: string[];
   message: string;
   imageUrl?: string | null;
+  extraImages?: string[];
   aiContext?: string | null;
   isActive: boolean;
   priority: number;
+}
+
+export function normalizeExtraImages(input?: unknown): string[] {
+  const rawList = Array.isArray(input)
+    ? input.map((v) => String(v ?? ""))
+    : typeof input === "string"
+      ? input.split(/[\r\n,]+/)
+      : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of rawList) {
+    const clean = item.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= MAX_EXTRA_PROMO_IMAGES) break;
+  }
+  return out;
 }
 
 function normalizeText(text: string): string {
@@ -102,6 +123,7 @@ export async function createPromo(
     keywords: string[];
     message: string;
     imageUrl?: string | null;
+    extraImages?: string[];
     aiContext?: string | null;
     isActive?: boolean;
     priority?: number;
@@ -117,6 +139,7 @@ export async function createPromo(
       keywords: data.keywords.map((k) => k.trim()).filter(Boolean),
       message: data.message.trim(),
       imageUrl: data.imageUrl?.trim() || null,
+      extraImages: normalizeExtraImages(data.extraImages),
       aiContext: data.aiContext?.trim() || null,
       isActive: data.isActive ?? true,
       priority: Number(data.priority) || 0,
@@ -134,6 +157,7 @@ export async function updatePromo(
     keywords: string[];
     message: string;
     imageUrl: string | null;
+    extraImages: string[];
     aiContext: string | null;
     isActive: boolean;
     priority: number;
@@ -151,6 +175,7 @@ export async function updatePromo(
       ...(data.keywords !== undefined ? { keywords: data.keywords.map((k) => k.trim()).filter(Boolean) } : {}),
       ...(data.message !== undefined ? { message: data.message.trim() } : {}),
       ...(data.imageUrl !== undefined ? { imageUrl: data.imageUrl?.trim() || null } : {}),
+      ...(data.extraImages !== undefined ? { extraImages: normalizeExtraImages(data.extraImages) } : {}),
       ...(data.aiContext !== undefined ? { aiContext: data.aiContext?.trim() || null } : {}),
       ...(data.isActive !== undefined ? { isActive: Boolean(data.isActive) } : {}),
       ...(data.priority !== undefined ? { priority: Number(data.priority) || 0 } : {}),

@@ -69,11 +69,13 @@ export default function BotEditor() {
     keywords: string;
     message: string;
     imageUrl: string;
+    extraImages: string[];
     aiContext: string;
     isActive: boolean;
-  }>({ name: "", category: "general", keywords: "", message: "", imageUrl: "", aiContext: "", isActive: true });
+  }>({ name: "", category: "general", keywords: "", message: "", imageUrl: "", extraImages: [], aiContext: "", isActive: true });
   const [promoSaving, setPromoSaving] = useState(false);
   const [promoUploading, setPromoUploading] = useState(false);
+  const [promoExtraUploading, setPromoExtraUploading] = useState(false);
   const [promoError, setPromoError] = useState("");
 
   useEffect(() => {
@@ -111,6 +113,40 @@ export default function BotEditor() {
     }
   }
 
+  async function handleUploadPromoExtraImages(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []);
+    if (!files.length || !id) return;
+    const remaining = Math.max(0, 4 - promoForm.extraImages.length);
+    if (!remaining) {
+      e.target.value = "";
+      return;
+    }
+    setPromoExtraUploading(true);
+    setPromoError("");
+    try {
+      const uploaded: string[] = [];
+      for (const file of files.slice(0, remaining)) {
+        const formData = new FormData();
+        formData.append("file", file);
+        const { data } = await api.post(`/api/bots/${id}/promos/upload`, formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+        });
+        if (data.imageUrl) uploaded.push(data.imageUrl);
+      }
+      if (uploaded.length) {
+        setPromoForm((prev) => ({
+          ...prev,
+          extraImages: [...prev.extraImages, ...uploaded].slice(0, 4),
+        }));
+      }
+    } catch (err: any) {
+      setPromoError(err.response?.data?.error || "No se pudo subir una imagen extra");
+    } finally {
+      setPromoExtraUploading(false);
+      e.target.value = "";
+    }
+  }
+
   async function handleSavePromo() {
     if (!id) return;
     if (!promoForm.name.trim() || !promoForm.keywords.trim() || !promoForm.message.trim()) {
@@ -126,6 +162,7 @@ export default function BotEditor() {
         keywords: promoForm.keywords.split(",").map((k) => k.trim()).filter(Boolean),
         message: promoForm.message.trim(),
         imageUrl: promoForm.imageUrl.trim() || null,
+        extraImages: promoForm.extraImages,
         aiContext: promoForm.aiContext.trim() || null,
         isActive: promoForm.isActive,
       };
@@ -134,7 +171,7 @@ export default function BotEditor() {
       } else {
         await api.post(`/api/bots/${id}/promos`, payload);
       }
-      setPromoForm({ name: "", category: "general", keywords: "", message: "", imageUrl: "", aiContext: "", isActive: true });
+      setPromoForm({ name: "", category: "general", keywords: "", message: "", imageUrl: "", extraImages: [], aiContext: "", isActive: true });
       await loadPromos();
     } catch (err: any) {
       setPromoError(err.response?.data?.error || "Error guardando promo");
@@ -153,7 +190,7 @@ export default function BotEditor() {
     if (!id) return;
     await api.delete(`/api/bots/${id}/promos/${promoId}`);
     if (promoForm.id === promoId) {
-      setPromoForm({ name: "", category: "general", keywords: "", message: "", imageUrl: "", aiContext: "", isActive: true });
+      setPromoForm({ name: "", category: "general", keywords: "", message: "", imageUrl: "", extraImages: [], aiContext: "", isActive: true });
     }
     await loadPromos();
   }
@@ -479,7 +516,7 @@ export default function BotEditor() {
                 </h3>
                 {promoForm.id && (
                   <button
-                    onClick={() => setPromoForm({ name: "", category: "general", keywords: "", message: "", imageUrl: "", aiContext: "", isActive: true })}
+                    onClick={() => setPromoForm({ name: "", category: "general", keywords: "", message: "", imageUrl: "", extraImages: [], aiContext: "", isActive: true })}
                     className="text-xs underline"
                     style={{ color: "var(--text-tertiary)" }}
                   >
@@ -553,6 +590,48 @@ export default function BotEditor() {
               </div>
 
               <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="block text-xs" style={{ color: "var(--text-tertiary)" }}>
+                    Galería adicional (opcional, máx. 4 fotos extra)
+                  </label>
+                  <label className={`btn-secondary text-xs py-1 px-2.5 flex items-center gap-1 ${promoForm.extraImages.length >= 4 ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
+                    <ImageIcon size={13} />
+                    {promoExtraUploading ? "Subiendo..." : `Subir fotos extra (${promoForm.extraImages.length}/4)`}
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/jpeg,image/png,image/webp"
+                      className="hidden"
+                      disabled={promoExtraUploading || promoForm.extraImages.length >= 4}
+                      onChange={handleUploadPromoExtraImages}
+                    />
+                  </label>
+                </div>
+                {promoForm.extraImages.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {promoForm.extraImages.map((url, idx) => (
+                      <div key={`${url}-${idx}`} className="relative">
+                        <img src={url} alt={`Extra ${idx + 2}`} className="w-14 h-14 object-cover rounded border" style={{ borderColor: "var(--border-default)" }} />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPromoForm((p) => ({
+                              ...p,
+                              extraImages: p.extraImages.filter((_, i) => i !== idx),
+                            }))
+                          }
+                          className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[var(--danger)] text-white flex items-center justify-center"
+                          title="Quitar foto"
+                        >
+                          <X size={10} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
                 <label className="block text-xs mb-1" style={{ color: "var(--text-tertiary)" }}>Mensaje inicial automatico (se envia junto a la imagen)</label>
                 <textarea
                   value={promoForm.message}
@@ -608,6 +687,9 @@ export default function BotEditor() {
                             {promo.category === "suplementos" ? "Suplementos" : "Hogar"}
                           </span>
                         )}
+                        {Array.isArray(promo.extraImages) && promo.extraImages.length > 0 && (
+                          <span className="pill text-[10px]">+{promo.extraImages.length} {promo.extraImages.length === 1 ? "foto" : "fotos"}</span>
+                        )}
                       </div>
                       <div className="flex flex-wrap gap-1 mt-1">
                         {(promo.keywords || []).map((kw: string, i: number) => (
@@ -636,6 +718,7 @@ export default function BotEditor() {
                             keywords: (promo.keywords || []).join(", "),
                             message: promo.message,
                             imageUrl: promo.imageUrl || "",
+                            extraImages: Array.isArray(promo.extraImages) ? promo.extraImages : [],
                             aiContext: promo.aiContext || "",
                             isActive: promo.isActive,
                           })

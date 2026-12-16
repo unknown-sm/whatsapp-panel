@@ -21,6 +21,7 @@ interface PromoFormState {
   keywords: string;
   message: string;
   imageUrl: string;
+  extraImages: string[];
   aiContext: string;
   priority: number;
   isActive: boolean;
@@ -32,6 +33,7 @@ const EMPTY_FORM: PromoFormState = {
   keywords: "",
   message: "",
   imageUrl: "",
+  extraImages: [],
   aiContext: "",
   priority: 0,
   isActive: true,
@@ -49,6 +51,8 @@ export default function Promos() {
   const [form, setForm] = useState<PromoFormState>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadingExtra, setUploadingExtra] = useState(false);
+  const [extraImageInput, setExtraImageInput] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -99,6 +103,47 @@ export default function Promos() {
     }
   }
 
+  async function handleUploadExtraImages(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []);
+    if (!files.length || !selectedBotId) return;
+    const remaining = Math.max(0, 4 - form.extraImages.length);
+    if (!remaining) {
+      e.target.value = "";
+      return;
+    }
+    setUploadingExtra(true);
+    setError("");
+    try {
+      const uploadedUrls: string[] = [];
+      for (const file of files.slice(0, remaining)) {
+        const formData = new FormData();
+        formData.append("file", file);
+        const { data } = await api.post(`/api/bots/${selectedBotId}/promos/upload`, formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+        });
+        if (data.imageUrl) uploadedUrls.push(data.imageUrl);
+      }
+      if (uploadedUrls.length) {
+        setForm((prev) => ({
+          ...prev,
+          extraImages: [...prev.extraImages, ...uploadedUrls].slice(0, 4),
+        }));
+      }
+    } catch (err: any) {
+      setError(err.response?.data?.error || "No se pudo subir una imagen de la galeria");
+    } finally {
+      setUploadingExtra(false);
+      e.target.value = "";
+    }
+  }
+
+  function handleAddExtraImageUrl() {
+    const url = extraImageInput.trim();
+    if (!url || form.extraImages.length >= 4 || form.extraImages.includes(url)) return;
+    setForm((prev) => ({ ...prev, extraImages: [...prev.extraImages, url] }));
+    setExtraImageInput("");
+  }
+
   async function handleSave() {
     if (!selectedBotId) return;
     if (!form.name.trim() || !form.keywords.trim() || !form.message.trim()) {
@@ -114,6 +159,7 @@ export default function Promos() {
         keywords: form.keywords.split(",").map((k) => k.trim()).filter(Boolean),
         message: form.message.trim(),
         imageUrl: form.imageUrl.trim() || null,
+        extraImages: form.extraImages,
         aiContext: form.aiContext.trim() || null,
         priority: Number(form.priority) || 0,
         isActive: form.isActive,
@@ -157,10 +203,12 @@ export default function Promos() {
       keywords: (promo.keywords || []).join(", "),
       message: promo.message,
       imageUrl: promo.imageUrl || "",
+      extraImages: Array.isArray(promo.extraImages) ? promo.extraImages : [],
       aiContext: promo.aiContext || "",
       priority: Number(promo.priority) || 0,
       isActive: promo.isActive,
     });
+    setExtraImageInput("");
     setError("");
     setShowForm(true);
   }
@@ -172,10 +220,12 @@ export default function Promos() {
       keywords: "",
       message: promo.message,
       imageUrl: promo.imageUrl || "",
+      extraImages: Array.isArray(promo.extraImages) ? promo.extraImages : [],
       aiContext: promo.aiContext || "",
       priority: Number(promo.priority) || 0,
       isActive: true,
     });
+    setExtraImageInput("");
     setError("");
     setShowForm(true);
   }
@@ -366,6 +416,72 @@ export default function Promos() {
             )}
           </div>
 
+          <div>
+            <label className="block text-xs mb-1 text-ink-3">
+              Galería adicional (opcional, máx. 4 fotos extra — se envían después de la portada)
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={extraImageInput}
+                onChange={(e) => setExtraImageInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddExtraImageUrl();
+                  }
+                }}
+                placeholder="Pegar URL de foto extra y Enter..."
+                disabled={form.extraImages.length >= 4}
+                className="input flex-1 text-sm min-w-[200px] disabled:opacity-50"
+              />
+              <button
+                type="button"
+                onClick={handleAddExtraImageUrl}
+                disabled={!extraImageInput.trim() || form.extraImages.length >= 4}
+                className="btn-secondary text-xs py-2 px-3 disabled:opacity-50"
+              >
+                Agregar URL
+              </button>
+              <label className={`btn-secondary text-xs py-2 px-3 flex items-center gap-1.5 ${form.extraImages.length >= 4 ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}>
+                <ImageIcon size={14} />
+                {uploadingExtra ? "Subiendo..." : `Subir fotos extra (${form.extraImages.length}/4)`}
+                <input
+                  type="file"
+                  multiple
+                  accept="image/jpeg,image/png,image/webp"
+                  className="hidden"
+                  disabled={uploadingExtra || form.extraImages.length >= 4}
+                  onChange={handleUploadExtraImages}
+                />
+              </label>
+            </div>
+            {form.extraImages.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap gap-2.5">
+                {form.extraImages.map((url, idx) => (
+                  <div key={`${url}-${idx}`} className="relative group">
+                    <img src={url} alt={`Extra ${idx + 2}`} className="w-16 h-16 object-cover rounded border border-border" />
+                    <span className="absolute bottom-0.5 left-0.5 px-1 rounded bg-black/70 text-white text-[10px]">
+                      #{idx + 2}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((p) => ({
+                          ...p,
+                          extraImages: p.extraImages.filter((_, i) => i !== idx),
+                        }))
+                      }
+                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-[var(--danger)] text-white flex items-center justify-center shadow"
+                      title="Quitar foto"
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs mb-1 text-ink-3">Mensaje inicial automatico (se envia con la imagen)</label>
@@ -434,6 +550,9 @@ export default function Promos() {
                       <Badge variant={promo.category === "suplementos" ? "brand" : "warning"}>
                         {CATEGORY_LABELS[(promo.category as PromoCategory)] || promo.category}
                       </Badge>
+                    )}
+                    {Array.isArray(promo.extraImages) && promo.extraImages.length > 0 && (
+                      <span className="pill text-[10.5px]">+{promo.extraImages.length} {promo.extraImages.length === 1 ? "foto" : "fotos"}</span>
                     )}
                   </div>
                 </div>

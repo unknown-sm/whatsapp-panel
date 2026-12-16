@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { formatActivePromoPrompt, matchBotPromo, type PromoLike } from "../src/services/promo.service";
+import { formatActivePromoPrompt, matchBotPromo, normalizeExtraImages, type PromoLike } from "../src/services/promo.service";
 
 const PROMOS: PromoLike[] = [
   {
@@ -48,5 +48,22 @@ describe("promo.service", () => {
     const hogar = formatActivePromoPrompt({ ...PROMOS[1], name: "Goma Sello", category: "hogar" });
     assert.match(hogar, /Nicho: PRODUCTOS PARA EL HOGAR/);
     assert.match(hogar, /enfoque práctico/i);
+  });
+
+  it("normalizeExtraImages limpia, deduplica y limita a 4 fotos extra", () => {
+    const normalized = normalizeExtraImages([
+      " /uploads/a.jpg ",
+      "",
+      "/uploads/b.jpg",
+      "/uploads/a.jpg",
+      "/uploads/c.jpg",
+      "/uploads/d.jpg",
+      "/uploads/e.jpg",
+    ]);
+    assert.deepEqual(normalized, ["/uploads/a.jpg", "/uploads/b.jpg", "/uploads/c.jpg", "/uploads/d.jpg"]);
+    assert.deepEqual(normalizeExtraImages(" /uploads/1.jpg, /uploads/2.jpg \n /uploads/1.jpg "), [
+      "/uploads/1.jpg",
+      "/uploads/2.jpg",
+    ]);
   });
 });

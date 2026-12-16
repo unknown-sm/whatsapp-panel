@@ -345,6 +345,26 @@ async function processBotFlowHumanized(conversation: any, userMessage: string, i
   }
 }
 
+async function sendSinglePromoImage(
+  engine: ReturnType<typeof resolveEngine>,
+  phone: string,
+  imageUrl: string,
+  caption?: string,
+): Promise<boolean> {
+  if (imageUrl.startsWith("/uploads/")) {
+    try {
+      const filename = path.basename(imageUrl);
+      const buffer = await fs.readFile(path.resolve(process.cwd(), "uploads", filename));
+      const ext = path.extname(filename).toLowerCase();
+      const mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
+      return await engine.sendMedia(phone, buffer, mime, "image", caption, filename);
+    } catch {
+      return false;
+    }
+  }
+  return engine.sendImageByUrl(phone, imageUrl, caption);
+}
+
 async function processBotFlow(conversation: any, userMessage: string) {
   const bot = await prisma.bot.findUnique({
     where: { id: conversation.botId },
@@ -371,19 +391,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
       let sent = false;
       let sentMediaUrl: string | null = matchedPromo.imageUrl || null;
       if (matchedPromo.imageUrl) {
-        if (matchedPromo.imageUrl.startsWith("/uploads/")) {
-          try {
-            const filename = path.basename(matchedPromo.imageUrl);
-            const buffer = await fs.readFile(path.resolve(process.cwd(), "uploads", filename));
-            const ext = path.extname(filename).toLowerCase();
-            const mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
-            sent = await engine.sendMedia(contact.phone, buffer, mime, "image", matchedPromo.message, filename);
-          } catch {
-            sent = false;
-          }
-        } else {
-          sent = await engine.sendImageByUrl(contact.phone, matchedPromo.imageUrl, matchedPromo.message);
-        }
+        sent = await sendSinglePromoImage(engine, contact.phone, matchedPromo.imageUrl, matchedPromo.message);
         if (!sent) {
           sent = await engine.sendText(contact.phone, matchedPromo.message);
           if (sent) sentMediaUrl = null;
@@ -409,6 +417,32 @@ async function processBotFlow(conversation: any, userMessage: string) {
       });
       getIo().emit("message:new", { ...promoMsg, timestamp: promoMsg.timestamp.toISOString() });
       addScoreByCondition(conversation.orgId || "", conversation.contactId, "MESSAGE_SENT", `Promo enviada: ${matchedPromo.name}`).catch(() => {});
+
+      // Galeria opcional adicional (hasta 4 fotos extra despues de la imagen principal)
+      const gallery = Array.isArray(matchedPromo.extraImages)
+        ? matchedPromo.extraImages.filter((u: string) => Boolean(u && u !== matchedPromo.imageUrl)).slice(0, 4)
+        : [];
+      let sentExtraCount = 0;
+      for (const extraUrl of gallery) {
+        await new Promise((r) => setTimeout(r, 800));
+        const extraSent = await sendSinglePromoImage(engine, contact.phone, extraUrl);
+        if (extraSent) {
+          sentExtraCount += 1;
+          sessionService.trackOutbound(contact.id).catch(() => {});
+          const extraMsg = await prisma.message.create({
+            data: {
+              conversationId: conversation.id,
+              direction: "outbound",
+              type: "image",
+              content: "[image]",
+              mediaUrl: extraUrl,
+            },
+          });
+          getIo().emit("message:new", { ...extraMsg, timestamp: extraMsg.timestamp.toISOString() });
+        } else {
+          console.warn(`[BOT] No se pudo enviar imagen extra de promo ${matchedPromo.name}: ${extraUrl}`);
+        }
+      }
 
       const aiIndex = bot.flowSteps.findIndex((s) => s.stepType === "AI_AGENT");
       const nextStepIdx = aiIndex !== -1 ? aiIndex : contextVars.currentStepIndex || 0;
@@ -443,9 +477,13 @@ async function processBotFlow(conversation: any, userMessage: string) {
         }
         if (configId) {
           try {
+            const totalImgs = sentExtraCount + (sentMediaUrl ? 1 : 0);
+            const sentLead = sentExtraCount > 0
+              ? `ACABAS DE ENVIAR las ${totalImgs} imágenes de la galería y el texto inicial de arriba al cliente.`
+              : "ACABAS DE ENVIAR la imagen y el texto inicial de arriba al cliente.";
             const openerInstruction = [
               formatActivePromoPrompt(activePromo),
-              "ACABAS DE ENVIAR la imagen y el texto inicial de arriba al cliente.",
+              sentLead,
               "NO repitas la descripcion, precios ni medidas que ya estan en la imagen/texto.",
               "Envia SOLO 1 o 2 lineas amables para iniciar la venta siguiendo la ETAPA 1 de la Estrategia de venta activa (Playbook) y el enfoque del nicho arriba indicado:",
               "- Si el Playbook activo es AIDA (directo): pregunta cuantas unidades/frascos desea llevar y de que ciudad nos escribe (si el texto inicial no incluyo precio, indicalo brevemente desde las reglas o inventario).",

@@ -53,6 +53,8 @@ services:
       STORE_API_URL: ${STORE_API_URL:-}
       # Slugs o IDs adicionales excluidos de WhatsApp por politicas de Meta (separados por coma)
       STORE_EXCLUDED_SLUGS: ${STORE_EXCLUDED_SLUGS:-}
+      # Feriados adicionales sin delivery (YYYY-MM-DD o MM-DD separados por coma, ej: Semana Santa)
+      DELIVERY_HOLIDAYS: ${DELIVERY_HOLIDAYS:-}
       # Seguridad del comando /reset por WhatsApp
       ALLOW_CHAT_RESET: ${ALLOW_CHAT_RESET:-false}
       RESET_ALLOWED_PHONES: ${RESET_ALLOWED_PHONES:-}

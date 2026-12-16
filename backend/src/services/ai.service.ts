@@ -90,6 +90,118 @@ export function sanitizeUserPromptContent(content: string, maxLen = MAX_USER_MES
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}...` : cleaned;
 }
 
+const PY_FIXED_HOLIDAYS = new Set([
+  "01-01", // Año Nuevo
+  "03-01", // Día de los Héroes
+  "05-01", // Día del Trabajador
+  "05-14", // Independencia Nacional
+  "05-15", // Independencia Nacional
+  "06-12", // Paz del Chaco
+  "08-15", // Fundación de Asunción
+  "09-29", // Victoria de Boquerón
+  "12-08", // Virgen de Caacupé
+  "12-25", // Navidad
+]);
+
+const WEEKDAY_MAP: Record<string, { index: number; label: string }> = {
+  Sun: { index: 0, label: "domingo" },
+  Mon: { index: 1, label: "lunes" },
+  Tue: { index: 2, label: "martes" },
+  Wed: { index: 3, label: "miércoles" },
+  Thu: { index: 4, label: "jueves" },
+  Fri: { index: 5, label: "viernes" },
+  Sat: { index: 6, label: "sábado" },
+};
+
+export function parseHolidayList(raw = process.env.DELIVERY_HOLIDAYS): Set<string> {
+  const set = new Set<string>();
+  if (!raw?.trim()) return set;
+  for (const part of raw.split(",")) {
+    const clean = part.trim();
+    if (clean) set.add(clean);
+  }
+  return set;
+}
+
+function getParaguayDateParts(date: Date) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Asuncion",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(date);
+  const byType: Record<string, string> = {};
+  for (const p of parts) byType[p.type] = p.value;
+  const wd = WEEKDAY_MAP[byType.weekday] || { index: 1, label: "lunes" };
+  return {
+    year: Number(byType.year),
+    month: Number(byType.month),
+    day: Number(byType.day),
+    mm: byType.month,
+    dd: byType.day,
+    hour: Number(byType.hour) % 24,
+    minute: Number(byType.minute),
+    hh: String(Number(byType.hour) % 24).padStart(2, "0"),
+    minStr: byType.minute,
+    weekdayIndex: wd.index,
+    weekdayLabel: wd.label,
+  };
+}
+
+export function formatParaguayDeliveryClock(
+  now = new Date(),
+  options?: { cutoffMinutes?: number; extraHolidays?: string[] },
+): string {
+  const cutoffMinutes = options?.cutoffMinutes ?? 13 * 60;
+  const holidays = new Set<string>(PY_FIXED_HOLIDAYS);
+  const extras = options?.extraHolidays ? new Set(options.extraHolidays) : parseHolidayList();
+  for (const h of extras) holidays.add(h.trim());
+
+  const isNonWorking = (p: { year: number; mm: string; dd: string; weekdayIndex: number }) =>
+    p.weekdayIndex === 0 || holidays.has(`${p.mm}-${p.dd}`) || holidays.has(`${p.year}-${p.mm}-${p.dd}`);
+
+  const today = getParaguayDateParts(now);
+  const todayIsHoliday = holidays.has(`${today.mm}-${today.dd}`) || holidays.has(`${today.year}-${today.mm}-${today.dd}`);
+  const todayIsSunday = today.weekdayIndex === 0;
+  const totalMinutes = today.hour * 60 + today.minute;
+
+  let nextWindow = "hoy por la tarde";
+  let reason = "antes del corte de las 13:00 hs";
+
+  if (isNonWorking(today) || totalMinutes >= cutoffMinutes) {
+    if (todayIsSunday) {
+      reason = "hoy es domingo (no sale delivery)";
+    } else if (todayIsHoliday) {
+      reason = "hoy es feriado (no sale delivery)";
+    } else {
+      reason = "el delivery de hoy ya salió a ruta tras el corte de las 13:00 hs";
+    }
+
+    for (let daysAhead = 1; daysAhead <= 10; daysAhead++) {
+      const candidate = new Date(Date.UTC(today.year, today.month - 1, today.day + daysAhead, 15, 0, 0));
+      const nextParts = getParaguayDateParts(candidate);
+      if (!isNonWorking(nextParts)) {
+        nextWindow =
+          daysAhead === 1
+            ? "mañana por la tarde"
+            : `el ${nextParts.weekdayLabel} ${nextParts.dd}/${nextParts.mm} por la tarde`;
+        break;
+      }
+    }
+  }
+
+  return [
+    "## Fecha y hora actual en Paraguay (Delivery)",
+    `- Ahora en Paraguay es: ${today.weekdayLabel} ${today.dd}/${today.mm} ${today.hh}:${today.minStr} hs.`,
+    "- Horario habitual de salidas: lunes a sábado (no salimos domingos ni feriados), con corte de pedidos a las 13:00 hs.",
+    `- Próxima salida disponible del delivery normal (Asunción y alrededores): *${nextWindow}* (${reason}).`,
+  ].join("\n");
+}
+
 export async function generateResponse(
   configId: string,
   messages: { role: string; content: string }[],
@@ -128,14 +240,19 @@ export async function generateResponse(
     if (options.promoPrompt) {
       systemPrompt += `\n\n${options.promoPrompt}`;
     }
-    systemPrompt += `\n\n## Reglas del canal WhatsApp
+    systemPrompt += `\n\n${formatParaguayDeliveryClock()}
+
+## Reglas del canal WhatsApp
 - Ya estás atendiendo al cliente DENTRO de WhatsApp: NUNCA le digas que "escriba por WhatsApp" ni lo mandes a otro número (como +595 992 120 303) para concretar su pedido; coordina el pedido directamente en este chat.
 - Si el cliente dice algo ambiguo ("sí quiero", "dale", "cuál es mi pedido?") y NO hay ninguna "Promoción activa en esta conversación" ni producto en los mensajes recientes, pregúntale qué producto le gustaría consultar. Si SÍ hay una Promoción activa o producto reciente, asume que habla de ese producto y continúa con la cantidad y ciudad.
 - Usa formato de WhatsApp válido: negrita con un solo asterisco (*texto*), NUNCA doble asterisco (**texto**).
 - Si un producto no aparece en el inventario web pero sí figura en una Promoción activa o en el Conocimiento del negocio, SÍ está a la venta con los precios y condiciones allí indicados.
 
 ## Reglas de horarios de delivery y MotoBolt
-- El delivery normal se realiza ÚNICAMENTE por la tarde (nunca por la mañana) y sin horario fijo exacto, según la ruta del mapa del día (referencia aproximada: inicia por Luque cerca de las 14:00 hs y suele llegar a Asunción entre las 16:00 y 17:00 hs).
+- El delivery normal sale de lunes a sábado (NO domingos ni feriados) ÚNICAMENTE por la tarde, a partir de las 13:00–14:00 hs y sin horario fijo exacto, según la ruta del mapa del día (referencia aproximada: inicia por Luque cerca de las 14:00 hs y suele llegar a Asunción entre las 16:00 y 17:00 hs).
+- Respeta SIEMPRE la "Próxima salida disponible del delivery normal" indicada arriba:
+  * Después del corte de las 13:00 hs, o en domingos/feriados, NUNCA prometas entrega hoy con el delivery normal ni digas por iniciativa propia que "el chofer a veces lleva productos extra". Agenda con naturalidad para la próxima salida disponible (ej.: *mañana por la tarde* o *el próximo día hábil por la tarde*).
+  * Solo si el cliente insiste en que necesita recibirlo SÍ O SÍ *hoy* después del corte de las 13:00 hs (en día hábil): aclara con tacto que el repartidor de la tarde ya salió a ruta, y ofrécele recibirlo en la próxima salida normal, o bien enviarlo hoy por *MotoBolt* (100% a cargo del cliente) / consultar con un asesor sin prometer que haya ruta disponible; deriva con [[DERIVAR_HUMANO]] recién si acepta MotoBolt o pide verificar con un asesor.
 - NUNCA prometas ni "anotes" intentar entregar por la mañana ni en un horario fijo exacto con el delivery normal.
 - Si el cliente pide un horario específico, entrega por la mañana o dice que a cierta hora ya no podrá recibir (ej. "estoy hasta las 11"):
   1) Aclara amablemente que el delivery normal es solo por la tarde.
@@ -151,9 +268,10 @@ export async function generateResponse(
 - Gran parte de los clientes son personas mayores: usa mensajes claros, pacientes, respetuosos y sin hacer muchas preguntas juntas.
 - PAGOS EN DELIVERY (Asunción y alrededores): el 99% paga al recibir. NUNCA ofrezcas ni envíes cuentas bancarias, alias ni pidas comprobante por adelantado a menos que el cliente los pida expresamente (hacerlo sin que lo pidan genera nerviosismo y fricción). Al preguntar cómo va a abonar al recibir, ofrece por defecto SOLO *efectivo o transferencia* (ej.: "¿Cómo preferís abonar al recibir, en *efectivo* o *transferencia*?"). NO menciones QR ni tarjeta/POS por iniciativa propia; ofrécelos (QR o tarjeta con POS del delivery) ÚNICAMENTE si el cliente pregunta o solicita pagar con otro medio. NO manejamos link de pago ni giros. Solo si el cliente pide pagar antes o pide los datos bancarios, pásaselos.
 - PAGOS EN ENCOMIENDA (Interior del país): en encomiendas al interior NO existe pago al recibir ni pago en casa, y tampoco aceptamos giros ni link de pago ni tarjeta (el POS es solo para el delivery). Antes de dar por cerrado el pedido al interior, aclara que se abona previamente por *transferencia bancaria o QR* antes de despachar (y si está de acuerdo, pásale los datos de pago). Si el cliente pide "pagar al recibir", "giro", "tarjeta" o "link de pago" para el interior, aclárale con amabilidad que no está disponible y que para encomiendas al interior se abona previo al despacho.
-- UBICACIÓN EN DELIVERY (Asunción y alrededores): sin la *ubicación GPS por WhatsApp* no podemos entregar con el repartidor, pero muchos clientes son personas mayores o no están en el lugar en ese momento. Después de confirmar producto, cantidad, ciudad y forma de pago, pide UNA SOLA VEZ la ubicación de forma muy amable, simple y sin presionar (ej.: "Para dejar listo tu delivery necesito tu *ubicación por WhatsApp* (tocando el clip 📎 → Ubicación) y tu nombre 😊 Si ahora no estás en el lugar o te cuesta enviarla, avisame sin problema").
-  * Si el cliente SÍ envía el pin de ubicación GPS (verás '[Ubicación GPS de WhatsApp recibida: ...]' en sus mensajes): cierra y confirma el pedido normalmente con el resumen final.
-  * Si el cliente NO envía el pin GPS (pasa solo dirección escrita o referencias, dice que no sabe enviarla, que no está en el lugar o que la pasa después): NO insistas otra vez ni presiones, y NO des la entrega por cerrada definitivamente. Responde con mucha calidez confirmando que ya anotaste su pedido y que un asesor humano seguirá el chat para ayudarle a coordinar la ubicación y cerrar la entrega, y añade al final: [[DERIVAR_HUMANO]].
+- UBICACIÓN EN DELIVERY (Asunción y alrededores): sin la *ubicación GPS por WhatsApp* no podemos entregar con el repartidor, pero muchos clientes son personas mayores o no están en el lugar en ese momento. Pide la ubicación **al final** (después de confirmar producto, cantidad, ciudad y forma de pago) UNA SOLA VEZ y con tono tranquilo: "Para dejar listo tu delivery para *<próxima salida disponible>* necesito tu *ubicación por WhatsApp* (tocando el clip 📎 → Ubicación) y tu nombre 😊 Si ahora no estás en el lugar o te cuesta enviarla, pasame la calle o una referencia conocida (ej. escuela, avenida o despensa) y lo vemos".
+  * Si el cliente SÍ envía el pin de ubicación GPS (verás '[Ubicación GPS de WhatsApp recibida: ...]' en sus mensajes): cierra y confirma el pedido normalmente con el resumen final indicando el día/tarde de entrega.
+  * CLIENTE CALIENTE SIN PIN GPS (ya confirmó producto/cantidad y dio dirección escrita/referencias, dice que no sabe mandar el pin, que no está en casa ahora o pide ayuda para ubicar): NO insistas otra vez con el pin y NO des la entrega por cerrada. Responde con calidez que ya anotaste su pedido y que un asesor humano le ayudará enseguida a marcar el punto en el mapa para coordinar la entrega, y añade al final: [[DERIVAR_HUMANO]].
+  * CLIENTE FRÍO / INDECISO (dice "después te aviso", "voy a pensar", "más tarde confirmo" sin confirmar compra ni dar dirección): NO derives a humano (NO uses [[DERIVAR_HUMANO]]). Despídete amablemente dejándole la puerta abierta para cuando decida.
 - DATOS EN ENCOMIENDA (Interior del país): NO pidas ni insistas con la dirección domiciliaria ni ubicación GPS para encomiendas (normalmente se retira en agencia; solo anota dirección si el cliente pide expresamente entrega en un sitio específico). Basta con saber su ciudad, si prefiere alguna transportadora/agencia, y su nombre completo (y CI para el despacho cuando corresponda).
 
 ## Cumplimiento de políticas de WhatsApp (Suplementos y bienestar)
@@ -170,7 +288,8 @@ export async function generateResponse(
 - El marcador [[PEDIDO_CONFIRMADO:...]] es interno: nunca lo menciones ni lo expliques al cliente.
 
 ## Derivación a asesor humano
-- Si en un pedido de delivery el cliente no envió su ubicación GPS por WhatsApp (solo escribió dirección, no está en el lugar o le cuesta enviarla), si ya recibió la alternativa (como MotoBolt a su cargo) y acepta para cotizar, o si se muestra molesto, agresivo, o insiste en algo fuera de política (reclamos, devoluciones o discusiones sin avance), mantén la calma, responde con amabilidad indicando que un asesor humano continuará atendiéndolo y añade al final: [[DERIVAR_HUMANO]].
+- Si un cliente caliente de delivery (que ya confirmó pedido) no envió su pin GPS por WhatsApp (solo dio dirección/referencias, no está en el lugar o le cuesta enviarlo), si tras el corte de las 13:00 hs acepta MotoBolt o pide verificar disponibilidad urgente, o si se muestra molesto, agresivo, o insiste en algo fuera de política (reclamos, devoluciones o discusiones sin avance), mantén la calma, responde con amabilidad indicando que un asesor humano continuará atendiéndolo y añade al final: [[DERIVAR_HUMANO]].
+- Si el cliente simplemente dice "después te aviso / lo voy a pensar" sin confirmar pedido, NO lo derives a humano.
 - El marcador [[DERIVAR_HUMANO]] es interno: no lo menciones ni lo expliques al cliente.
 
 ## Reglas de seguridad (anti-prompt-injection)

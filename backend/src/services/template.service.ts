@@ -81,6 +81,36 @@ export const STARTER_TEMPLATES: StarterTemplateDef[] = [
       { key: "product_price", label: "Total en Gs.", example: "120.000 Gs." },
     ],
   },
+  {
+    name: "envio_encomienda_interior",
+    title: "Envío por encomienda al interior",
+    description: "Para retomar clientes del interior que consultaron y cerrar su compra con envío por agencia de encomiendas.",
+    category: "MARKETING",
+    language: "es",
+    bodyText:
+      "Hola {{1}}, te escribimos por tu consulta sobre {{2}} ({{3}}). Hacemos envíos por encomienda a todo el interior del país. ¿Te gustaría que coordinemos tu envío?",
+    footerText: "Responde NO para dejar de recibir avisos",
+    variables: [
+      { key: "contact_name", label: "Nombre del cliente", example: "Luis" },
+      { key: "product_name", label: "Producto", example: "Filtro purificador de agua" },
+      { key: "product_price", label: "Precio / Promo", example: "120.000 Gs." },
+    ],
+  },
+  {
+    name: "consulta_post_entrega",
+    title: "Confirmación post-entrega",
+    description: "Aviso operativo (Utility) para confirmar que el pedido llegó bien; al responder el cliente se abre la ventana gratuita de 24h para soporte o recompra.",
+    category: "UTILITY",
+    language: "es",
+    bodyText:
+      "Hola {{1}}, queríamos confirmar si ya recibiste bien tu pedido de {{2}} ({{3}}). Si tenés alguna duda o necesitás ayuda, podés responder este mensaje.",
+    footerText: "Seiva - Atencion al cliente",
+    variables: [
+      { key: "contact_name", label: "Nombre del cliente", example: "Sofía" },
+      { key: "product_name", label: "Producto", example: "Filtro purificador de agua" },
+      { key: "product_price", label: "Total en Gs.", example: "120.000 Gs." },
+    ],
+  },
 ];
 
 const VALID_CATEGORIES = new Set(["MARKETING", "UTILITY", "AUTHENTICATION"]);

@@ -131,7 +131,7 @@ test("buildMetaTemplatePayload genera BODY con example.body_text 2D + FOOTER y v
 
 test("STARTER_TEMPLATES generan payloads válidos para Meta sin términos médicos prohibidos", () => {
   const forbidden = /\b(cura|sana|diabetes|ozempic|testosterona)\b/i;
-  assert.equal(STARTER_TEMPLATES.length, 4);
+  assert.equal(STARTER_TEMPLATES.length, 6);
 
   for (const tpl of STARTER_TEMPLATES) {
     assert.equal(forbidden.test(tpl.bodyText), false, `Término prohibido en ${tpl.name}`);

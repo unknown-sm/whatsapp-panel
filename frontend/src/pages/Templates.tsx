@@ -206,7 +206,7 @@ export default function Templates() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => setShowStarterModal(true)}>
-            <Sparkles size={14} />Pack inicial ({starterPack.length || 4})
+            <Sparkles size={14} />Pack inicial ({starterPack.length || 6})
           </Button>
           <Button variant="outline" size="sm" onClick={handleSync} disabled={syncing}>
             {syncing ? <Loader2 className="animate-spin" size={14} /> : <RefreshCw size={14} />}
@@ -305,7 +305,7 @@ export default function Templates() {
             Cargá el pack inicial listo con producto y precio, creá uno propio o sincronizá desde Meta.
           </p>
           <Button size="sm" onClick={() => setShowStarterModal(true)}>
-            <Sparkles size={14} />Ver Pack inicial ({starterPack.length || 4})
+            <Sparkles size={14} />Ver Pack inicial ({starterPack.length || 6})
           </Button>
         </div>
       ) : (

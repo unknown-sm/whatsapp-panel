@@ -38,6 +38,7 @@ import { runPendingWebhookEvents } from "./services/webhook-event.service";
 import { recoverUnansweredConversations } from "./services/whatsapp.service";
 import { checkFollowUps } from "./services/followup.service";
 import * as reportsService from "./services/reports.service";
+import { checkWeeklySalesLearningDigest } from "./services/sales-learning.service";
 import { checkScheduledBroadcasts } from "./services/broadcast.service";
 import { seedPlaybooks } from "./services/playbook.service";
 import { seedRoutingRules } from "./services/routing.service";
@@ -578,6 +579,11 @@ const reportsInterval = setInterval(async () => {
     } catch (err) {
       console.error("Report cron error:", err);
     }
+  }
+  try {
+    await checkWeeklySalesLearningDigest(now);
+  } catch (err) {
+    console.error("[SALES_LEARNING] Weekly digest error:", err);
   }
 }, 5 * 60 * 1000);
 

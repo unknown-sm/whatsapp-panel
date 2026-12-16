@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import * as labService from "../services/lab.service";
+import * as salesLearningService from "../services/sales-learning.service";
 import prisma from "../lib/prisma";
 
 export async function getPersonas(req: Request, res: Response) {
@@ -55,6 +56,85 @@ export async function applySuggestion(req: Request, res: Response) {
   try {
     const { caseId, hallazgoIndex, botId } = req.body;
     const result = await labService.applySuggestionToKB(caseId, hallazgoIndex, botId);
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+function getOrgId(req: Request): string {
+  const orgId = (req as any).user?.orgId;
+  if (!orgId) throw new Error("Usuario sin organizacion");
+  return orgId;
+}
+
+export async function getSalesLearningReports(req: Request, res: Response) {
+  try {
+    const reports = await salesLearningService.getSalesLearningReports(getOrgId(req));
+    res.json({ reports });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+export async function analyzeSalesLearning(req: Request, res: Response) {
+  try {
+    const { days, niche, includeAbandoned } = req.body || {};
+    const report = await salesLearningService.runSalesLearningAnalysis(getOrgId(req), {
+      days,
+      niche,
+      includeAbandoned,
+    });
+    res.json({ report });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+export async function applySalesLearningSuggestion(req: Request, res: Response) {
+  try {
+    const { reportId, suggestionId } = req.body || {};
+    if (!reportId || !suggestionId) {
+      return res.status(400).json({ error: "reportId y suggestionId son requeridos" });
+    }
+    const result = await salesLearningService.applySalesLearningSuggestion(
+      getOrgId(req),
+      String(reportId),
+      String(suggestionId),
+    );
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+export async function dismissSalesLearningSuggestion(req: Request, res: Response) {
+  try {
+    const { reportId, suggestionId } = req.body || {};
+    if (!reportId || !suggestionId) {
+      return res.status(400).json({ error: "reportId y suggestionId son requeridos" });
+    }
+    const result = await salesLearningService.dismissSalesLearningSuggestion(
+      getOrgId(req),
+      String(reportId),
+      String(suggestionId),
+    );
+    res.json({ success: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+export async function sendSalesLearningDigest(req: Request, res: Response) {
+  try {
+    const days = Number(req.body?.days) || 7;
+    const result = await salesLearningService.sendSalesLearningDigestNow(getOrgId(req), days);
+    if (!result.telegram.ok) {
+      return res.status(400).json({
+        error: result.telegram.errors[0] || "No se pudo enviar por Telegram",
+        ...result,
+      });
+    }
     res.json({ success: true, ...result });
   } catch (err: any) {
     res.status(400).json({ error: err.message });

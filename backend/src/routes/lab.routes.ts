@@ -12,4 +12,10 @@ router.get("/runs/:id", labController.getRun);
 router.post("/runs", labController.createRun);
 router.post("/suggestions/apply", labController.applySuggestion);
 
+router.get("/learning/reports", labController.getSalesLearningReports);
+router.post("/learning/analyze", labController.analyzeSalesLearning);
+router.post("/learning/suggestions/apply", labController.applySalesLearningSuggestion);
+router.post("/learning/suggestions/dismiss", labController.dismissSalesLearningSuggestion);
+router.post("/learning/send-digest", labController.sendSalesLearningDigest);
+
 export default router;

@@ -192,6 +192,46 @@ export function buildTelegramBotFailureMessage(params: {
   };
 }
 
+export function buildTelegramWeeklyLearningMessage(params: {
+  days: number;
+  wonCount: number;
+  lostCount: number;
+  abandonedCount: number;
+  topLossReasons: { reason: string; percentage: number }[];
+  pendingSuggestions: number;
+  summary: string;
+  appUrl: string;
+}): { html: string; buttons?: TelegramInlineButton[][] } {
+  const lines = [
+    `📊 <b>RESUMEN DE VENTAS (últimos ${params.days} días)</b>`,
+    `✅ Ganadas: <b>${params.wonCount}</b> · ❌ Perdidas: <b>${params.lostCount}</b> · ⏳ Abandonadas: <b>${params.abandonedCount}</b>`,
+  ];
+
+  if (params.topLossReasons.length > 0) {
+    lines.push("", "<b>Principales motivos de pérdida:</b>");
+    for (const item of params.topLossReasons.slice(0, 3)) {
+      lines.push(`• ${escapeTelegramHtml(truncateText(item.reason, 90))} (${Math.round(item.percentage)}%)`);
+    }
+  }
+
+  if (params.summary?.trim()) {
+    lines.push("", escapeTelegramHtml(truncateText(params.summary, 240)));
+  }
+
+  lines.push(
+    "",
+    `✨ <b>${params.pendingSuggestions} mejoras sugeridas</b> listas para revisar y aplicar en 1 clic.`,
+  );
+
+  const cleanAppUrl = (params.appUrl || resolveAppUrl()).replace(/\/+$/, "");
+  const labUrl = `${cleanAppUrl}/lab?tab=learning`;
+  const buttons = isPublicHttpUrl(labUrl)
+    ? [[{ text: "🧪 Revisar en Laboratorio IA", url: labUrl }]]
+    : undefined;
+
+  return { html: lines.join("\n"), buttons };
+}
+
 async function readStoredConfig(orgId: string): Promise<TelegramStoredConfig | null> {
   const row = await prisma.setting.findUnique({ where: { key: settingKey(orgId) } });
   if (!row?.value) return null;
@@ -537,4 +577,33 @@ export async function sendTelegramTest(
 
   const { sent, errors } = await broadcastToChats(botToken, chatIds, html, buttons);
   return { ok: sent > 0, sent, errors };
+}
+
+export async function notifyTelegramWeeklyLearning(
+  orgId: string,
+  params: {
+    days: number;
+    wonCount: number;
+    lostCount: number;
+    abandonedCount: number;
+    topLossReasons: { reason: string; percentage: number }[];
+    pendingSuggestions: number;
+    summary: string;
+    appUrl?: string;
+  },
+): Promise<{ ok: boolean; sent: number; errors: string[] }> {
+  try {
+    const cfg = await getRawTelegramConfig(orgId);
+    if (!cfg.enabled || !cfg.botToken || cfg.chatIds.length === 0) {
+      return { ok: false, sent: 0, errors: ["Telegram no configurado o desactivado"] };
+    }
+    const payload = buildTelegramWeeklyLearningMessage({
+      ...params,
+      appUrl: params.appUrl || resolveAppUrl(),
+    });
+    const { sent, errors } = await broadcastToChats(cfg.botToken, cfg.chatIds, payload.html, payload.buttons);
+    return { ok: sent > 0, sent, errors };
+  } catch (err) {
+    return { ok: false, sent: 0, errors: [(err as Error).message] };
+  }
 }

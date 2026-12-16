@@ -15,6 +15,10 @@ export class MessageBatcher<T> {
     private readonly flush: (key: string, items: T[]) => Promise<void>,
   ) {}
 
+  hasPending(key: string): boolean {
+    return this.batches.has(key);
+  }
+
   push(key: string, item: T): void {
     const pending = this.batches.get(key);
     if (pending) {

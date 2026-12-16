@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildTelegramBotFailureMessage,
   buildTelegramEscalationMessage,
   buildTelegramOrderMessage,
   detectTelegramChats,
@@ -9,6 +10,8 @@ import {
   parseChatIds,
   sendTelegramHtml,
 } from "../src/services/telegram.service";
+import { buildOpenRouterChatPayload, isOpenRouterReasoningModel } from "../src/services/ai.service";
+import { MessageBatcher } from "../src/services/message-batcher.service";
 
 describe("telegram.service", () => {
   it("normaliza chatIds validos (incluidos grupos negativos) y oculta el token", () => {
@@ -105,5 +108,45 @@ describe("telegram.service", () => {
     assert.equal(sentBody.chat_id, "111222");
     assert.equal(sentBody.parse_mode, "HTML");
     assert.equal(sentBody.reply_markup.inline_keyboard[0][0].url, "https://crm.seiva.com.py/conversations?chat=1");
+  });
+
+  it("construye alerta BOT SIN RESPUESTA con tiempo, motivo y deep-link", () => {
+    const msg = buildTelegramBotFailureMessage({
+      contactName: "Carlos",
+      contactPhone: "+595 981 000 111",
+      lastUserMessage: "de capiatá",
+      waitingMinutes: 4,
+      reason: "OpenRouter timeout",
+      conversationId: "conv-err-1",
+      appUrl: "https://crm.seiva.com.py",
+    });
+
+    assert.match(msg.html, /BOT SIN RESPUESTA/);
+    assert.match(msg.html, /~4 min/);
+    assert.match(msg.html, /OpenRouter timeout/);
+    assert.equal(msg.buttons[0][0].url, "https://crm.seiva.com.py/conversations?chat=conv-err-1");
+  });
+
+  it("configura reasoning controlado en modelos DeepSeek V4.1 y MiMo V2.6 sin afectar modelos estandar", () => {
+    assert.equal(isOpenRouterReasoningModel("deepseek/deepseek-v4.1-flash-1017"), true);
+    assert.equal(isOpenRouterReasoningModel("xiaomi/mimo-v2.6-flash"), true);
+    assert.equal(isOpenRouterReasoningModel("openai/gpt-4o-mini"), false);
+
+    const reasoningPayload: any = buildOpenRouterChatPayload("deepseek/deepseek-v4.1-flash-1017", [{ role: "user", content: "hola" }], 512);
+    assert.equal(reasoningPayload.max_tokens, 1500);
+    assert.deepEqual(reasoningPayload.reasoning, { effort: "low", exclude: true });
+
+    const fallbackPayload: any = buildOpenRouterChatPayload("xiaomi/mimo-v2.6-flash", [{ role: "user", content: "hola" }], 120, true);
+    assert.deepEqual(fallbackPayload.reasoning, { effort: "none", exclude: true });
+    assert.equal(fallbackPayload.max_tokens, 120);
+
+    const standardPayload: any = buildOpenRouterChatPayload("openai/gpt-4o-mini", [{ role: "user", content: "hola" }], 512);
+    assert.equal(standardPayload.reasoning, undefined);
+    assert.equal(standardPayload.max_tokens, 512);
+
+    const batcher = new MessageBatcher<string>(5000, async () => {});
+    assert.equal(batcher.hasPending("c1"), false);
+    batcher.push("c1", "hola");
+    assert.equal(batcher.hasPending("c1"), true);
   });
 });

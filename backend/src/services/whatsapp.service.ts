@@ -20,7 +20,7 @@ import { findMatchingPromoForBot, formatActivePromoPrompt } from "./promo.servic
 import { prepareBotResponse } from "./bot-response.service";
 import { MessageBatcher } from "./message-batcher.service";
 import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
-import { notifyTelegramEscalation, notifyTelegramOrder, resolveAppUrl } from "./telegram.service";
+import { notifyTelegramBotFailure, notifyTelegramEscalation, notifyTelegramOrder, resolveAppUrl } from "./telegram.service";
 
 async function ensureContactTag(contactId: string, name: string, color: string) {
   const tag = await prisma.tag.upsert({
@@ -37,6 +37,9 @@ async function ensureContactTag(contactId: string, name: string, color: string) 
 
 const engine = resolveEngine();
 
+const lastBotErrorByConv = new Map<string, { message: string; at: number }>();
+const watchdogTracker = new Map<string, { attempts: number; alerted: boolean; lastAt: number }>();
+
 const botMessageBatcher = new MessageBatcher<{ text: string; inboundMessageId?: string }>(
   6000,
   async (conversationId, batch) => {
@@ -46,11 +49,20 @@ const botMessageBatcher = new MessageBatcher<{ text: string; inboundMessageId?: 
     if (!conversation?.botId || conversation.status !== "active" || conversation.humanTakeover) return;
     if (await isBlacklisted(conversation.contactId)) return;
     const userMessage = batch.map((item) => item.text).filter(Boolean).join("\n");
-    await processBotFlowHumanized(
-      conversation,
-      userMessage,
-      batch[batch.length - 1]?.inboundMessageId,
-    );
+    try {
+      await processBotFlowHumanized(
+        conversation,
+        userMessage,
+        batch[batch.length - 1]?.inboundMessageId,
+      );
+      lastBotErrorByConv.delete(conversationId);
+    } catch (err: any) {
+      lastBotErrorByConv.set(conversationId, {
+        message: String(err?.message || err || "Error ejecutando IA"),
+        at: Date.now(),
+      });
+      throw err;
+    }
   },
 );
 
@@ -854,4 +866,117 @@ async function processBotFlow(conversation: any, userMessage: string) {
       currentStepId: bot.flowSteps[nextIndex]?.id || null,
     },
   });
+}
+
+const WATCHDOG_TRACK_TTL_MS = 60 * 60_000;
+
+/** Reintenta responder mensajes entrantes que quedaron sin respuesta (reinicio/deploy o fallo IA) y alerta por Telegram. */
+export async function recoverUnansweredConversations(options?: {
+  now?: Date;
+  minAgeMs?: number;
+  maxAgeMs?: number;
+}): Promise<{ checked: number; retried: number; alerted: number }> {
+  const nowMs = (options?.now || new Date()).getTime();
+  const minAgeMs = options?.minAgeMs ?? 45_000;
+  const maxAgeMs = options?.maxAgeMs ?? 30 * 60_000;
+
+  for (const [k, v] of watchdogTracker.entries()) {
+    if (nowMs - v.lastAt > WATCHDOG_TRACK_TTL_MS) watchdogTracker.delete(k);
+  }
+  for (const [k, v] of lastBotErrorByConv.entries()) {
+    if (nowMs - v.at > WATCHDOG_TRACK_TTL_MS) lastBotErrorByConv.delete(k);
+  }
+
+  const candidates = await prisma.conversation.findMany({
+    where: {
+      status: "active",
+      humanTakeover: false,
+      botId: { not: null },
+      updatedAt: {
+        gte: new Date(nowMs - maxAgeMs),
+        lte: new Date(nowMs - minAgeMs),
+      },
+    },
+    include: {
+      contact: true,
+      messages: { orderBy: { timestamp: "desc" }, take: 1 },
+    },
+    orderBy: { updatedAt: "asc" },
+    take: 25,
+  });
+
+  let checked = 0;
+  let retried = 0;
+  let alerted = 0;
+
+  for (const conv of candidates) {
+    const lastMsg = conv.messages[0];
+    if (!lastMsg || lastMsg.direction !== "inbound") continue;
+
+    const ageMs = nowMs - lastMsg.timestamp.getTime();
+    if (ageMs < minAgeMs || ageMs > maxAgeMs) continue;
+    if (botMessageBatcher.hasPending(conv.id)) continue;
+    if (await isBlacklisted(conv.contactId)) continue;
+
+    checked += 1;
+    const state = watchdogTracker.get(lastMsg.id) || { attempts: 0, alerted: false, lastAt: nowMs };
+
+    if (state.attempts < 2) {
+      state.attempts += 1;
+      state.lastAt = nowMs;
+      watchdogTracker.set(lastMsg.id, state);
+      retried += 1;
+
+      try {
+        await processBotFlowHumanized(
+          conv,
+          formatInboundContentForAI(lastMsg.content, lastMsg.transcription || undefined),
+          lastMsg.externalId || lastMsg.id,
+        );
+        lastBotErrorByConv.delete(conv.id);
+      } catch (err: any) {
+        lastBotErrorByConv.set(conv.id, {
+          message: String(err?.message || err || "Error ejecutando IA"),
+          at: Date.now(),
+        });
+      }
+
+      const replied = await prisma.message.findFirst({
+        where: {
+          conversationId: conv.id,
+          direction: "outbound",
+          timestamp: { gte: lastMsg.timestamp },
+        },
+        select: { id: true },
+      });
+      if (replied) {
+        watchdogTracker.delete(lastMsg.id);
+        continue;
+      }
+    }
+
+    if (state.attempts >= 2 && !state.alerted) {
+      state.alerted = true;
+      state.lastAt = nowMs;
+      watchdogTracker.set(lastMsg.id, state);
+      alerted += 1;
+
+      const waitingMinutes = Math.max(1, Math.round((nowMs - lastMsg.timestamp.getTime()) / 60000));
+      const reason =
+        lastBotErrorByConv.get(conv.id)?.message ||
+        "El bot no respondió tras 2 reintentos automáticos (posible error de IA o rechazo de Meta)";
+
+      await notifyTelegramBotFailure(conv.orgId || "", {
+        contactName: conv.contact.name,
+        contactPhone: conv.contact.phone,
+        lastUserMessage: lastMsg.content,
+        waitingMinutes,
+        reason,
+        conversationId: conv.id,
+        appUrl: resolveAppUrl(),
+      });
+    }
+  }
+
+  return { checked, retried, alerted };
 }

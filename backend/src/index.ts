@@ -35,6 +35,7 @@ import tagRoutes from "./routes/tag.routes";
 import telegramRoutes from "./routes/telegram.routes";
 import webhookEventRoutes from "./routes/webhook-event.routes";
 import { runPendingWebhookEvents } from "./services/webhook-event.service";
+import { recoverUnansweredConversations } from "./services/whatsapp.service";
 import { checkFollowUps } from "./services/followup.service";
 import * as reportsService from "./services/reports.service";
 import { checkScheduledBroadcasts } from "./services/broadcast.service";
@@ -542,6 +543,25 @@ async function runWebhookWorker() {
 const webhookInterval = setInterval(runWebhookWorker, 10 * 1000);
 runWebhookWorker();
 
+// Watchdog de mensajes sin respuesta (auto-reintenta tras deploy/error y alerta por Telegram)
+let watchdogRunning = false;
+async function runUnansweredWatchdog() {
+  if (watchdogRunning) return;
+  watchdogRunning = true;
+  try {
+    const res = await recoverUnansweredConversations();
+    if (res.retried > 0 || res.alerted > 0) {
+      console.log(`[WATCHDOG] Revisadas: ${res.checked}, reintentadas: ${res.retried}, alertas: ${res.alerted}`);
+    }
+  } catch (err) {
+    console.error("[WATCHDOG] Error:", err);
+  } finally {
+    watchdogRunning = false;
+  }
+}
+const watchdogInterval = setInterval(runUnansweredWatchdog, 60 * 1000);
+const initialWatchdogTimer = setTimeout(runUnansweredWatchdog, 15 * 1000);
+
 // Follow-up cron job (every 5 minutes)
 const followUpInterval = setInterval(checkFollowUps, 5 * 60 * 1000);
 
@@ -564,6 +584,8 @@ const reportsInterval = setInterval(async () => {
 function gracefulShutdown(signal: string) {
   console.log(`[SHUTDOWN] Señal ${signal} recibida. Cerrando recursos ordenadamente...`);
   clearInterval(webhookInterval);
+  clearInterval(watchdogInterval);
+  clearTimeout(initialWatchdogTimer);
   clearInterval(followUpInterval);
   clearInterval(broadcastInterval);
   clearInterval(reportsInterval);

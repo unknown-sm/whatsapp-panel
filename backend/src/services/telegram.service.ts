@@ -164,6 +164,34 @@ export function buildTelegramOrderMessage(params: {
   };
 }
 
+export function buildTelegramBotFailureMessage(params: {
+  contactName?: string | null;
+  contactPhone: string;
+  lastUserMessage?: string;
+  waitingMinutes: number;
+  reason: string;
+  conversationId: string;
+  appUrl: string;
+}): { html: string; buttons: TelegramInlineButton[][] } {
+  const digits = (params.contactPhone || "").replace(/\D/g, "");
+  const displayName = escapeTelegramHtml(params.contactName?.trim() || params.contactPhone || "Cliente");
+  const lines = [
+    "⚠️ <b>BOT SIN RESPUESTA</b>",
+    `👤 <b>${displayName}</b>${digits ? ` (<code>+${digits}</code>)` : ""}`,
+    `⏱️ <b>Esperando:</b> ~${Math.max(1, Math.round(params.waitingMinutes))} min`,
+  ];
+
+  if (params.lastUserMessage?.trim()) {
+    lines.push(`💬 <b>Último mensaje:</b> ${escapeTelegramHtml(truncateText(params.lastUserMessage, 220))}`);
+  }
+  lines.push(`❗ <b>Motivo:</b> ${escapeTelegramHtml(truncateText(params.reason, 220))}`);
+
+  return {
+    html: lines.join("\n"),
+    buttons: buildActionButtons(params.conversationId, digits, params.appUrl),
+  };
+}
+
 async function readStoredConfig(orgId: string): Promise<TelegramStoredConfig | null> {
   const row = await prisma.setting.findUnique({ where: { key: settingKey(orgId) } });
   if (!row?.value) return null;
@@ -452,6 +480,35 @@ export async function notifyTelegramOrder(
     }
   } catch (err) {
     console.warn("[TELEGRAM] Error enviando alerta de pedido:", (err as Error).message);
+  }
+}
+
+export async function notifyTelegramBotFailure(
+  orgId: string,
+  params: {
+    contactName?: string | null;
+    contactPhone: string;
+    lastUserMessage?: string;
+    waitingMinutes: number;
+    reason: string;
+    conversationId: string;
+    appUrl?: string;
+  },
+): Promise<void> {
+  try {
+    const cfg = await getRawTelegramConfig(orgId);
+    if (!cfg.enabled || !cfg.botToken || cfg.chatIds.length === 0) return;
+
+    const payload = buildTelegramBotFailureMessage({
+      ...params,
+      appUrl: params.appUrl || resolveAppUrl(),
+    });
+    const { errors } = await broadcastToChats(cfg.botToken, cfg.chatIds, payload.html, payload.buttons);
+    if (errors.length > 0) {
+      console.warn("[TELEGRAM] Fallo parcial enviando alerta de bot sin respuesta:", errors.join("; "));
+    }
+  } catch (err) {
+    console.warn("[TELEGRAM] Error enviando alerta de bot sin respuesta:", (err as Error).message);
   }
 }
 

@@ -11,6 +11,29 @@ const DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1";
 const OPENCODE_BASE_URL = "https://api.opencode.ai/v1";
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
+const OPENROUTER_REASONING_MODEL_RE = /\b(v4\.1|mimo-v2\.6|reasoner|deepseek-r1|r1|o1|o3|o4-mini|thinking|qwen3)\b/i;
+
+export function isOpenRouterReasoningModel(model: string): boolean {
+  return OPENROUTER_REASONING_MODEL_RE.test(model || "");
+}
+
+export function buildOpenRouterChatPayload(
+  model: string,
+  messages: any[],
+  maxTokens: number,
+  disableReasoning = false,
+) {
+  if (!isOpenRouterReasoningModel(model)) {
+    return { model, messages, max_tokens: maxTokens };
+  }
+  return {
+    model,
+    messages,
+    max_tokens: disableReasoning ? maxTokens : Math.max(maxTokens, 1500),
+    reasoning: { effort: disableReasoning ? "none" : "low", exclude: true },
+  };
+}
+
 const MASK_PREFIX = "\u2022\u2022\u2022\u2022";
 
 export function maskApiKey(key: string): string {
@@ -460,7 +483,14 @@ export async function generateResponse(
 
   // OpenRouter (OpenAI-compatible, agrega modelos de muchos proveedores)
   if (config.provider === "openrouter") {
-    const openai = new OpenAI({ apiKey: config.apiKey, baseURL: OPENROUTER_BASE_URL });
+    const openai = new OpenAI({
+      apiKey: config.apiKey,
+      baseURL: OPENROUTER_BASE_URL,
+      defaultHeaders: {
+        "HTTP-Referer": process.env.FRONTEND_URL || "https://crm.seiva.com.py",
+        "X-Title": "Seiva CRM",
+      },
+    });
     const chatMessages: any[] = safeMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
     if (!systemPrompt) {
       systemPrompt = messages.find((m) => m.role === "system")?.content || "";
@@ -468,12 +498,18 @@ export async function generateResponse(
     if (systemPrompt) {
       chatMessages.unshift({ role: "system", content: systemPrompt });
     }
-    const response = await openai.chat.completions.create({
-      model: config.model,
-      messages: chatMessages,
-      max_tokens: maxTokens,
-    });
-    return response.choices[0]?.message?.content || "";
+    const response = await openai.chat.completions.create(
+      buildOpenRouterChatPayload(config.model, chatMessages, maxTokens, false) as any,
+    );
+    let content = response.choices[0]?.message?.content?.trim() || "";
+    if (!content && isOpenRouterReasoningModel(config.model)) {
+      console.warn(`[AI] Respuesta vacia en modelo reasoning (${config.model}); reintentando sin reasoning.`);
+      const retry = await openai.chat.completions.create(
+        buildOpenRouterChatPayload(config.model, chatMessages, maxTokens, true) as any,
+      );
+      content = retry.choices[0]?.message?.content?.trim() || "";
+    }
+    return content;
   }
 
   // Custom endpoint (OpenAI-compatible)
@@ -557,12 +593,17 @@ Formato: label|confidence`;
     });
     response = res.choices[0]?.message?.content || "";
   } else if (config.provider === "openrouter") {
-    const openai = new OpenAI({ apiKey: config.apiKey, baseURL: OPENROUTER_BASE_URL });
-    const res = await openai.chat.completions.create({
-      model: config.model,
-      messages: [{ role: "user", content: prompt }],
-      max_tokens: 50,
+    const openai = new OpenAI({
+      apiKey: config.apiKey,
+      baseURL: OPENROUTER_BASE_URL,
+      defaultHeaders: {
+        "HTTP-Referer": process.env.FRONTEND_URL || "https://crm.seiva.com.py",
+        "X-Title": "Seiva CRM",
+      },
     });
+    const res = await openai.chat.completions.create(
+      buildOpenRouterChatPayload(config.model, [{ role: "user", content: prompt }], 120, true) as any,
+    );
     response = res.choices[0]?.message?.content || "";
   } else if (config.endpoint) {
     const openai = new OpenAI({ apiKey: config.apiKey, baseURL: config.endpoint });

@@ -1009,7 +1009,15 @@ function AISettings() {
   ];
 
   const modelSuggestions: Record<string, string[]> = {
-    openrouter: ["mimo-v2.6-flash", "mimo-v2.6-flash-free", "mimo-2.5-flash", "deepseek/deepseek-chat", "openai/gpt-4o-mini", "anthropic/claude-3.5-sonnet", "google/gemini-2.0-flash"],
+    openrouter: [
+      "deepseek/deepseek-v4.1-flash-1017",
+      "deepseek/deepseek-v4.1-flash-1214",
+      "xiaomi/mimo-v2.6-flash",
+      "deepseek/deepseek-chat",
+      "openai/gpt-4o-mini",
+      "google/gemini-2.0-flash",
+      "anthropic/claude-3.5-sonnet",
+    ],
     opencode: ["mimo-v2.6-flash", "mimo-v2.6-flash-free", "deepseek-v4-flash", "qwen3-coder-480b", "llama-3.1-70b"],
     deepseek: ["deepseek-chat", "deepseek-reasoner"],
     custom: ["mimo-v2.6-flash", "mimo-v2.6-flash-free", "deepseek-v4-flash", "llama-3.1-70b", "gemini-2.0-flash"],

@@ -38,6 +38,8 @@ describe("promo.service", () => {
     const text = formatActivePromoPrompt(PROMOS[0]);
     assert.match(text, /Promoción activa en esta conversación: Oregano 60 caps Delivery Gratis/);
     assert.match(text, /Delivery gratis en Asuncion y alrededores desde 1 unidad/);
+    assert.match(text, /3 x 300\.000 Gs/);
+    assert.match(text, /NUNCA sumes/);
   });
 
   it("incluye guia de nicho para suplementos y hogar", () => {

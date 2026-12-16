@@ -5,8 +5,8 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Geist"', '"Plus Jakarta Sans"', "system-ui", "-apple-system", "sans-serif"],
-        mono: ['"Geist Mono"', '"JetBrains Mono"', "monospace"],
+        sans: ['"Geist"', "ui-sans-serif", "system-ui", "-apple-system", "BlinkMacSystemFont", '"Segoe UI"', "Roboto", "sans-serif"],
+        mono: ['"Geist Mono"', '"JetBrains Mono"', "ui-monospace", "SFMono-Regular", "monospace"],
       },
       letterSpacing: {
         tight: "-0.01em",
@@ -54,12 +54,14 @@ export default {
         /* ── Atlas neutrals ────────────────────────────── */
         atlas: {
           bg:      "var(--bg)",
+          canvas:  "var(--bg-canvas)",
           subtle:  "var(--bg-subtle)",
           panel:   "var(--bg-panel)",
           hover:   "var(--bg-hover)",
           active:  "var(--bg-active)",
           muted:   "var(--bg-muted)",
         },
+        canvas: "var(--bg-canvas)",
 
         /* ── Text scale ─────────────────────────────── */
         ink: {
@@ -70,10 +72,11 @@ export default {
           inverse: "var(--text-inverse)",
         },
 
-        /* ── Desaturated status ─────────────────────── */
+        /* ── Semantic status ────────────────────────── */
         success: "var(--success)",
         warning: "var(--warning)",
         danger:  "var(--danger)",
+        info:    "var(--info)",
 
         /* ── Chat ──────────────────────────────────── */
         chat: {

@@ -7,19 +7,17 @@ import ThemeToggle from "./ThemeToggle";
 import AgentChatPanel from "./AgentChatPanel";
 import {
   LayoutDashboard, Bot, MessageSquare, Clock, Settings, LogOut,
-  Menu, ChevronLeft, KanbanSquare, Target, Megaphone, BarChart3, FileText,
-  FlaskConical, Send, Star, ClipboardList, Globe, MessageCircle, Webhook, X, Tag,
+  KanbanSquare, Target, Megaphone, BarChart3, FileText,
+  FlaskConical, Send, Star, ClipboardList, Globe, MessageCircle, Webhook, Tag, Plus,
 } from "lucide-react";
 
 const languages: Record<string, { label: string; flag: string }> = {
   es: { label: "ES", flag: "\ud83c\uddea\ud83c\uddf8" },
   "pt-BR": { label: "PT", flag: "\ud83c\udde7\ud83c\uddf7" },
-  en: { label: "EN", flag: "🇬🇧" },
+  en: { label: "EN", flag: "\ud83c\uddec\ud83c\udde7" },
 };
 
 export default function AppLayout() {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [mobileOpen, setMobileOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const [headerLangOpen, setHeaderLangOpen] = useState(false);
   const location = useLocation();
@@ -81,54 +79,60 @@ export default function AppLayout() {
     setLangMenuOpen(false);
   };
 
+  const currentPageLabel =
+    navItems.find((i) => location.pathname === i.to || (i.to !== "/" && location.pathname.startsWith(i.to)))?.label ||
+    "Dashboard";
+
   return (
-    <div className="flex h-screen" style={{ background: "var(--bg-base)" }}>
-      {/* Sidebar */}
+    <div className="flex flex-col lg:flex-row h-screen" style={{ background: "var(--bg-canvas)" }}>
+      {/* ── Desktop Fixed Left Sidebar (256px / lg:w-64) ─── */}
       <aside
-        className={`${sidebarOpen ? "w-[252px]" : "w-[70px]"} relative hidden md:flex flex-col transition-all duration-300 ease-in-out flex-shrink-0`}
-        style={{ background: "var(--bg-subtle)", borderRight: "1px solid var(--border-default)" }}
+        className="hidden lg:flex lg:w-64 flex-col flex-shrink-0"
+        style={{ background: "var(--bg-surface)", borderRight: "1px solid var(--border)" }}
       >
-        <div className="h-14 flex items-center gap-3 px-4 border-b flex-shrink-0" style={{ borderColor: "var(--border-default)" }}>
-          <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 shadow-sm" style={{ background: "var(--accent)" }}>
-            <MessageSquare size={15} className="text-white" />
-          </div>
-          {sidebarOpen && (
-            <div className="min-w-0">
-              <p className="text-[13.5px] font-semibold truncate tracking-tight" style={{ color: "var(--text-primary)" }}>{user?.org?.name || "WhatsApp Panel"}</p>
-              <p className="text-[10px] font-medium truncate" style={{ color: "var(--text-tertiary)" }}>
-                {user?.org ? t("app.plan", { plan: user.org.plan }) : "CRM"}
+        {/* Logo + Brand */}
+        <div className="px-4 pt-4 pb-3 flex-shrink-0">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 shadow-sm bg-[#7C3AED]">
+              <MessageSquare className="h-4 w-4 text-white" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold truncate tracking-tight text-ink">
+                {user?.org?.name || "WhatsApp Panel"}
+              </p>
+              <p className="text-[11px] font-medium truncate text-ink-3">
+                {user?.org ? t("app.plan", { plan: user.org.plan }) : "Studio CRM"}
               </p>
             </div>
-          )}
+          </div>
+
+          {/* Primary CTA */}
+          <Link to="/promos" className="btn-primary w-full justify-center !py-2 !text-xs">
+            <Plus className="h-4 w-4" />
+            <span>Nueva promo</span>
+          </Link>
         </div>
 
-        <nav className="flex-1 px-2.5 py-3 space-y-4 overflow-y-auto overflow-x-hidden">
+        {/* Vertical Navigation */}
+        <nav className="flex-1 px-3 py-2 space-y-4 overflow-y-auto">
           {navGroups.map((group) => (
             <div key={group.title} className="space-y-0.5">
-              {sidebarOpen ? (
-                <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-4)" }}>
-                  {group.title}
-                </p>
-              ) : (
-                <div className="mx-2 my-1.5 border-t" style={{ borderColor: "var(--border-default)" }} />
-              )}
+              <p className="px-3 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-4)]">
+                {group.title}
+              </p>
               {group.items.map((item) => {
-                const isActive = location.pathname === item.to || (item.to !== "/" && location.pathname.startsWith(item.to));
+                const isActive =
+                  location.pathname === item.to || (item.to !== "/" && location.pathname.startsWith(item.to));
                 return (
                   <Link
                     key={item.to}
                     to={item.to}
-                    className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg transition-all duration-150 text-[13px] font-medium whitespace-nowrap ${
-                      isActive ? "nav-item-active" : "hover:bg-[var(--bg-hover)]"
+                    className={`flex items-center gap-2.5 px-3 py-2 rounded-xl transition-colors text-[13px] font-medium whitespace-nowrap ${
+                      isActive ? "nav-item-active" : "text-ink-2 hover:bg-[var(--bg-hover)] hover:text-ink"
                     }`}
-                    style={{
-                      color: isActive ? "var(--accent-text)" : "var(--text-secondary)",
-                      background: isActive ? "var(--accent-tint)" : undefined,
-                    }}
-                    title={!sidebarOpen ? item.label : undefined}
                   >
-                    <item.icon size={17} strokeWidth={isActive ? 2.25 : 1.75} className="flex-shrink-0" />
-                    {sidebarOpen && <span>{item.label}</span>}
+                    <item.icon className="h-4 w-4 flex-shrink-0" strokeWidth={isActive ? 2.2 : 1.75} />
+                    <span>{item.label}</span>
                   </Link>
                 );
               })}
@@ -136,143 +140,185 @@ export default function AppLayout() {
           ))}
         </nav>
 
-        <div className="p-2 border-t flex flex-col gap-1" style={{ borderColor: "var(--border-default)" }}>
-          {sidebarOpen && user && (
-            <div className="flex items-center gap-3 px-3 py-2 rounded-lg" style={{ background: "var(--bg-muted)" }}>
-              <div className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0" style={{ background: "var(--accent-muted)", color: "var(--accent)" }}>
+        {/* Footer: User + Theme Toggle + Language + Logout */}
+        <div className="p-3 border-t border-border space-y-1.5 flex-shrink-0">
+          {user && (
+            <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[var(--bg-muted)]">
+              <div className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold flex-shrink-0 bg-[var(--accent-soft)] text-[var(--accent-text)]">
                 {(user.name || user.email || "?").charAt(0).toUpperCase()}
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-xs font-medium truncate" style={{ color: "var(--text-primary)" }}>{user.name || user.email}</p>
-                <p className="text-[10px] truncate" style={{ color: "var(--text-tertiary)" }}>{user.role === "ADMIN" ? t("roles.admin") : t("roles.agent")}</p>
+                <p className="text-xs font-medium truncate text-ink">{user.name || user.email}</p>
+                <p className="text-[10.5px] truncate text-ink-3">
+                  {user.role === "ADMIN" ? t("roles.admin") : t("roles.agent")}
+                </p>
               </div>
             </div>
           )}
-          <div className="flex items-center justify-between px-1">
-            {/* Language switcher */}
+
+          <ThemeToggle fullWidth />
+
+          <div className="flex items-center gap-1">
             <div className="relative">
-              <button onClick={() => setLangMenuOpen(!langMenuOpen)} className="p-1.5 rounded-lg transition-colors hover:bg-[var(--bg-hover)] flex items-center gap-1"
-                style={{ color: "var(--text-tertiary)" }} title="Cambiar idioma">
-                <Globe size={16} />
-                {sidebarOpen && <span className="text-[10px] font-medium">{languages[i18n.language]?.label || "ES"}</span>}
+              <button
+                type="button"
+                onClick={() => setLangMenuOpen(!langMenuOpen)}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-ink-2 hover:bg-[var(--bg-hover)] hover:text-ink transition-colors"
+                title="Cambiar idioma"
+              >
+                <Globe className="h-4 w-4" />
+                <span>{languages[i18n.language]?.label || "ES"}</span>
               </button>
               {langMenuOpen && (
-                <div className="absolute bottom-full left-0 mb-1 w-28 rounded-lg border shadow-lg z-50" style={{ background: "var(--bg-surface)", borderColor: "var(--border-default)" }}>
+                <div className="absolute bottom-full left-0 mb-1 w-28 rounded-2xl border border-border bg-[var(--bg-surface)] shadow-lg z-50 overflow-hidden">
                   {Object.entries(languages).map(([code, info]) => (
-                    <button key={code} onClick={() => changeLanguage(code)}
-                      className={`w-full text-left px-3 py-2 text-xs flex items-center gap-2 transition-colors hover:opacity-80 ${i18n.language === code ? "font-bold" : ""}`}
-                      style={{ color: i18n.language === code ? "var(--accent)" : "var(--text-secondary)" }}>
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => changeLanguage(code)}
+                      className={`w-full text-left px-3 py-2 text-xs flex items-center gap-2 transition-colors ${
+                        i18n.language === code
+                          ? "bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold"
+                          : "text-ink-2 hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
                       <span>{info.flag}</span> {info.label}
                     </button>
                   ))}
                 </div>
               )}
             </div>
-            <ThemeToggle />
-            <button onClick={logout} className="p-1.5 rounded-lg transition-colors hover:bg-[var(--bg-hover)]" style={{ color: "var(--text-tertiary)" }} title={t("sidebar.logout")}>
-              <LogOut size={16} />
+
+            <button
+              type="button"
+              onClick={logout}
+              className="flex-1 flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-ink-2 hover:bg-[var(--danger-muted)] hover:text-[var(--danger-text)] transition-colors"
+              title={t("sidebar.logout")}
+            >
+              <LogOut className="h-4 w-4" />
+              <span>{t("sidebar.logout")}</span>
             </button>
           </div>
         </div>
-
-        <button
-          onClick={() => setSidebarOpen(!sidebarOpen)}
-          className="absolute -right-3 top-20 w-6 h-6 rounded-full border flex items-center justify-center transition-transform duration-300 z-10"
-          style={{ background: "var(--bg-surface)", borderColor: "var(--border-default)", color: "var(--text-tertiary)" }}
-        >
-          <ChevronLeft size={14} className={`transition-transform duration-300 ${!sidebarOpen ? "rotate-180" : ""}`} />
-        </button>
       </aside>
 
-      {/* Mobile sidebar overlay */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex" style={{ background: "rgba(0,0,0,0.55)" }} onClick={() => setMobileOpen(false)}>
-          <aside className="w-[260px] h-full flex flex-col" style={{ background: "var(--bg-subtle)", borderRight: "1px solid var(--border-default)" }} onClick={(e) => e.stopPropagation()}>
-            <div className="h-14 flex items-center justify-between px-4 border-b" style={{ borderColor: "var(--border-default)" }}>
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: "var(--accent)" }}>
-                  <MessageSquare size={15} className="text-white" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-[13.5px] font-semibold truncate" style={{ color: "var(--text-primary)" }}>{user?.org?.name || "WhatsApp Panel"}</p>
-                  <p className="text-[10px] font-medium" style={{ color: "var(--text-tertiary)" }}>CRM</p>
-                </div>
-              </div>
-              <button onClick={() => setMobileOpen(false)} className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)]" style={{ color: "var(--text-tertiary)" }}>
-                <X size={16} />
-              </button>
+      {/* ── Mobile Top Bar + Horizontal Scroll Nav (< lg) ─── */}
+      <div className="lg:hidden flex-shrink-0 border-b border-border bg-[var(--bg-surface)]">
+        <div className="h-14 flex items-center justify-between px-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 bg-[#7C3AED] shadow-sm">
+              <MessageSquare className="h-4 w-4 text-white" />
             </div>
-            <nav className="flex-1 px-2.5 py-3 space-y-4 overflow-y-auto">
-              {navGroups.map((group) => (
-                <div key={group.title} className="space-y-0.5">
-                  <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider" style={{ color: "var(--text-4)" }}>
-                    {group.title}
-                  </p>
-                  {group.items.map((item) => {
-                    const isActive = location.pathname === item.to || (item.to !== "/" && location.pathname.startsWith(item.to));
-                    return (
-                      <Link key={item.to} to={item.to} onClick={() => setMobileOpen(false)}
-                        className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg transition-all duration-150 text-[13px] font-medium ${isActive ? "nav-item-active" : "hover:bg-[var(--bg-hover)]"}`}
-                        style={{ color: isActive ? "var(--accent-text)" : "var(--text-secondary)", background: isActive ? "var(--accent-tint)" : undefined }}
-                      >
-                        <item.icon size={17} strokeWidth={isActive ? 2.25 : 1.75} />
-                        <span>{item.label}</span>
-                      </Link>
-                    );
-                  })}
-                </div>
-              ))}
-            </nav>
-          </aside>
-        </div>
-      )}
-
-      {/* Main content */}
-      <main className="flex-1 flex flex-col min-w-0">
-        <header className="h-14 flex items-center justify-between px-4 md:px-6 border-b flex-shrink-0" style={{ borderColor: "var(--border-default)", background: "var(--bg-surface)" }}>
-          <div className="flex items-center gap-3">
-            <button onClick={() => setMobileOpen(true)} className="p-1.5 rounded-lg md:hidden transition-colors" style={{ color: "var(--text-tertiary)" }}>
-              <Menu size={20} />
-            </button>
-            <span className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
-              {navItems.find((i) => location.pathname === i.to || (i.to !== "/" && location.pathname.startsWith(i.to)))?.label || "Dashboard"}
-            </span>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold truncate text-ink">{user?.org?.name || "WhatsApp Panel"}</p>
+            </div>
           </div>
 
-          {/* Language switcher in header (mobile) */}
-          <div className="flex items-center gap-2">
-            {/* Agent chat button */}
-            <button onClick={openChat} className="p-1.5 rounded-lg transition-colors hover:bg-[var(--bg-hover)] relative"
-              style={{ color: "var(--text-tertiary)" }}>
-              <MessageCircle size={18} />
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={openChat}
+              className="w-9 h-9 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center justify-center text-ink-2 hover:bg-[var(--bg-hover)] relative"
+              aria-label="Chat interno"
+            >
+              <MessageCircle className="h-4 w-4" />
               {unreadTotal > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 text-[9px] font-bold px-1 rounded-full"
-                  style={{ background: "var(--danger)", color: "#fff", minWidth: 16, textAlign: "center", lineHeight: "16px" }}>
+                <span className="absolute -top-1 -right-1 text-[9px] font-bold px-1 rounded-full bg-danger text-white min-w-[16px] text-center leading-4">
                   {unreadTotal > 9 ? "9+" : unreadTotal}
                 </span>
               )}
             </button>
+
             <div className="relative">
-              <button onClick={() => setHeaderLangOpen(!headerLangOpen)} className="p-1.5 rounded-lg transition-colors hover:bg-[var(--bg-hover)] flex items-center gap-1 md:hidden"
-                style={{ color: "var(--text-tertiary)" }}>
-                <Globe size={16} />
-                <span className="text-[10px] font-medium">{languages[i18n.language]?.label || "ES"}</span>
+              <button
+                type="button"
+                onClick={() => setHeaderLangOpen(!headerLangOpen)}
+                className="h-9 px-2.5 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center gap-1 text-ink-2 text-xs font-medium"
+                aria-label="Cambiar idioma"
+              >
+                <Globe className="h-4 w-4" />
+                <span>{languages[i18n.language]?.label || "ES"}</span>
               </button>
               {headerLangOpen && (
-                <div className="absolute top-full right-0 mt-1 w-28 rounded-lg border shadow-lg z-50" style={{ background: "var(--bg-surface)", borderColor: "var(--border-default)" }}>
+                <div className="absolute top-full right-0 mt-1 w-28 rounded-2xl border border-border bg-[var(--bg-surface)] shadow-lg z-50 overflow-hidden">
                   {Object.entries(languages).map(([code, info]) => (
-                    <button key={code} onClick={() => { i18n.changeLanguage(code); setHeaderLangOpen(false); }}
-                      className={`w-full text-left px-3 py-2 text-xs flex items-center gap-2 transition-colors hover:opacity-80 ${i18n.language === code ? "font-bold" : ""}`}
-                      style={{ color: i18n.language === code ? "var(--accent)" : "var(--text-secondary)" }}>
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => { i18n.changeLanguage(code); setHeaderLangOpen(false); }}
+                      className={`w-full text-left px-3 py-2 text-xs flex items-center gap-2 ${
+                        i18n.language === code
+                          ? "bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold"
+                          : "text-ink-2 hover:bg-[var(--bg-hover)]"
+                      }`}
+                    >
                       <span>{info.flag}</span> {info.label}
                     </button>
                   ))}
                 </div>
               )}
             </div>
+
             <ThemeToggle />
+
+            <button
+              type="button"
+              onClick={logout}
+              className="w-9 h-9 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center justify-center text-ink-2 hover:text-[var(--danger-text)]"
+              title={t("sidebar.logout")}
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Horizontal scrollable nav bar */}
+        <nav className="flex items-center gap-1.5 px-3 pb-2.5 overflow-x-auto">
+          {navItems.map((item) => {
+            const isActive =
+              location.pathname === item.to || (item.to !== "/" && location.pathname.startsWith(item.to));
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-colors flex-shrink-0 ${
+                  isActive
+                    ? "bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                    : "text-ink-2 hover:bg-[var(--bg-hover)] hover:text-ink"
+                }`}
+              >
+                <item.icon className="h-4 w-4 flex-shrink-0" strokeWidth={isActive ? 2.2 : 1.75} />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* ── Main Content Area ─────────────────────────────── */}
+      <main className="flex-1 flex flex-col min-w-0 min-h-0">
+        <header
+          className="hidden lg:flex h-14 items-center justify-between px-6 border-b border-border flex-shrink-0"
+          style={{ background: "var(--bg-surface)" }}
+        >
+          <span className="text-sm font-medium text-ink-2">{currentPageLabel}</span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={openChat}
+              className="w-9 h-9 rounded-xl flex items-center justify-center text-ink-2 hover:bg-[var(--bg-hover)] hover:text-ink transition-colors relative"
+              aria-label="Chat interno"
+            >
+              <MessageCircle className="h-4 w-4" />
+              {unreadTotal > 0 && (
+                <span className="absolute top-0.5 right-0.5 text-[9px] font-bold px-1 rounded-full bg-danger text-white min-w-[15px] text-center leading-[15px]">
+                  {unreadTotal > 9 ? "9+" : unreadTotal}
+                </span>
+              )}
+            </button>
           </div>
         </header>
+
         <div className="flex-1 overflow-auto p-4 md:p-6" style={{ overflowX: "hidden" }}>
           <Outlet />
         </div>

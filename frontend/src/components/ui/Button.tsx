@@ -10,10 +10,10 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variantClasses: Record<Variant, string> = {
-  default: "bg-brand text-white hover:bg-brand-hover active:scale-[0.98]",
+  default: "bg-[var(--btn-primary-bg)] text-white hover:bg-[var(--btn-primary-hover)] shadow-sm active:scale-[0.98]",
   ghost: "text-ink-2 hover:bg-atlas-hover hover:text-ink",
-  outline: "border border-border bg-background text-ink hover:bg-atlas-hover",
-  destructive: "bg-danger text-white hover:opacity-90 active:scale-[0.98]",
+  outline: "border border-border bg-background text-ink hover:bg-atlas-hover shadow-sm",
+  destructive: "bg-danger text-white hover:opacity-90 shadow-sm active:scale-[0.98]",
 };
 
 const sizeClasses: Record<Size, string> = {
@@ -27,7 +27,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
     return (
       <button
         ref={ref}
-        className={`inline-flex items-center justify-center gap-2 font-medium rounded-md transition-all duration-200 disabled:opacity-50 disabled:pointer-events-none ${variantClasses[variant]} ${sizeClasses[size]} ${className || ""}`}
+        className={`inline-flex items-center justify-center gap-2 font-medium rounded-xl transition-all duration-150 disabled:opacity-50 disabled:pointer-events-none ${variantClasses[variant]} ${sizeClasses[size]} ${className || ""}`}
         {...props}
       >
         {children}

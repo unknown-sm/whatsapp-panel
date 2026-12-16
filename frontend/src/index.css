@@ -3,146 +3,161 @@
 @tailwind utilities;
 
 /* ═══════════════════════════════════════════════════════════
-   SAAS CRISP DESIGN SYSTEM — Light + Dark, high contrast
+   STUDIO DESIGN SYSTEM (Linear / Vercel) — Light + Dark
    ═══════════════════════════════════════════════════════════ */
 
 :root {
-  /* ── Neutrals ──────────────────────────────────────── */
+  /* ── Canvas & Surfaces ───────────────────────────────── */
+  --bg-canvas:    #f8fafc;
   --bg:           #ffffff;
-  --bg-subtle:    #f8fafc;
+  --bg-subtle:    #f1f5f9;
   --bg-panel:     #f1f5f9;
   --bg-hover:     #f1f5f9;
   --bg-active:    #e2e8f0;
   --bg-muted:     #f1f5f9;
+  --bg-input:     #ffffff;
 
-  /* ── Text ──────────────────────────────────────────── */
+  /* ── Text ────────────────────────────────────────────── */
   --text:         #0f172a;
   --text-2:       #475569;
   --text-3:       #64748b;
   --text-4:       #94a3b8;
   --text-inverse: #ffffff;
 
-  /* ── Borders ───────────────────────────────────────── */
+  /* ── Borders ─────────────────────────────────────────── */
   --border:        #e2e8f0;
   --border-strong: #cbd5e1;
+  --border-input:  #cbd5e1;
 
-  /* ── Chat ──────────────────────────────────────────── */
-  --chat-bg:        #f8fafc;
-  --bubble-out:     #eff4ff;
-  --bubble-out-text:#1e293b;
-  --bubble-in:      #ffffff;
-  --bubble-in-text: #0f172a;
+  /* ── Chat ────────────────────────────────────────────── */
+  --chat-bg:         #f8fafc;
+  --bubble-out:      #f5f3ff;
+  --bubble-out-text: #0f172a;
+  --bubble-in:       #ffffff;
+  --bubble-in-text:  #0f172a;
 
-  /* ── Accent (SaaS Crisp Cobalt/Indigo) ─────────────── */
-  --accent:        #2563eb;
-  --accent-hover:  #1d4ed8;
-  --accent-soft:   #dbeafe;
-  --accent-tint:   #eff6ff;
-  --accent-text:   #2563eb;
-  --accent-ring:   rgba(37, 99, 235, 0.25);
+  /* ── Brand Accent (Studio Violet) ────────────────────── */
+  --accent:           #7c3aed;
+  --accent-hover:     #6d28d9;
+  --accent-soft:      rgba(124, 58, 237, 0.10);
+  --accent-tint:      #f5f3ff;
+  --accent-text:      #7c3aed;
+  --accent-ring:      rgba(124, 58, 237, 0.25);
 
-  /* ── Status ────────────────────────────────────────── */
-  --success:   #16a34a;
-  --warning:   #d97706;
-  --danger:    #dc2626;
+  /* Primary dark CTA in light mode (#0F172A) */
+  --btn-primary-bg:    #0f172a;
+  --btn-primary-hover: #1e293b;
 
-  /* ── Keluar specialties ───────────────────────────── */
-  --warn-chip-bg:      #fffbeb;
-  --warn-chip-border:  #fde68a;
-  --warn-chip-text:    #92400e;
+  /* ── Semantic Status (Emerald / Amber / Rose / Indigo) ─ */
+  --success:       #10b981;
+  --success-muted: #ecfdf5;
+  --success-text:  #047857;
 
-  /* ── Radii ─────────────────────────────────────────── */
-  --radius-sm: 7px;
-  --radius-md: 10px;
-  --radius-lg: 12px;
+  --warning:       #f59e0b;
+  --warning-muted: #fffbeb;
+  --warning-text:  #b45309;
+
+  --danger:        #f43f5e;
+  --danger-hover:  #e11d48;
+  --danger-muted:  #fff1f2;
+  --danger-text:   #be123c;
+
+  --info:          #6366f1;
+  --info-muted:    #eef2ff;
+  --info-text:     #4338ca;
+
+  /* ── Warn chip ───────────────────────────────────────── */
+  --warn-chip-bg:     #fffbeb;
+  --warn-chip-border: #fde68a;
+  --warn-chip-text:   #92400e;
+
+  /* ── Radii ───────────────────────────────────────────── */
+  --radius-sm: 10px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
   --radius:    var(--radius-md);
 
-  /* ── Shadows ───────────────────────────────────────── */
-  --shadow-sm:  0 1px 2px 0 rgb(15 23 42 / 0.04);
+  /* ── Shadows ─────────────────────────────────────────── */
+  --shadow-sm:  0 1px 2px 0 rgb(15 23 42 / 0.05);
   --shadow-md:  0 4px 12px -2px rgb(15 23 42 / 0.06), 0 2px 4px -1px rgb(15 23 42 / 0.03);
-  --shadow-pop: 0 10px 28px -4px rgb(15 23 42 / 0.12), 0 4px 8px -2px rgb(15 23 42 / 0.06);
+  --shadow-pop: 0 10px 28px -4px rgb(15 23 42 / 0.10), 0 4px 8px -2px rgb(15 23 42 / 0.05);
 
-  /* ── Row density ──────────────────────────────────── */
+  /* ── Density & Tracking ──────────────────────────────── */
   --row-py: 11px;
   --letter-spacing-tight: -0.015em;
 }
 
 /* ═══════════════════════════════════════════════════════════
-   SAAS CRISP DARK — Deep obsidian, sharp borders, cobalt accent
+   STUDIO DARK (.dark) — Slate-950 canvas, Slate-900 cards
    ═══════════════════════════════════════════════════════════ */
 .dark {
-  /* ── Neutrals ──────────────────────────────────────── */
-  --bg:           #090a0f;
-  --bg-subtle:    #0f1117;
-  --bg-panel:     #151821;
-  --bg-hover:     #1c202b;
-  --bg-active:    #252a38;
-  --bg-muted:     #151821;
+  --bg-canvas:    #020617;
+  --bg:           #0f172a;
+  --bg-subtle:    #1e293b;
+  --bg-panel:     #1e293b;
+  --bg-hover:     #1e293b;
+  --bg-active:    #334155;
+  --bg-muted:     #1e293b;
+  --bg-input:     #0b1220;
 
-  /* ── Text ──────────────────────────────────────────── */
-  --text:         #f1f5f9;
+  --text:         #f8fafc;
   --text-2:       #94a3b8;
-  --text-3:       #64748b;
+  --text-3:       #94a3b8;
   --text-4:       #64748b;
   --text-inverse: #ffffff;
 
-  /* ── Borders ───────────────────────────────────────── */
-  --border:        #1e2230;
-  --border-strong: #2c3244;
+  --border:        #293548;
+  --border-strong: #334155;
+  --border-input:  #334155;
 
-  /* ── Chat ──────────────────────────────────────────── */
-  --chat-bg:        #0c0e14;
-  --bubble-out:     #18223d;
-  --bubble-out-text:#e2e8f0;
-  --bubble-in:      #151821;
-  --bubble-in-text: #f1f5f9;
+  --chat-bg:         #020617;
+  --bubble-out:      rgba(124, 58, 237, 0.18);
+  --bubble-out-text: #f8fafc;
+  --bubble-in:       #0f172a;
+  --bubble-in-text:  #f8fafc;
 
-  /* ── Accent ────────────────────────────────────────── */
-  --accent:        #4f7cff;
-  --accent-hover:  #3b68f5;
-  --accent-text:   #7aa2ff;
+  --accent:           #7c3aed;
+  --accent-hover:     #6d28d9;
+  --accent-soft:      rgba(124, 58, 237, 0.16);
+  --accent-tint:      rgba(124, 58, 237, 0.16);
+  --accent-text:      #c4b5fd;
+  --accent-ring:      rgba(124, 58, 237, 0.40);
 
-  /* ── Status ────────────────────────────────────────── */
-  --success:   #22c55e;
-  --warning:   #f59e0b;
-  --danger:    #ef4444;
+  /* Primary Violet CTA in dark mode (#7C3AED) */
+  --btn-primary-bg:    #7c3aed;
+  --btn-primary-hover: #6d28d9;
 
-  /* ── Warn chip (dark variant) ──────────────────────── */
-  --warn-chip-bg:      #261e0c;
-  --warn-chip-border:  #453411;
-  --warn-chip-text:    #fbbf24;
+  --success:       #10b981;
+  --success-muted: rgba(16, 185, 129, 0.16);
+  --success-text:  #34d399;
 
-  /* ── Shadows (more visible in dark) ───────────────── */
+  --warning:       #f59e0b;
+  --warning-muted: rgba(245, 158, 11, 0.16);
+  --warning-text:  #fbbf24;
+
+  --danger:        #f43f5e;
+  --danger-hover:  #fb7185;
+  --danger-muted:  rgba(244, 63, 94, 0.16);
+  --danger-text:   #fb7185;
+
+  --info:          #6366f1;
+  --info-muted:    rgba(99, 102, 241, 0.16);
+  --info-text:     #818cf8;
+
+  --warn-chip-bg:     rgba(245, 158, 11, 0.16);
+  --warn-chip-border: rgba(245, 158, 11, 0.35);
+  --warn-chip-text:   #fbbf24;
+
   --shadow-sm:  0 1px 2px 0 rgb(0 0 0 / 0.35);
-  --shadow-md:  0 4px 12px -2px rgb(0 0 0 / 0.45), 0 2px 4px -1px rgb(0 0 0 / 0.3);
-  --shadow-pop: 0 10px 28px -4px rgb(0 0 0 / 0.6), 0 4px 10px -2px rgb(0 0 0 / 0.35);
-
-  /* ── Accent-soft/tint need to be darker in dark mode ── */
-  --accent-soft: #1b2848;
-  --accent-tint: #131c33;
-  --accent-ring: rgba(79, 124, 255, 0.38);
-}
-
-/* Accent tints + focus ring derivados del accent white-label.
-   Los hex de arriba son el fallback para navegadores sin color-mix. */
-@supports (color: color-mix(in srgb, red 50%, transparent)) {
-  :root {
-    --accent-soft:  color-mix(in srgb, var(--accent) 12%, #ffffff);
-    --accent-tint:  color-mix(in srgb, var(--accent) 6%, #ffffff);
-    --accent-ring:  color-mix(in srgb, var(--accent) 30%, transparent);
-  }
-  .dark {
-    --accent-soft:  color-mix(in srgb, var(--accent) 63%, #000000);
-    --accent-tint:  color-mix(in srgb, var(--accent) 46%, #000000);
-    --accent-ring:  color-mix(in srgb, var(--accent) 45%, transparent);
-  }
+  --shadow-md:  0 4px 12px -2px rgb(0 0 0 / 0.45), 0 2px 4px -1px rgb(0 0 0 / 0.30);
+  --shadow-pop: 0 10px 28px -4px rgb(0 0 0 / 0.60), 0 4px 10px -2px rgb(0 0 0 / 0.35);
 }
 
 /* ═══════════════════════════════════════════════════════════
-   BACKWARD-COMPATIBLE ALIASES (existing pages use these)
+   BACKWARD-COMPATIBLE ALIASES
    ═══════════════════════════════════════════════════════════ */
 :root {
-  --bg-base:      var(--bg);
+  --bg-base:      var(--bg-canvas);
   --bg-surface:   var(--bg);
   --bg-elevated:  var(--bg-subtle);
 
@@ -150,40 +165,21 @@
   --text-secondary: var(--text-2);
   --text-tertiary:  var(--text-3);
 
-  --border-default:  var(--border);
-  --border-subtle:   var(--bg-panel);
-  --border-hover:    var(--border-strong);
-  --border-focus:    var(--accent);
+  --border-default: var(--border);
+  --border-subtle:  var(--bg-panel);
+  --border-hover:   var(--border-strong);
+  --border-focus:   var(--accent);
 
   --accent-muted:  var(--accent-soft);
   --accent-subtle: var(--accent-tint);
 
-  /* Aliases usados por páginas legacy (Settings, Conversations, BotEditor…) */
-  --bg-card:    var(--bg);
-  --bg-input:   var(--bg);
-  --ink:        var(--text);
-  --ink-2:      var(--text-2);
-  --ink-3:      var(--text-3);
-
-  --danger-hover:  #8a423e;
-  --danger-muted:  rgba(162, 80, 76, 0.08);
-  --warning-muted: rgba(176, 139, 94, 0.08);
-  --success-muted: rgba(95, 143, 116, 0.08);
-  --info:           #5a7a96;
-  --info-muted:     rgba(90, 122, 150, 0.08);
-  --success-muted:  rgba(95, 143, 116, 0.08);
+  --bg-card: var(--bg);
+  --ink:     var(--text);
+  --ink-2:   var(--text-2);
+  --ink-3:   var(--text-3);
 
   --shadow-lg: var(--shadow-md);
   --shadow-xl: var(--shadow-pop);
-}
-
-/* Dark overrides for muted backgrounds */
-.dark {
-  --danger-muted:  rgba(184, 107, 103, 0.12);
-  --warning-muted: rgba(201, 165, 114, 0.12);
-  --info:           #7a9ab8;
-  --info-muted:     rgba(122, 154, 184, 0.12);
-  --success-muted:  rgba(107, 168, 137, 0.12);
 }
 
 @layer base {
@@ -192,12 +188,11 @@
   }
 
   body {
-    font-family: "Geist", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-    background: var(--bg);
+    font-family: "Geist", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg-canvas);
     color: var(--text);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    font-feature-settings: "cv11", "ss01";
   }
 
   ::-webkit-scrollbar { width: 6px; height: 6px; }
@@ -214,7 +209,7 @@
 }
 
 /* ═══════════════════════════════════════════════════════════
-   COMPONENT LAYER — mapped to Atlas tokens
+   COMPONENT LAYER — Studio Geometry
    ═══════════════════════════════════════════════════════════ */
 @layer components {
   /* ── Chat bubbles ──────────────────────────────────── */
@@ -231,54 +226,56 @@
     border: 1px solid var(--border);
   }
 
-  /* ── Cards ─────────────────────────────────────────── */
+  /* ── Cards (rounded-2xl, 1px border, subtle shadow) ── */
   .card {
-    @apply rounded-[var(--radius-lg)] p-5 transition-all duration-200;
-    background: var(--bg);
+    @apply rounded-2xl p-5 md:p-6 transition-all duration-150;
+    background: var(--bg-surface);
     border: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
   }
   .card:hover {
     border-color: var(--border-strong);
-    box-shadow: var(--shadow-md);
   }
 
-  /* ── Buttons ───────────────────────────────────────── */
+  /* ── Buttons (rounded-xl) ──────────────────────────── */
   .btn-primary {
-    @apply font-medium px-4 py-2 rounded-[var(--radius-md)] transition-all duration-200 inline-flex items-center gap-2 text-sm;
-    background: var(--accent);
+    @apply font-medium px-4 py-2 rounded-xl transition-all duration-150 inline-flex items-center gap-2 text-sm;
+    background: var(--btn-primary-bg);
     color: var(--text-inverse);
+    box-shadow: var(--shadow-sm);
   }
-  .btn-primary:hover { background: var(--accent-hover); box-shadow: var(--shadow-sm); }
+  .btn-primary:hover { background: var(--btn-primary-hover); }
   .btn-primary:active { transform: scale(0.98); }
 
   .btn-secondary {
-    @apply font-medium px-4 py-2 rounded-[var(--radius-md)] transition-all duration-200 inline-flex items-center gap-2 text-sm;
-    background: var(--bg);
+    @apply font-medium px-4 py-2 rounded-xl transition-all duration-150 inline-flex items-center gap-2 text-sm;
+    background: var(--bg-surface);
     color: var(--text);
     border: 1px solid var(--border);
+    box-shadow: var(--shadow-sm);
   }
   .btn-secondary:hover { background: var(--bg-hover); border-color: var(--border-strong); }
 
   .btn-ghost {
-    @apply font-medium px-4 py-2 rounded-[var(--radius-md)] transition-all duration-200 inline-flex items-center gap-2 text-sm;
+    @apply font-medium px-4 py-2 rounded-xl transition-all duration-150 inline-flex items-center gap-2 text-sm;
     color: var(--text-2);
   }
   .btn-ghost:hover { background: var(--bg-hover); color: var(--text); }
 
   .btn-icon {
-    @apply w-9 h-9 flex items-center justify-center rounded-[var(--radius-md)] transition-all duration-200;
+    @apply w-9 h-9 flex items-center justify-center rounded-xl transition-all duration-150;
     color: var(--text-2);
     border: 1px solid var(--border);
-    background: var(--bg);
+    background: var(--bg-surface);
   }
   .btn-icon:hover { background: var(--bg-hover); border-color: var(--border-strong); color: var(--text); }
 
-  /* ── Inputs ────────────────────────────────────────── */
+  /* ── Inputs (rounded-xl) ───────────────────────────── */
   .input {
-    @apply rounded-[var(--radius-md)] px-3.5 py-2.5 text-sm transition-all duration-200 w-full;
-    background: var(--bg);
+    @apply rounded-xl px-3.5 py-2.5 text-sm transition-all duration-150 w-full;
+    background: var(--bg-input);
     color: var(--text);
-    border: 1px solid var(--border);
+    border: 1px solid var(--border-input);
   }
   .input:hover { border-color: var(--border-strong); }
   .input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-ring); }
@@ -286,40 +283,31 @@
 
   /* ── Pills / Chips ──────────────────────────────────── */
   .pill {
-    @apply inline-flex items-center gap-1.5 text-sm px-3 py-1 rounded-full transition-colors;
+    @apply inline-flex items-center gap-1.5 text-xs font-medium px-2.5 py-0.5 rounded-full transition-colors;
     background: var(--bg-muted); color: var(--text-2);
     border: 1px solid var(--border);
   }
 
   /* ── Status dots ────────────────────────────────────── */
   .status-dot { @apply w-2 h-2 rounded-full inline-block mr-1.5; }
-  .status-online { background: var(--success); box-shadow: 0 0 0 2px rgba(95,143,116,0.15); }
+  .status-online { background: var(--success); box-shadow: 0 0 0 2px var(--success-muted); }
   .status-offline { background: var(--danger); box-shadow: 0 0 0 2px var(--danger-muted); }
   .status-away { background: var(--warning); box-shadow: 0 0 0 2px var(--warning-muted); }
 
   /* ── Nav ────────────────────────────────────────────── */
   .nav-item {
-    @apply flex items-center gap-3 px-3 py-2.5 rounded-[var(--radius-md)] transition-all duration-200 text-sm font-medium;
+    @apply flex items-center gap-3 px-3 py-2 rounded-xl transition-all duration-150 text-sm font-medium;
     color: var(--text-2);
   }
   .nav-item:hover { background: var(--bg-hover); color: var(--text); }
   .nav-item-active {
-    background: var(--accent-tint); color: var(--accent-text);
-    position: relative;
-  }
-  .nav-item-active::before {
-    content: "";
-    position: absolute;
-    left: 0; top: 50%;
-    transform: translateY(-50%);
-    width: 3px; height: 60%;
-    background: var(--accent);
-    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
   }
 
   /* ── Skeleton ───────────────────────────────────────── */
   .skeleton {
-    @apply rounded-[var(--radius-md)];
+    @apply rounded-xl;
     background: linear-gradient(90deg, var(--bg-panel) 25%, var(--bg-hover) 50%, var(--bg-panel) 75%);
     background-size: 200% 100%;
     animation: shimmer 1.5s infinite;
@@ -329,39 +317,40 @@
     100% { background-position: -200% 0; }
   }
 
-  /* ── Badges ─────────────────────────────────────────── */
+  /* ── Badges (rounded-full, semantic colors) ────────── */
   .badge {
-    @apply inline-flex items-center px-2 py-0.5 rounded-[var(--radius-sm)] text-xs font-medium;
+    @apply inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium;
     background: var(--bg-muted); color: var(--text-2);
   }
   .badge-accent { background: var(--accent-soft); color: var(--accent-text); }
-  .badge-danger { background: var(--danger-muted); color: var(--danger); }
-  .badge-warning { background: var(--warning-muted); color: var(--warning); }
-  .badge-success { background: var(--success-muted); color: var(--success); }
+  .badge-danger { background: var(--danger-muted); color: var(--danger-text); }
+  .badge-warning { background: var(--warning-muted); color: var(--warning-text); }
+  .badge-success { background: var(--success-muted); color: var(--success-text); }
+  .badge-info { background: var(--info-muted); color: var(--info-text); }
 
-  /* ── Warning chip (Vocero style) ───────────────────── */
+  /* ── Warning chip ───────────────────────────────────── */
   .warn-chip {
-    @apply inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[var(--radius-sm)] text-xs font-medium;
+    @apply inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium;
     background: var(--warn-chip-bg);
     border: 1px solid var(--warn-chip-border);
     color: var(--warn-chip-text);
   }
 
-  /* ── Modal ──────────────────────────────────────────── */
+  /* ── Modal (rounded-2xl) ────────────────────────────── */
   .modal-overlay {
     position: fixed; inset: 0; z-index: 1000;
-    background: rgba(0,0,0,0.3);
+    background: rgba(2, 6, 23, 0.45);
     backdrop-filter: blur(4px);
-    animation: fadeIn 0.2s ease;
+    animation: fadeIn 0.15s ease;
     display: flex; align-items: center; justify-content: center; padding: 1rem;
   }
   .modal {
-    background: var(--bg);
-    border-radius: var(--radius-lg);
+    background: var(--bg-surface);
+    border-radius: 1rem;
     border: 1px solid var(--border);
     box-shadow: var(--shadow-pop);
     max-width: 480px; width: 100%; max-height: 90vh; overflow-y: auto;
-    animation: slideUp 0.3s ease;
+    animation: slideUp 0.2s ease;
   }
   .modal-header { @apply flex items-center justify-between px-6 pt-5 pb-3; }
   .modal-body { @apply px-6 pb-4; }
@@ -371,7 +360,7 @@
   }
 
   /* ── Page header ────────────────────────────────────── */
-  .page-header { @apply flex items-center justify-between mb-6; }
+  .page-header { @apply flex flex-wrap items-center justify-between gap-3 mb-6; }
   .page-header h1 {
     @apply text-2xl font-[650];
     color: var(--text);
@@ -384,12 +373,12 @@
 
   /* ── Section label ──────────────────────────────────── */
   .section-label {
-    @apply text-[11px] uppercase tracking-wide font-medium;
+    @apply text-[11px] uppercase tracking-wider font-semibold;
     color: var(--text-3);
   }
 
   /* ── Animations ─────────────────────────────────────── */
   @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-  @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes slideUp { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
   @keyframes slideIn { from { opacity: 0; transform: translateX(100px); } to { opacity: 1; transform: translateX(0); } }
 }

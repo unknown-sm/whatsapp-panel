@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import * as metaOAuth from "../services/meta-oauth.service";
 import * as metaConversions from "../services/meta-conversions.service";
+import * as whatsappProfiles from "../services/whatsapp-profile.service";
 import prisma from "../lib/prisma";
 import { decrypt, encrypt, isEncrypted } from "../services/crypto.service";
 
@@ -258,5 +259,55 @@ export async function testMetaCapi(req: Request, res: Response) {
   } catch (err: any) {
     const detail = err?.response?.data?.error?.message || err?.message || "No se pudo verificar el Dataset de Meta";
     res.status(400).json({ error: detail });
+  }
+}
+
+/* ── Perfiles de WhatsApp (Produccion / Pruebas en 1 clic) ── */
+
+export async function listWhatsappProfiles(req: Request, res: Response) {
+  try {
+    const orgId = (req as any).user?.orgId as string | undefined;
+    if (!orgId) return res.status(400).json({ error: "Usuario sin organizacion" });
+    const data = await whatsappProfiles.listWhatsappProfiles(orgId);
+    res.json(data);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+export async function saveCurrentWhatsappProfile(req: Request, res: Response) {
+  try {
+    const orgId = (req as any).user?.orgId as string | undefined;
+    if (!orgId) return res.status(400).json({ error: "Usuario sin organizacion" });
+    const { label, environment } = req.body || {};
+    const data = await whatsappProfiles.saveCurrentWhatsappAsProfile(orgId, {
+      label,
+      environment,
+    });
+    res.json(data);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+export async function activateWhatsappProfile(req: Request, res: Response) {
+  try {
+    const orgId = (req as any).user?.orgId as string | undefined;
+    if (!orgId) return res.status(400).json({ error: "Usuario sin organizacion" });
+    const data = await whatsappProfiles.activateWhatsappProfile(orgId, req.params.profileId);
+    res.json(data);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+export async function deleteWhatsappProfile(req: Request, res: Response) {
+  try {
+    const orgId = (req as any).user?.orgId as string | undefined;
+    if (!orgId) return res.status(400).json({ error: "Usuario sin organizacion" });
+    const data = await whatsappProfiles.deleteWhatsappProfile(orgId, req.params.profileId);
+    res.json(data);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
   }
 }

@@ -219,7 +219,78 @@ function WhatsappSettings() {
   const [capiSaving, setCapiSaving] = useState(false);
   const [capiNotice, setCapiNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => { fetchStatus(); fetchMetaCapi(); }, []);
+  const [profiles, setProfiles] = useState<any[]>([]);
+  const [activeProfile, setActiveProfile] = useState<any | null>(null);
+  const [profileLabel, setProfileLabel] = useState("Pruebas");
+  const [profileEnv, setProfileEnv] = useState<"production" | "sandbox">("sandbox");
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileActivatingId, setProfileActivatingId] = useState<string | null>(null);
+  const [profileNotice, setProfileNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showConnectAnother, setShowConnectAnother] = useState(false);
+
+  useEffect(() => { fetchStatus(); fetchMetaCapi(); fetchProfiles(); }, []);
+
+  async function fetchProfiles() {
+    try {
+      const { data } = await api.get("/api/whatsapp/profiles");
+      const list = Array.isArray(data?.profiles) ? data.profiles : [];
+      setProfiles(list);
+      setActiveProfile(data?.activeProfile || null);
+      if (list.some((p: any) => p.environment === "sandbox") && !list.some((p: any) => p.environment === "production")) {
+        setProfileEnv("production");
+        setProfileLabel("Produccion");
+      }
+    } catch {}
+  }
+
+  async function handleSaveCurrentProfile() {
+    setProfileSaving(true);
+    setProfileNotice(null);
+    try {
+      const { data } = await api.post("/api/whatsapp/profiles/save-current", {
+        label: profileLabel.trim() || (profileEnv === "production" ? "Produccion" : "Pruebas"),
+        environment: profileEnv,
+      });
+      setProfiles(data.profiles || []);
+      setActiveProfile(data.activeProfile || null);
+      setProfileNotice({
+        ok: true,
+        text: `Perfil "${profileLabel.trim() || (profileEnv === "production" ? "Produccion" : "Pruebas")}" guardado. Ya podes cambiar entre numeros en 1 clic.`,
+      });
+    } catch (e: any) {
+      setProfileNotice({ ok: false, text: e.response?.data?.error || "No se pudo guardar el perfil" });
+    } finally {
+      setProfileSaving(false);
+    }
+  }
+
+  async function handleActivateProfile(profile: any) {
+    setProfileActivatingId(profile.id);
+    setProfileNotice(null);
+    try {
+      const { data } = await api.post(`/api/whatsapp/profiles/${profile.id}/activate`);
+      setProfiles(data.profiles || []);
+      setActiveProfile(data.activeProfile || null);
+      await Promise.all([fetchStatus(), fetchMetaCapi()]);
+      setProfileNotice({
+        ok: true,
+        text: `Cambiado a "${profile.label}" (${profile.displayPhoneNumber || profile.phoneNumberId}).`,
+      });
+    } catch (e: any) {
+      setProfileNotice({ ok: false, text: e.response?.data?.error || "No se pudo activar el perfil" });
+    } finally {
+      setProfileActivatingId(null);
+    }
+  }
+
+  async function handleDeleteProfile(profile: any) {
+    if (!confirm(`Quitar el perfil guardado "${profile.label}"?`)) return;
+    try {
+      const { data } = await api.delete(`/api/whatsapp/profiles/${profile.id}`);
+      setProfiles(data.profiles || []);
+      setActiveProfile(data.activeProfile || null);
+    } catch {}
+  }
 
   async function fetchMetaCapi() {
     try {
@@ -346,6 +417,7 @@ function WhatsappSettings() {
       setConfig((current) => ({ ...current, accessToken: "", verifyToken: "" }));
       setConnectionResult(null);
       await fetchStatus();
+      await fetchProfiles();
     } catch (e: any) {
       alert("No se pudo guardar: " + (e.response?.data?.error || e.message));
     } finally {
@@ -492,6 +564,9 @@ function WhatsappSettings() {
       setSignupToken("");
       setSignupPhones([]);
       fetchStatus();
+      fetchMetaCapi();
+      fetchProfiles();
+      setShowConnectAnother(false);
       const num = data.phoneNumber?.displayPhoneNumber || "";
       alert(data.coexistence
         ? `Conectado en Coexistence! Numero: ${num}\nEl numero sigue activo en la app del celular.`
@@ -515,6 +590,151 @@ function WhatsappSettings() {
 
   return (
     <div className="max-w-2xl">
+      {/* ── Selector 1-clic entre Produccion y Pruebas ──── */}
+      <div className="card rounded-2xl mb-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-base font-semibold text-ink">Perfiles de WhatsApp (Produccion / Pruebas)</h3>
+            <p className="text-xs text-ink-3">
+              Guarda tu numero de pruebas y tu numero real de produccion para alternar entre ambos en 1 clic sin volver a pegar tokens.
+            </p>
+          </div>
+          {activeProfile && (
+            <span
+              className={`px-2.5 py-1 rounded-full text-xs font-medium ${
+                activeProfile.environment === "production"
+                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                  : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+              }`}
+            >
+              {activeProfile.environment === "production" ? "En Produccion" : "Modo Pruebas"}
+            </span>
+          )}
+        </div>
+
+        {activeProfile?.environment === "sandbox" && (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+            Modo Pruebas activo: mientras probas aqui, el bot no responde automaticamente en el numero de Produccion. Volve a activar Produccion al terminar.
+          </div>
+        )}
+
+        {profiles.length > 0 && (
+          <div className="space-y-2">
+            {profiles.map((p) => (
+              <div
+                key={p.id}
+                className={`rounded-xl border p-3 flex flex-wrap items-center justify-between gap-3 ${
+                  p.isActive
+                    ? "border-violet-500 bg-violet-500/5"
+                    : "border-border bg-[var(--bg-surface)]"
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-ink">{p.label}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10.5px] font-medium ${
+                        p.environment === "production"
+                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                          : "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {p.environment === "production" ? "Produccion" : "Pruebas"}
+                    </span>
+                    {p.isActive && (
+                      <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-violet-600 text-white">
+                        ACTIVO
+                      </span>
+                    )}
+                    {p.coexistence && (
+                      <span className="px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-indigo-500/15 text-indigo-600 dark:text-indigo-400">
+                        Coexistence
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-mono text-[11px] text-ink-3 mt-1 truncate">
+                    {p.displayPhoneNumber || `Phone ID: ${p.phoneNumberId}`}
+                    {p.verifiedName ? ` · ${p.verifiedName}` : ""}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {!p.isActive && (
+                    <button
+                      type="button"
+                      onClick={() => handleActivateProfile(p)}
+                      disabled={profileActivatingId === p.id}
+                      className="btn-primary rounded-xl text-xs !py-1.5 !px-3 disabled:opacity-50"
+                    >
+                      {profileActivatingId === p.id ? "Activando..." : "Activar"}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteProfile(p)}
+                    className="btn-icon !w-8 !h-8 hover:!text-danger"
+                    title="Quitar perfil"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {status.configured && (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 p-3 space-y-2.5">
+            <p className="text-xs font-medium text-ink">
+              Guardar numero conectado ahora ({status.displayPhoneNumber || status.phoneNumberId}) como perfil:
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={profileLabel}
+                onChange={(e) => setProfileLabel(e.target.value)}
+                placeholder="Ej: Pruebas o Produccion Seiva"
+                className="input flex-1 min-w-[160px] rounded-xl text-xs !py-1.5"
+              />
+              <select
+                value={profileEnv}
+                onChange={(e) => {
+                  const env = e.target.value === "production" ? "production" : "sandbox";
+                  setProfileEnv(env);
+                  if (profileLabel === "Pruebas" || profileLabel === "Produccion") {
+                    setProfileLabel(env === "production" ? "Produccion" : "Pruebas");
+                  }
+                }}
+                className="input rounded-xl text-xs !py-1.5"
+              >
+                <option value="sandbox">Pruebas</option>
+                <option value="production">Produccion</option>
+              </select>
+              <button
+                type="button"
+                onClick={handleSaveCurrentProfile}
+                disabled={profileSaving}
+                className="btn-primary rounded-xl text-xs !py-1.5 !px-3 disabled:opacity-50 inline-flex items-center gap-1.5"
+              >
+                <Save size={13} />
+                {profileSaving ? "Guardando..." : "Guardar perfil actual"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {profileNotice && (
+          <div
+            className={`rounded-xl px-3 py-2 text-xs ${
+              profileNotice.ok
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+            }`}
+          >
+            {profileNotice.text}
+          </div>
+        )}
+      </div>
+
       <div className="card mb-6">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -546,18 +766,27 @@ function WhatsappSettings() {
           </div>
         )}
         {status.configured && (
-          <button
-            onClick={status.status === "online" ? handleDisconnect : handleTest}
-            disabled={disconnecting || testing}
-            className={`${status.status === "online" ? "btn-ghost text-danger" : "btn-primary"} text-xs mt-3 w-full justify-center`}
-          >
-            {disconnecting ? "Desconectando..." : testing ? "Reconectando..." : status.status === "online" ? "Desconectar" : "Reconectar con datos guardados"}
-          </button>
+          <div className="flex flex-wrap gap-2 mt-3">
+            <button
+              onClick={status.status === "online" ? handleDisconnect : handleTest}
+              disabled={disconnecting || testing}
+              className={`${status.status === "online" ? "btn-ghost text-danger" : "btn-primary"} text-xs flex-1 justify-center`}
+            >
+              {disconnecting ? "Desconectando..." : testing ? "Reconectando..." : status.status === "online" ? "Desconectar" : "Reconectar con datos guardados"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowConnectAnother((v) => !v)}
+              className="btn-secondary text-xs rounded-xl"
+            >
+              {showConnectAnother ? "Ocultar conexion nueva" : "+ Conectar otro numero"}
+            </button>
+          </div>
         )}
       </div>
 
       {/* ── OAuth Connect with Meta ──────────────────── */}
-      {!status.configured && (
+      {(!status.configured || showConnectAnother) && (
         <div className="card mb-6">
           <h3 className="text-lg font-semibold mb-2" style={{ color: "var(--text-primary)" }}>Conectar con Meta (Embedded Signup)</h3>
           <p className="text-xs mb-4" style={{ color: "var(--text-tertiary)" }}>

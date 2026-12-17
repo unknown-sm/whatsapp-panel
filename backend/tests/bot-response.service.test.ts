@@ -272,3 +272,27 @@ test("genera pendingOrder cuando deriva a humana por falta de GPS tras haber mos
     reason: "Falta ubicación GPS",
   });
 });
+
+test('reemplaza menciones a "humano" o "asesor humano" por "una vendedora" en las respuestas al cliente', () => {
+  const res1 = prepareBotResponse(
+    "Te paso con un humano para coordinar tu ubicación. [[DERIVAR_HUMANO]]",
+    "no puedo enviar",
+    knowledge,
+  );
+  assert.equal(res1.text, "Te paso con una vendedora para coordinar tu ubicación.");
+  assert.equal(res1.escalateToHuman, true);
+
+  const res2 = prepareBotResponse(
+    "Un asesor humano continuará atendiéndote.",
+    "consulta horario",
+    knowledge,
+  );
+  assert.equal(res2.text, "Una vendedora continuará atendiéndote.");
+
+  const res3 = prepareBotResponse(
+    "Una vendedora humana te ayuda enseguida.",
+    "ayuda",
+    knowledge,
+  );
+  assert.equal(res3.text, "Una vendedora te ayuda enseguida.");
+});

@@ -91,6 +91,16 @@ function stripOverusedSmiley(text: string): string {
     .replace(/[ \t]+\n/g, "\n");
 }
 
+function normalizeVendedoraWording(text: string): string {
+  const replacement = (match: string) => (/^[UA]/.test(match) ? "Una vendedora" : "una vendedora");
+  return text
+    .replace(/\buna\s+vendedora\s+humana\b/gi, replacement)
+    .replace(/\buna\s+persona\s+humana\b/gi, replacement)
+    .replace(/\bun\s+(?:asesor|agente|representante)\s+humano\b/gi, replacement)
+    .replace(/\b(?:un\s+)?asesor\s+humano\b/gi, replacement)
+    .replace(/\bun\s+humano\b/gi, replacement);
+}
+
 function cleanMarkdownField(raw: string): string {
   return raw.replace(/\*/g, "").trim();
 }
@@ -211,11 +221,13 @@ export function prepareBotResponse(
     confirmedOrder = inferConfirmedOrderFromHistory(response, userMessage, history, escalateToHuman);
   }
   const pendingOrder = inferPendingOrderOnEscalation(history, escalateToHuman, confirmedOrder);
-  let text = stripOverusedSmiley(
-    response
-      .replace(IMAGE_DIRECTIVE, "")
-      .replace(HANDOFF_DIRECTIVE, "")
-      .replace(ORDER_DIRECTIVE, ""),
+  let text = normalizeVendedoraWording(
+    stripOverusedSmiley(
+      response
+        .replace(IMAGE_DIRECTIVE, "")
+        .replace(HANDOFF_DIRECTIVE, "")
+        .replace(ORDER_DIRECTIVE, ""),
+    ),
   )
     .replace(/\*\*([^*\n]+)\*\*/g, "*$1*")
     .replace(/\n{3,}/g, "\n\n")

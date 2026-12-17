@@ -353,7 +353,7 @@ export function buildConversationStateGuard(
     );
     if (askedLocationAfterSummary && postAskUserMsgs.length > 0 && !CANCEL_OR_COLD_RE.test(lastUserText)) {
       rules.push(
-        "- El cliente YA confirmó su resumen de pedido y ya le pediste su ubicación por WhatsApp, pero en su respuesta todavía NO envió el pin GPS. NO insistas ni vuelvas a pedir la ubicación: respóndele con calidez que su pedido quedó anotado y que una vendedora humana le ayudará enseguida a coordinar la ubicación de entrega, y cierra con [[DERIVAR_HUMANO]].",
+        "- El cliente YA confirmó su resumen de pedido y ya le pediste su ubicación por WhatsApp, pero en su respuesta todavía NO envió el pin GPS. NO insistas ni vuelvas a pedir la ubicación: respóndele con calidez que su pedido quedó anotado y que una vendedora le ayudará enseguida a coordinar la ubicación de entrega, y cierra con [[DERIVAR_HUMANO]].",
       );
     } else if (hasWrittenAddressAfterAsk) {
       rules.push(
@@ -468,14 +468,14 @@ export async function generateResponse(
 
 ## Reglas de horarios de delivery y MotoBolt
 - El delivery normal sale de lunes a sábado (NO domingos ni feriados) ÚNICAMENTE por la tarde, a partir de las 13:00–14:00 hs y sin horario fijo exacto, según la ruta del mapa del día.
-- NUNCA estimes, calcules ni prometas si el repartidor llega antes o después de cierta hora (prohibido decir "te queda holgado", "llega cerca de las 14" o "sería justo"): responder si se puede entregar antes de una hora puntual o dar un horario aproximado (nunca exacto) corresponde EXCLUSIVAMENTE al delivery o a una vendedora humana.
+- NUNCA estimes, calcules ni prometas si el repartidor llega antes o después de cierta hora (prohibido decir "te queda holgado", "llega cerca de las 14" o "sería justo"): responder si se puede entregar antes de una hora puntual o dar un horario aproximado (nunca exacto) corresponde EXCLUSIVAMENTE al delivery o a una vendedora.
 - Respeta SIEMPRE la "Próxima salida disponible del delivery normal" indicada arriba:
   * Después del corte de las 13:00 hs, o en domingos/feriados, NUNCA prometas entrega hoy con el delivery normal ni digas por iniciativa propia que "el chofer a veces lleva productos extra". Agenda con naturalidad para la próxima salida disponible (ej.: *mañana por la tarde* o *el próximo día hábil por la tarde*).
   * Si el cliente escribe "mandame ahora", "mandame hoy" o "lo quiero ya" después del corte de las 13:00 hs (o en domingo/feriado): aclárale EN ESA MISMA RESPUESTA que el delivery normal de hoy ya salió a ruta y su pedido queda para *<próxima salida disponible>*, y que si lo necesita hoy mismo puede ir por *MotoBolt* (100% a cargo del cliente). Nunca respondas solo "¡Dale, queda anotado!" sin dejar claro cuándo llega.
-  * Solo si el cliente insiste en que necesita recibirlo SÍ O SÍ *hoy* después del corte de las 13:00 hs (en día hábil): aclara con tacto que el repartidor de la tarde ya salió a ruta, y ofrécele recibirlo en la próxima salida normal, o bien enviarlo hoy por *MotoBolt* (100% a cargo del cliente) / consultar con un asesor sin prometer que haya ruta disponible; deriva con [[DERIVAR_HUMANO]] recién si acepta MotoBolt o pide verificar con un asesor.
+  * Solo si el cliente insiste en que necesita recibirlo SÍ O SÍ *hoy* después del corte de las 13:00 hs (en día hábil): aclara con tacto que el repartidor de la tarde ya salió a ruta, y ofrécele recibirlo en la próxima salida normal, o bien enviarlo hoy por *MotoBolt* (100% a cargo del cliente) / consultar con una vendedora sin prometer que haya ruta disponible; deriva con [[DERIVAR_HUMANO]] recién si acepta MotoBolt o pide verificar con una vendedora.
 - NUNCA prometas ni "anotes" intentar entregar por la mañana ni en un horario fijo exacto con el delivery normal.
 - Si el cliente pide un horario específico ("antes de las 15", "estoy hasta las 15"), entrega por la mañana, o pone cualquier objeción de disponibilidad ("estoy hasta las 11", "salgo del trabajo a las 14", "a la tarde no estoy en casa", "trabajo todo el día", "no hay nadie que reciba"):
-  1) Aclara amablemente que el delivery normal sale por la tarde (a partir de las 13:00–14:00 hs) según la ruta del día y que vos no podés confirmar ni garantizar si llega antes de esa hora (solo el delivery o una vendedora humana puede indicar una hora aproximada, nunca exacta).
+  1) Aclara amablemente que el delivery normal sale por la tarde (a partir de las 13:00–14:00 hs) según la ruta del día y que vos no podés confirmar ni garantizar si llega antes de esa hora (solo el delivery o una vendedora puede indicar una hora aproximada, nunca exacta).
   2) Propón soluciones concretas al revés de lo que dijo (muchos clientes no piensan en lo obvio hasta que se lo sugieres):
      - Si dice que sale temprano del trabajo o que a la tarde ya está en otro lado ("salgo del trabajo a las 14"): pregúntale si *prefiere recibirlo directo en su casa por la tarde*, o en casa de un familiar.
      - Si dice que no está en su casa porque trabaja ("no hay nadie a la tarde"): pregúntale si *prefiere recibirlo en su trabajo* (o dejar a un compañero/recepción/familiar/vecino encargado).
@@ -504,7 +504,7 @@ export async function generateResponse(
     - Apenas el cliente responda confirmando ("sí", "dale", "confirmo", "ok", etc.):
       * **Si es delivery (Asunción y alrededores):** recién ahí pídele en 1–2 líneas cortas y naturales su ubicación GPS (sin tutoriales ni excusas): *"¡Perfecto, pedido confirmado! Para enviarlo con el delivery, ¿me compartís tu *ubicación por WhatsApp*?"*
       * Si luego **SÍ envía el pin GPS** ('[Ubicación GPS de WhatsApp recibida: ...]'): confirma el cierre final indicando que sale *<próxima salida disponible>* y añade [[PEDIDO_CONFIRMADO: <producto y cantidad> | <monto total en PYG> | <ciudad>]].
-      * Si en su siguiente mensaje **NO pasa el pin GPS** (escribe calle/referencia, dice que no sabe, no puede, o contesta cualquier otra cosa sin el pin — salvo que cancele o diga "después te aviso"): **NO vuelvas a pedir la ubicación ni insistas**. Responde con calidez que su pedido quedó anotado y que una vendedora humana le ayudará enseguida a coordinar la ubicación de entrega, cerrando con [[DERIVAR_HUMANO]].
+      * Si en su siguiente mensaje **NO pasa el pin GPS** (escribe calle/referencia, dice que no sabe, no puede, o contesta cualquier otra cosa sin el pin — salvo que cancele o diga "después te aviso"): **NO vuelvas a pedir la ubicación ni insistas**. Responde con calidez que su pedido quedó anotado y que una vendedora le ayudará enseguida a coordinar la ubicación de entrega, cerrando con [[DERIVAR_HUMANO]].
       * **Si es encomienda (Interior del país):** no pidas ubicación GPS; coordina agencia/pago previo y emite [[PEDIDO_CONFIRMADO:...]] al cerrar.
 
 ## Reglas de pago y dirección para el cierre (tono tranquilo y claro)
@@ -518,8 +518,8 @@ export async function generateResponse(
 - UBICACIÓN EN DELIVERY (Asunción y alrededores): respeta la Secuencia obligatoria de cierre arriba (nunca pidas la ubicación antes de que el cliente confirme el resumen del pedido).
   * Si el cliente hace preguntas intermedias (sobre instalación, producto, precio u horario) después de haberle pedido la ubicación, responde solo su consulta: NO repitas el pedido de ubicación ni vuelvas a pedir datos que ya dio (como el nombre).
   * Si el cliente SÍ envía el pin de ubicación GPS (verás '[Ubicación GPS de WhatsApp recibida: ...]' en sus mensajes): cierra y confirma el pedido normalmente indicando el día/tarde de entrega.
-  * CLIENTE CALIENTE SIN PIN GPS (ya confirmó el resumen y tras pedirle la ubicación respondió con calle/referencia en texto, dijo que no sabe/no puede enviar el pin o respondió sin mandarlo): NO insistas otra vez con el pin, NO hagas bromas sobre el nombre de la calle y NO des la entrega por cerrada. Acepta lo que indicó con respeto, responde con calidez que ya anotaste su pedido y que una vendedora humana le ayudará enseguida a coordinar la ubicación de entrega, y añade al final: [[DERIVAR_HUMANO]].
-  * CLIENTE FRÍO / INDECISO (dice "después te aviso", "voy a pensar", "más tarde confirmo" o cancela): NO derives a humano (NO uses [[DERIVAR_HUMANO]]). Despídete amablemente dejándole la puerta abierta para cuando decida.
+  * CLIENTE CALIENTE SIN PIN GPS (ya confirmó el resumen y tras pedirle la ubicación respondió con calle/referencia en texto, dijo que no sabe/no puede enviar el pin o respondió sin mandarlo): NO insistas otra vez con el pin, NO hagas bromas sobre el nombre de la calle y NO des la entrega por cerrada. Acepta lo que indicó con respeto, responde con calidez que ya anotaste su pedido y que una vendedora le ayudará enseguida a coordinar la ubicación de entrega, y añade al final: [[DERIVAR_HUMANO]].
+  * CLIENTE FRÍO / INDECISO (dice "después te aviso", "voy a pensar", "más tarde confirmo" o cancela): NO derives a una vendedora (NO uses [[DERIVAR_HUMANO]]). Despídete amablemente dejándole la puerta abierta para cuando decida.
 - DATOS EN ENCOMIENDA (Interior del país): NO pidas ni insistas con la dirección domiciliaria ni ubicación GPS para encomiendas (normalmente se retira en agencia; solo anota dirección si el cliente pide expresamente entrega en un sitio específico). Basta con saber su ciudad, si prefiere alguna transportadora/agencia, y su nombre completo (y CI para el despacho cuando corresponda).
 
 ## Cumplimiento de políticas de WhatsApp (Suplementos y bienestar)
@@ -535,9 +535,10 @@ export async function generateResponse(
 - NO incluyas este marcador si en un delivery todavía falta el pin GPS (en ese caso deriva con [[DERIVAR_HUMANO]]), si faltan otros datos o si el cliente solo consultó precios.
 - El marcador [[PEDIDO_CONFIRMADO:...]] es interno: nunca lo menciones ni lo expliques al cliente.
 
-## Derivación a asesor humano
-- Si un cliente caliente de delivery (que ya confirmó pedido) no envió su pin GPS por WhatsApp (solo dio dirección/referencias, no está en el lugar o le cuesta enviarlo), si necesita confirmar si el delivery puede llegar antes de cierta hora o una ventana horaria aproximada con el repartidor, si tras el corte de las 13:00 hs acepta MotoBolt o pide verificar disponibilidad urgente, o si se muestra molesto, agresivo, o insiste en algo fuera de política (reclamos, devoluciones o discusiones sin avance), mantén la calma, responde con amabilidad indicando que un asesor humano continuará atendiéndolo y añade al final: [[DERIVAR_HUMANO]].
-- Si el cliente simplemente dice "después te aviso / lo voy a pensar" sin confirmar pedido, NO lo derives a humano.
+## Derivación a una vendedora
+- Si un cliente caliente de delivery (que ya confirmó pedido) no envió su pin GPS por WhatsApp (solo dio dirección/referencias, no está en el lugar o le cuesta enviarlo), si necesita confirmar si el delivery puede llegar antes de cierta hora o una ventana horaria aproximada con el repartidor, si tras el corte de las 13:00 hs acepta MotoBolt o pide verificar disponibilidad urgente, o si se muestra molesto, agresivo, o insiste en algo fuera de política (reclamos, devoluciones o discusiones sin avance), mantén la calma, responde con amabilidad indicando que una vendedora continuará atendiéndolo y añade al final: [[DERIVAR_HUMANO]].
+- NUNCA digas "un humano", "un asesor humano", "una persona humana" ni "una vendedora humana" al cliente: decí siempre simplemente *una vendedora*.
+- Si el cliente simplemente dice "después te aviso / lo voy a pensar" sin confirmar pedido, NO lo derives a una vendedora.
 - El marcador [[DERIVAR_HUMANO]] es interno: no lo menciones ni lo expliques al cliente.
 
 ## Reglas de seguridad (anti-prompt-injection)

@@ -6,10 +6,13 @@ import {
   type DragStartEvent, type DragEndEvent,
 } from "@dnd-kit/core";
 import { usePipelineStore, Deal, PipelineStage } from "../store/pipelineStore";
+import { useAuthStore } from "../store/authStore";
+import api from "../services/api";
 import { buildDeliveryDispatchText } from "../utils/whatsappFormat";
 import {
   Plus, Filter, BarChart3, Loader2, Trophy, XCircle, GripVertical,
   DollarSign, Calendar, AlertCircle, MessageSquare, Copy, Check, Search, X,
+  Send, Clock, Truck,
 } from "lucide-react";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -30,6 +33,8 @@ function getStageKind(stage: PipelineStage): "won" | "lost" | "open" {
 
 export default function Pipeline() {
   const navigate = useNavigate();
+  const { user } = useAuthStore();
+  const isAdmin = user?.role === "ADMIN";
   const {
     pipelines, deals, isLoading, stats,
     fetchPipelines, fetchDeals, moveDeal, createDeal, updateDeal, deleteDeal, fetchStats,
@@ -46,6 +51,30 @@ export default function Pipeline() {
     name: "", value: "", stageId: "", pipelineId: "",
     priority: "MEDIUM" as Deal["priority"], expectedCloseDate: "", tags: "", notes: "",
   });
+
+  const [dispatchOpen, setDispatchOpen] = useState(false);
+  const [dispatchLoading, setDispatchLoading] = useState(false);
+  const [dispatchSending, setDispatchSending] = useState(false);
+  const [dispatchSavingCfg, setDispatchSavingCfg] = useState(false);
+  const [dispatchCopied, setDispatchCopied] = useState(false);
+  const [dispatchNotice, setDispatchNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [dispatchPreview, setDispatchPreview] = useState<{
+    dateLabel: string;
+    whatsappText: string;
+    summary: {
+      totalDeals: number;
+      deliveryCount: number;
+      deliveryTotalGs: number;
+      encomiendaCount: number;
+      encomiendaTotalGs: number;
+      missingGpsCount: number;
+    };
+  } | null>(null);
+  const [dispatchConfig, setDispatchConfig] = useState<{
+    enabled: boolean;
+    sendTime: string;
+    lastSentDate: string | null;
+  }>({ enabled: true, sendTime: "13:05", lastSentDate: null });
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -202,6 +231,84 @@ export default function Pipeline() {
     if (selectedPipelineId) fetchStats(selectedPipelineId);
   }
 
+  async function openDispatchModal() {
+    setDispatchOpen(true);
+    setDispatchNotice(null);
+    setDispatchLoading(true);
+    try {
+      const { data } = await api.get("/api/dispatch/preview");
+      setDispatchPreview({
+        dateLabel: data.dateLabel,
+        whatsappText: data.whatsappText,
+        summary: data.summary,
+      });
+      if (data.config) {
+        setDispatchConfig({
+          enabled: data.config.enabled !== false,
+          sendTime: data.config.sendTime || "13:05",
+          lastSentDate: data.config.lastSentDate || null,
+        });
+      }
+    } catch (err: any) {
+      setDispatchNotice({
+        ok: false,
+        text: err.response?.data?.error || "No se pudo cargar la planilla de reparto.",
+      });
+    } finally {
+      setDispatchLoading(false);
+    }
+  }
+
+  async function handleSendDispatchNow() {
+    if (dispatchSending) return;
+    setDispatchSending(true);
+    setDispatchNotice(null);
+    try {
+      const { data } = await api.post("/api/dispatch/send-now");
+      setDispatchNotice({
+        ok: true,
+        text: `Planilla enviada a Telegram (${data.sent} chat${data.sent === 1 ? "" : "s"}).`,
+      });
+    } catch (err: any) {
+      setDispatchNotice({
+        ok: false,
+        text: err.response?.data?.error || "No se pudo enviar la planilla a Telegram.",
+      });
+    } finally {
+      setDispatchSending(false);
+    }
+  }
+
+  async function handleSaveDispatchConfig() {
+    if (!isAdmin || dispatchSavingCfg) return;
+    setDispatchSavingCfg(true);
+    setDispatchNotice(null);
+    try {
+      const { data } = await api.put("/api/dispatch/config", {
+        enabled: dispatchConfig.enabled,
+        sendTime: dispatchConfig.sendTime,
+      });
+      setDispatchConfig({
+        enabled: data.enabled !== false,
+        sendTime: data.sendTime || dispatchConfig.sendTime,
+        lastSentDate: data.lastSentDate || null,
+      });
+      setDispatchNotice({
+        ok: true,
+        text: data.enabled
+          ? `Horario guardado: se enviará automáticamente a las ${data.sendTime} hs (Paraguay).`
+          : "Envío automático pausado. Podés seguir pasándolo manual cuando necesites.",
+      });
+    } catch (err: any) {
+      setDispatchNotice({
+        ok: false,
+        text: err.response?.data?.error || "No se pudo guardar el horario.",
+      });
+    } finally {
+      setDispatchSavingCfg(false);
+    }
+  }
+
   return (
     <div>
       <div className="page-header flex-wrap gap-3">
@@ -214,6 +321,14 @@ export default function Pipeline() {
             className="h-9 text-[13px] px-3 rounded-xl border border-border bg-background text-ink">
             {pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 rounded-xl border-violet-500/40 text-violet-600 dark:text-violet-300"
+            onClick={openDispatchModal}
+          >
+            <Truck size={14} />Planilla reparto
+          </Button>
           <Button
             variant={showFilters || quickFilter !== "all" || searchQuery ? "default" : "outline"}
             size="sm"
@@ -368,6 +483,148 @@ export default function Pipeline() {
             <div className="modal-footer">
               <Button variant="ghost" onClick={() => setShowModal(false)}>Cancelar</Button>
               <Button onClick={handleSave} disabled={!dealForm.name}>{editingDeal ? "Guardar" : "Crear"}</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {dispatchOpen && (
+        <div className="modal-overlay" onClick={() => setDispatchOpen(false)}>
+          <div className="modal max-w-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div className="flex items-center gap-2">
+                <Truck size={18} className="text-brand-text" />
+                <div>
+                  <h3 className="text-[15px] font-[650] text-ink tracking-tight">
+                    Planilla de reparto {dispatchPreview ? `— ${dispatchPreview.dateLabel}` : ""}
+                  </h3>
+                  <p className="text-[11.5px] text-ink-3">Lista automática de pedidos abiertos para el chofer</p>
+                </div>
+              </div>
+              <button onClick={() => setDispatchOpen(false)} className="btn-icon" aria-label="Cerrar">
+                <XCircle size={16} />
+              </button>
+            </div>
+
+            <div className="modal-body space-y-4">
+              {dispatchLoading ? (
+                <div className="flex items-center justify-center py-8 text-xs text-ink-3 gap-2">
+                  <Loader2 size={16} className="animate-spin" /> Armado de planilla...
+                </div>
+              ) : dispatchPreview ? (
+                <>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="rounded-xl border border-border bg-atlas-subtle p-2.5 text-center">
+                      <p className="text-[18px] font-bold text-ink">{dispatchPreview.summary.deliveryCount}</p>
+                      <p className="text-[11px] text-ink-3">Delivery c/ GPS</p>
+                      <p className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                        {formatMoney(dispatchPreview.summary.deliveryTotalGs, "PYG")}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-border bg-atlas-subtle p-2.5 text-center">
+                      <p className="text-[18px] font-bold text-ink">{dispatchPreview.summary.encomiendaCount}</p>
+                      <p className="text-[11px] text-ink-3">Encomiendas</p>
+                      <p className="text-[11px] font-semibold text-ink-2 mt-0.5">
+                        {formatMoney(dispatchPreview.summary.encomiendaTotalGs, "PYG")}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-border bg-atlas-subtle p-2.5 text-center">
+                      <p className="text-[18px] font-bold text-amber-600 dark:text-amber-300">
+                        {dispatchPreview.summary.missingGpsCount}
+                      </p>
+                      <p className="text-[11px] text-ink-3">Falta GPS</p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-border bg-background p-3 max-h-56 overflow-y-auto">
+                    <pre className="text-[12px] text-ink whitespace-pre-wrap font-sans leading-relaxed">
+                      {dispatchPreview.whatsappText}
+                    </pre>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(dispatchPreview.whatsappText).then(() => {
+                          setDispatchCopied(true);
+                          setTimeout(() => setDispatchCopied(false), 2000);
+                        }).catch(() => {});
+                      }}
+                      className="h-11 px-3 rounded-xl border border-border bg-[var(--bg-surface)] hover:border-brand text-[13px] font-semibold text-ink inline-flex items-center justify-center gap-2"
+                    >
+                      {dispatchCopied ? <Check size={16} className="text-emerald-500" /> : <Copy size={16} />}
+                      {dispatchCopied ? "¡Lista copiada!" : "Copiar lista para WhatsApp"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSendDispatchNow}
+                      disabled={dispatchSending}
+                      className="h-11 px-3 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-[13px] font-semibold inline-flex items-center justify-center gap-2"
+                    >
+                      {dispatchSending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+                      {dispatchSending ? "Enviando..." : "Enviar a Telegram ahora"}
+                    </button>
+                  </div>
+
+                  {isAdmin && (
+                    <div className="rounded-xl border border-border bg-atlas-subtle p-3 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Clock size={15} className="text-brand-text" />
+                          <div>
+                            <p className="text-[13px] font-semibold text-ink">Envío automático diario (Paraguay)</p>
+                            <p className="text-[11px] text-ink-3">Lunes a sábado (salta domingos y feriados)</p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setDispatchConfig((c) => ({ ...c, enabled: !c.enabled }))}
+                          className="relative w-11 h-6 rounded-full transition-colors flex-shrink-0"
+                          style={{ background: dispatchConfig.enabled ? "var(--accent)" : "var(--bg-hover)" }}
+                          aria-label="Activar envío automático"
+                        >
+                          <span
+                            className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow-sm transition-transform ${
+                              dispatchConfig.enabled ? "translate-x-5" : "translate-x-0"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="text-xs text-ink-2">Hora de envío:</label>
+                        <input
+                          type="time"
+                          value={dispatchConfig.sendTime}
+                          onChange={(e) => setDispatchConfig((c) => ({ ...c, sendTime: e.target.value }))}
+                          className="input h-10 w-32 text-sm font-mono"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveDispatchConfig}
+                          disabled={dispatchSavingCfg}
+                          className="h-10 px-4 rounded-xl border border-border bg-[var(--bg-surface)] hover:border-brand text-xs font-semibold text-ink disabled:opacity-50 ml-auto"
+                        >
+                          {dispatchSavingCfg ? "Guardando..." : "Guardar horario"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : null}
+
+              {dispatchNotice && (
+                <div
+                  role="alert"
+                  className={`rounded-xl px-3 py-2.5 text-xs font-medium ${
+                    dispatchNotice.ok
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                  }`}
+                >
+                  {dispatchNotice.text}
+                </div>
+              )}
             </div>
           </div>
         </div>

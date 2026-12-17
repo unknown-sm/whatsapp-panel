@@ -84,6 +84,7 @@ export async function autoAssignAgent(contactId: string, context: {
   source?: string;
   tags?: string[];
   score?: number;
+  orgId?: string;
 }): Promise<string | null> {
   // Try routing rules first
   const routed = await routeConversation(contactId, context);
@@ -92,7 +93,11 @@ export async function autoAssignAgent(contactId: string, context: {
   // If team specified, find available agent in team
   // (simplified: just find the agent with fewest active conversations)
   const agents = await prisma.user.findMany({
-    where: { role: "AGENT", isActive: true },
+    where: {
+      role: "AGENT",
+      isActive: true,
+      ...(context.orgId ? { memberships: { some: { orgId: context.orgId } } } : {}),
+    },
     include: {
       _count: {
         select: {

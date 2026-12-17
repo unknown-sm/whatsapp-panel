@@ -158,6 +158,16 @@ function formatRemaining(expiresAt: string) {
   return `${minutes} min restantes`;
 }
 
+function formatWaitingBadge(isoDate?: string | null): string | null {
+  if (!isoDate) return null;
+  const mins = Math.floor((Date.now() - new Date(isoDate).getTime()) / 60000);
+  if (!Number.isFinite(mins) || mins < 1) return "Ahora";
+  if (mins < 60) return `${mins} min`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} h`;
+  return `${Math.floor(hours / 24)} d`;
+}
+
 function apiError(error: any, fallback: string) {
   return error?.response?.data?.error || fallback;
 }
@@ -691,6 +701,11 @@ export default function Conversations() {
                   ))}
                   {conv.bot && <span className="pill text-[10.5px] !py-0 !px-2">{conv.bot.name}</span>}
                   {conv.assignedAgent && <span className="text-[10.5px] text-ink-3">{conv.assignedAgent.name}</span>}
+                  {conv.status === "waiting_agent" && formatWaitingBadge(conv.messages[0]?.timestamp || conv.updatedAt) && (
+                    <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-300">
+                      <Clock size={9} /> {formatWaitingBadge(conv.messages[0]?.timestamp || conv.updatedAt)}
+                    </span>
+                  )}
                   <span className="ml-auto w-1.5 h-1.5 rounded-full" style={{ background: statusColors[conv.status] || "var(--text-3)" }} title={statusLabels[conv.status]} />
                 </div>
               </div>

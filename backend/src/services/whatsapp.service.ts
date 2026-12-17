@@ -20,7 +20,9 @@ import { findMatchingPromoForBot, formatActivePromoPrompt } from "./promo.servic
 import { prepareBotResponse } from "./bot-response.service";
 import { MessageBatcher } from "./message-batcher.service";
 import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
-import { notifyTelegramBotFailure, notifyTelegramEscalation, notifyTelegramOrder, resolveAppUrl } from "./telegram.service";
+import { getParaguayClockNow } from "./dispatch.service";
+import { autoAssignAgent } from "./routing.service";
+import { notifyTelegramBotFailure, notifyTelegramEscalation, notifyTelegramHumanSla, notifyTelegramOrder, resolveAppUrl } from "./telegram.service";
 
 async function ensureContactTag(contactId: string, name: string, color: string) {
   const tag = await prisma.tag.upsert({
@@ -878,14 +880,26 @@ async function processBotFlow(conversation: any, userMessage: string) {
 
           if (prepared.escalateToHuman) {
             await ensureContactTag(contact.id, "Atender humano", "#EF4444").catch(() => {});
+            let assignedAgentId: string | null = conversation.assignedAgentId || null;
+            if (!assignedAgentId) {
+              assignedAgentId = await autoAssignAgent(contact.id, {
+                tags: ["Atender humano"],
+                orgId: conversation.orgId || contact.orgId || undefined,
+              }).catch(() => null);
+            }
             await prisma.conversation.update({
               where: { id: conversation.id },
-              data: { status: "waiting_agent", humanTakeover: true },
+              data: {
+                status: "waiting_agent",
+                humanTakeover: true,
+                ...(assignedAgentId ? { assignedAgentId } : {}),
+              },
             });
             getIo().emit("conversation:updated", {
               id: conversation.id,
               status: "waiting_agent",
               humanTakeover: true,
+              ...(assignedAgentId ? { assignedAgentId } : {}),
             });
             const escalationReply = prepared.pendingOrder
               ? `${prepared.text}\n[Pedido: ${prepared.pendingOrder.summary}${prepared.pendingOrder.value ? ` · Gs. ${Math.round(prepared.pendingOrder.value).toLocaleString("es-PY")}` : ""}${prepared.pendingOrder.city ? ` · ${prepared.pendingOrder.city}` : ""} — ${prepared.pendingOrder.reason}]`
@@ -896,6 +910,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
               lastUserMessage: userMessage,
               botReply: escalationReply,
               conversationId: conversation.id,
+              assignedAgentId,
               appUrl: resolveAppUrl(),
             }).catch(() => {});
             return;
@@ -1101,4 +1116,67 @@ export async function recoverUnansweredConversations(options?: {
   }
 
   return { checked, retried, alerted };
+}
+
+const humanSlaAlertedMsgs = new Map<string, number>();
+
+export async function checkHumanSlaAlerts(
+  now = new Date(),
+  thresholdMinutes = 15,
+): Promise<{ checked: number; alerted: number }> {
+  const clock = getParaguayClockNow(now);
+  // Solo alertar demora humana en horario operativo de vendedoras (08:00–20:00 Paraguay, lun-sab)
+  if (clock.weekdayIndex === 0 || clock.hour < 8 || clock.hour >= 20) {
+    return { checked: 0, alerted: 0 };
+  }
+
+  const nowMs = now.getTime();
+  for (const [msgId, ts] of humanSlaAlertedMsgs.entries()) {
+    if (nowMs - ts > 6 * 60 * 60 * 1000) humanSlaAlertedMsgs.delete(msgId);
+  }
+
+  const cutoffMax = new Date(nowMs - thresholdMinutes * 60 * 1000);
+  const cutoffMin = new Date(nowMs - 4 * 60 * 60 * 1000);
+
+  const waitingConvs = await prisma.conversation.findMany({
+    where: {
+      status: "waiting_agent",
+      updatedAt: { gte: cutoffMin },
+    },
+    include: {
+      contact: { select: { id: true, name: true, phone: true, orgId: true } },
+      messages: {
+        orderBy: { timestamp: "desc" },
+        take: 1,
+      },
+    },
+    take: 50,
+  });
+
+  let checked = 0;
+  let alerted = 0;
+
+  for (const conv of waitingConvs) {
+    const lastMsg = conv.messages[0];
+    if (!lastMsg || lastMsg.direction !== "inbound") continue;
+    if (lastMsg.timestamp < cutoffMin || lastMsg.timestamp > cutoffMax) continue;
+    checked += 1;
+
+    if (humanSlaAlertedMsgs.has(lastMsg.id)) continue;
+    humanSlaAlertedMsgs.set(lastMsg.id, nowMs);
+    alerted += 1;
+
+    const waitingMinutes = Math.max(thresholdMinutes, Math.round((nowMs - lastMsg.timestamp.getTime()) / 60000));
+    await notifyTelegramHumanSla(conv.orgId || conv.contact.orgId || "", {
+      contactName: conv.contact.name,
+      contactPhone: conv.contact.phone,
+      lastUserMessage: lastMsg.content,
+      waitingMinutes,
+      conversationId: conv.id,
+      assignedAgentId: conv.assignedAgentId,
+      appUrl: resolveAppUrl(),
+    }).catch(() => {});
+  }
+
+  return { checked, alerted };
 }

@@ -1,0 +1,136 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  classifyDispatchDeals,
+  formatDailyDispatch,
+  isValidSendTime,
+  shouldTriggerScheduledDispatch,
+  type DispatchDealItem,
+} from "../src/services/dispatch.service";
+import { isSupplementDeal } from "../src/services/post-sale.service";
+import { buildTelegramHumanSlaMessage } from "../src/services/telegram.service";
+
+describe("dispatch.service & post-sale", () => {
+  it("clasifica correctamente delivery con GPS, encomiendas al interior y falta GPS", () => {
+    const deals: DispatchDealItem[] = [
+      {
+        id: "d1",
+        name: "2x Filtro Purificador",
+        value: 200000,
+        tags: ["pedido-bot", "Luque"],
+        contact: { name: "Luis", phone: "595983118784", latitude: -25.3259, longitude: -57.4798 },
+      },
+      {
+        id: "d2",
+        name: "1x Combo Omega 3",
+        value: 170000,
+        tags: ["pedido-bot", "Concepción"],
+        contact: { name: "Domingo", phone: "595976832970", latitude: null, longitude: null },
+      },
+      {
+        id: "d3",
+        name: "1x Goma Sello Blanco",
+        value: 80000,
+        tags: ["pedido-bot", "Capiatá", "falta-gps"],
+        contact: { name: "Carlos", phone: "595981222333", address: "Capiatá km 20" },
+      },
+    ];
+
+    const classified = classifyDispatchDeals(deals);
+    assert.equal(classified.deliveryReady.length, 1);
+    assert.equal(classified.encomiendas.length, 1);
+    assert.equal(classified.missingGps.length, 1);
+
+    const formatted = formatDailyDispatch(deals, {
+      dateLabel: "17/12/2026",
+      appUrl: "https://crm.seiva.com.py",
+    });
+    assert.equal(formatted.summary.deliveryTotalGs, 200000);
+    assert.equal(formatted.summary.encomiendaTotalGs, 170000);
+    assert.equal(formatted.summary.missingGpsCount, 1);
+    assert.match(formatted.whatsappText, /PLANILLA DE REPARTO — 17\/12\/2026/);
+    assert.match(formatted.whatsappText, /https:\/\/www\.google\.com\/maps\?q=-25\.3259,-57\.4798/);
+    assert.match(formatted.whatsappText, /Total a rendir delivery:\* 200\.000 Gs\./);
+    assert.ok(formatted.telegramParts.length >= 1);
+    assert.match(formatted.telegramParts[0], /DELIVERY ASUNCIÓN Y ALREDEDORES \(1\)/);
+  });
+
+  it("valida horario configurable HH:MM y dispara en hora Paraguay sin duplicar mismo dia", () => {
+    assert.equal(isValidSendTime("13:05"), true);
+    assert.equal(isValidSendTime("08:30"), true);
+    assert.equal(isValidSendTime("25:00"), false);
+    assert.equal(isValidSendTime("13:5"), false);
+
+    // Jueves 17/12/2026 13:06 Paraguay = 16:06 UTC
+    const thu1306 = new Date("2026-12-17T16:06:00.000Z");
+    assert.equal(
+      shouldTriggerScheduledDispatch(
+        { enabled: true, sendTime: "13:05", includeDays: [1, 2, 3, 4, 5, 6], lastSentDate: null },
+        thu1306,
+      ),
+      true,
+    );
+
+    // Antes de la hora configurada (ej: si cambiaron a 14:30) no dispara a las 13:06
+    assert.equal(
+      shouldTriggerScheduledDispatch(
+        { enabled: true, sendTime: "14:30", includeDays: [1, 2, 3, 4, 5, 6], lastSentDate: null },
+        thu1306,
+      ),
+      false,
+    );
+
+    // Si cambiaron a 11:30 y son las 11:32 Paraguay (14:32 UTC), sí dispara
+    const thu1132 = new Date("2026-12-17T14:32:00.000Z");
+    assert.equal(
+      shouldTriggerScheduledDispatch(
+        { enabled: true, sendTime: "11:30", includeDays: [1, 2, 3, 4, 5, 6], lastSentDate: null },
+        thu1132,
+      ),
+      true,
+    );
+
+    // No duplica el mismo día ni corre en feriado/domingo/desactivado
+    assert.equal(
+      shouldTriggerScheduledDispatch(
+        { enabled: true, sendTime: "13:05", includeDays: [1, 2, 3, 4, 5, 6], lastSentDate: "2026-12-17" },
+        thu1306,
+      ),
+      false,
+    );
+    const sun1306 = new Date("2026-12-20T16:06:00.000Z");
+    assert.equal(
+      shouldTriggerScheduledDispatch(
+        { enabled: true, sendTime: "13:05", includeDays: [1, 2, 3, 4, 5, 6], lastSentDate: null },
+        sun1306,
+      ),
+      false,
+    );
+    const xmas1306 = new Date("2026-12-25T16:06:00.000Z");
+    assert.equal(
+      shouldTriggerScheduledDispatch(
+        { enabled: true, sendTime: "13:05", includeDays: [1, 2, 3, 4, 5, 6], lastSentDate: null },
+        xmas1306,
+      ),
+      false,
+    );
+  });
+
+  it("distingue suplementos de hogar para recompra y construye alerta SLA humana", () => {
+    assert.equal(isSupplementDeal({ name: "2x Berberina 120 capsulas" }), true);
+    assert.equal(isSupplementDeal({ name: "Omega 3 Puro + Magnesio citrato" }), true);
+    assert.equal(isSupplementDeal({ name: "2x Filtro Purificador de Agua" }), false);
+
+    const sla = buildTelegramHumanSlaMessage({
+      contactName: "Ana",
+      contactPhone: "+595 981 555 444",
+      lastUserMessage: "Hola, sigo esperando ubicación",
+      waitingMinutes: 18,
+      conversationId: "conv-sla-1",
+      appUrl: "https://crm.seiva.com.py",
+    });
+    assert.match(sla.html, /CLIENTE ESPERANDO RESPUESTA/);
+    assert.match(sla.html, /~18 min/);
+    assert.equal(sla.buttons[0][0].text, "💬 Atender ahora en CRM");
+  });
+});

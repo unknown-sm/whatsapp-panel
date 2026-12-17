@@ -3,6 +3,7 @@ import { addScoreByCondition } from "./leadscore.service";
 import { emitN8nEvent } from "./n8n.service";
 import { markContactConversion } from "./playbook.service";
 import * as attributionService from "./attribution.service";
+import { schedulePostSaleForWonDeal } from "./post-sale.service";
 import {
   sendOrderCreatedEvent,
   sendPurchaseEvent,
@@ -438,6 +439,13 @@ export async function applyDealOutcomeSideEffects(
     addScoreByCondition(deal.orgId || "", deal.contactId, "DEAL_WON", `Deal ganado: ${deal.name}`).catch(() => {});
     markContactConversion(deal.contactId, deal.value).catch(() => {});
     attributionService.markConversion(deal.contactId, deal.value).catch(() => {});
+    schedulePostSaleForWonDeal({
+      id: deal.id,
+      name: deal.name,
+      contactId: deal.contactId,
+      orgId: deal.orgId,
+      contact: contact ? { name: contact.name, phone: contact.phone } : null,
+    }).catch(() => {});
     emitN8nEvent(
       "deal.won",
       {

@@ -188,6 +188,32 @@ export function buildTelegramOrderMessage(params: {
   };
 }
 
+export function buildTelegramHumanSlaMessage(params: {
+  contactName?: string | null;
+  contactPhone: string;
+  lastUserMessage?: string;
+  waitingMinutes: number;
+  conversationId: string;
+  appUrl: string;
+}): { html: string; buttons: TelegramInlineButton[][] } {
+  const digits = (params.contactPhone || "").replace(/\D/g, "");
+  const displayName = escapeTelegramHtml(params.contactName?.trim() || params.contactPhone || "Cliente");
+  const lines = [
+    "⏰ <b>CLIENTE ESPERANDO RESPUESTA</b>",
+    `👤 <b>${displayName}</b>${digits ? ` (<code>+${digits}</code>)` : ""}`,
+    `⏱️ <b>Sin respuesta hace:</b> ~${Math.max(1, Math.round(params.waitingMinutes))} min`,
+  ];
+
+  if (params.lastUserMessage?.trim()) {
+    lines.push(`💬 <b>Último mensaje:</b> ${escapeTelegramHtml(truncateText(params.lastUserMessage, 220))}`);
+  }
+
+  const rows = buildActionButtons(params.conversationId, digits, params.appUrl);
+  if (rows[0]?.[0]) rows[0][0].text = "💬 Atender ahora en CRM";
+
+  return { html: lines.join("\n"), buttons: rows };
+}
+
 export function buildTelegramBotFailureMessage(params: {
   contactName?: string | null;
   contactPhone: string;
@@ -489,6 +515,22 @@ async function broadcastToChats(
   return { sent, errors };
 }
 
+async function resolveRecipientsWithAssignedAgent(
+  orgId: string,
+  baseChatIds: string[],
+  assignedAgentId?: string | null,
+): Promise<string[]> {
+  if (!assignedAgentId) return baseChatIds;
+  try {
+    const agentMap = await readAgentChatsMap(orgId);
+    const agentChatId = agentMap[assignedAgentId]?.chatId;
+    if (!agentChatId || baseChatIds.includes(agentChatId)) return baseChatIds;
+    return [agentChatId, ...baseChatIds];
+  } catch {
+    return baseChatIds;
+  }
+}
+
 export async function notifyTelegramEscalation(
   orgId: string,
   params: {
@@ -497,23 +539,57 @@ export async function notifyTelegramEscalation(
     lastUserMessage?: string;
     botReply?: string;
     conversationId: string;
+    assignedAgentId?: string | null;
     appUrl?: string;
   },
 ): Promise<void> {
   try {
     const cfg = await getRawTelegramConfig(orgId);
-    if (!cfg.enabled || !cfg.notifyEscalations || !cfg.botToken || cfg.chatIds.length === 0) return;
+    if (!cfg.enabled || !cfg.notifyEscalations || !cfg.botToken) return;
+    const recipients = await resolveRecipientsWithAssignedAgent(orgId, cfg.chatIds, params.assignedAgentId);
+    if (recipients.length === 0) return;
 
     const payload = buildTelegramEscalationMessage({
       ...params,
       appUrl: params.appUrl || resolveAppUrl(),
     });
-    const { errors } = await broadcastToChats(cfg.botToken, cfg.chatIds, payload.html, payload.buttons);
+    const { errors } = await broadcastToChats(cfg.botToken, recipients, payload.html, payload.buttons);
     if (errors.length > 0) {
       console.warn("[TELEGRAM] Fallo parcial enviando derivacion:", errors.join("; "));
     }
   } catch (err) {
     console.warn("[TELEGRAM] Error enviando alerta de derivacion:", (err as Error).message);
+  }
+}
+
+export async function notifyTelegramHumanSla(
+  orgId: string,
+  params: {
+    contactName?: string | null;
+    contactPhone: string;
+    lastUserMessage?: string;
+    waitingMinutes: number;
+    conversationId: string;
+    assignedAgentId?: string | null;
+    appUrl?: string;
+  },
+): Promise<void> {
+  try {
+    const cfg = await getRawTelegramConfig(orgId);
+    if (!cfg.enabled || !cfg.notifyEscalations || !cfg.botToken) return;
+    const recipients = await resolveRecipientsWithAssignedAgent(orgId, cfg.chatIds, params.assignedAgentId);
+    if (recipients.length === 0) return;
+
+    const payload = buildTelegramHumanSlaMessage({
+      ...params,
+      appUrl: params.appUrl || resolveAppUrl(),
+    });
+    const { errors } = await broadcastToChats(cfg.botToken, recipients, payload.html, payload.buttons);
+    if (errors.length > 0) {
+      console.warn("[TELEGRAM] Fallo parcial enviando alerta SLA:", errors.join("; "));
+    }
+  } catch (err) {
+    console.warn("[TELEGRAM] Error enviando alerta SLA:", (err as Error).message);
   }
 }
 
@@ -936,7 +1012,10 @@ export async function pollTelegramUpdates(
         try {
           const offset = await readPollOffset(token);
           const qs = offset > 0 ? `limit=50&timeout=0&offset=${offset}` : "limit=50&timeout=0";
-          const res = await fetchImpl(`https://api.telegram.org/bot${token}/getUpdates?${qs}`);
+          const res = await fetchImpl(
+            `https://api.telegram.org/bot${token}/getUpdates?${qs}`,
+            fetchImpl === fetch ? { signal: AbortSignal.timeout(12_000) } : undefined,
+          );
           const data = (await res.json().catch(() => null)) as any;
 
           if (!res.ok || !data?.ok) {

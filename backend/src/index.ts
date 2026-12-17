@@ -35,8 +35,11 @@ import tagRoutes from "./routes/tag.routes";
 import telegramRoutes from "./routes/telegram.routes";
 import webhookEventRoutes from "./routes/webhook-event.routes";
 import userRoutes from "./routes/user.routes";
+import dispatchRoutes from "./routes/dispatch.routes";
 import { runPendingWebhookEvents } from "./services/webhook-event.service";
-import { recoverUnansweredConversations } from "./services/whatsapp.service";
+import { checkHumanSlaAlerts, recoverUnansweredConversations } from "./services/whatsapp.service";
+import { checkScheduledDailyDispatches, getParaguayClockNow } from "./services/dispatch.service";
+import { checkScheduledPostSaleMessages } from "./services/post-sale.service";
 import { checkFollowUps } from "./services/followup.service";
 import * as reportsService from "./services/reports.service";
 import { checkWeeklySalesLearningDigest } from "./services/sales-learning.service";
@@ -487,6 +490,7 @@ app.use("/api/n8n", n8nAdminRoutes);
 app.use("/api/tags", tagRoutes);
 app.use("/api/webhook-events", webhookEventRoutes);
 app.use("/api/users", userRoutes);
+app.use("/api/dispatch", dispatchRoutes);
 
 // SPA fallback: send index.html for any non-API route
 if (process.env.NODE_ENV === "production" || process.env.SERVE_FRONTEND === "true") {
@@ -599,13 +603,16 @@ const followUpInterval = setInterval(checkFollowUps, 5 * 60 * 1000);
 // Broadcast cron job (every minute)
 const broadcastInterval = setInterval(checkScheduledBroadcasts, 60 * 1000);
 
-// Reports cron job (every hour, generates daily report at 8am)
+// Reports cron job (hora Paraguay 08:00 AM, sin duplicar en el mismo día)
+let lastDailyReportPyDate: string | null = null;
 const reportsInterval = setInterval(async () => {
   const now = new Date();
-  if (now.getHours() === 8 && now.getMinutes() < 5) {
+  const py = getParaguayClockNow(now);
+  if (py.hour === 8 && py.minute < 10 && lastDailyReportPyDate !== py.dateKey) {
+    lastDailyReportPyDate = py.dateKey;
     try {
       await reportsService.saveReport("daily");
-      console.log("Daily report auto-generated");
+      console.log(`Daily report auto-generated (${py.dateKey} Paraguay)`);
     } catch (err) {
       console.error("Report cron error:", err);
     }
@@ -625,6 +632,21 @@ const initialTelegramPollTimer = setTimeout(() => {
   pollTelegramUpdates().catch(() => {});
 }, 3000);
 
+// Planilla diaria de reparto automática (chequea cada 60s contra la hora Paraguay configurada)
+const dispatchInterval = setInterval(() => {
+  checkScheduledDailyDispatches().catch(() => {});
+}, 60 * 1000);
+
+// Alerta SLA si una vendedora demora >15 min en responder un chat en waiting_agent (cada 2 min)
+const humanSlaInterval = setInterval(() => {
+  checkHumanSlaAlerts().catch(() => {});
+}, 2 * 60 * 1000);
+
+// Post-venta automático 24h y recompra suplementos 25 días (cada 15 min)
+const postSaleInterval = setInterval(() => {
+  checkScheduledPostSaleMessages().catch(() => {});
+}, 15 * 60 * 1000);
+
 function gracefulShutdown(signal: string) {
   console.log(`[SHUTDOWN] Señal ${signal} recibida. Cerrando recursos ordenadamente...`);
   clearInterval(webhookInterval);
@@ -635,6 +657,9 @@ function gracefulShutdown(signal: string) {
   clearInterval(reportsInterval);
   clearInterval(telegramPollInterval);
   clearTimeout(initialTelegramPollTimer);
+  clearInterval(dispatchInterval);
+  clearInterval(humanSlaInterval);
+  clearInterval(postSaleInterval);
 
   server.close(async () => {
     console.log("[SHUTDOWN] Servidor HTTP cerrado.");

@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import api from "../services/api";
 import { useAuthStore } from "../store/authStore";
 import { useTranslation } from "react-i18next";
-import { Save, Wifi, WifiOff, Plus, Trash2, Check, TestTube, Eye, EyeOff, Play, Bot, Webhook, Copy, RefreshCw, Power, PowerOff, Send, Bell, ExternalLink, Loader2, Search, Key, Users, Clock, Sparkles } from "lucide-react";
+import { Save, Wifi, WifiOff, Plus, Trash2, Check, TestTube, Eye, EyeOff, Play, Bot, Webhook, Copy, RefreshCw, Power, PowerOff, Send, Bell, ExternalLink, Loader2, Search, Key, Users, Clock, Sparkles, Upload, ShieldCheck } from "lucide-react";
 function N8n(){
   const[,sw]=useState<any[]>([]);const[i,si]=useState(false);const[r,sr]=useState("");const[e,se]=useState("");
   const[ak,sak]=useState("");const[au,sau]=useState("");const[sc,ssc]=useState(false);
@@ -131,7 +131,7 @@ export default function Settings() {
   const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
   const [searchParams, setSearchParams] = useSearchParams();
-  const validTabs = ["whatsapp", "telegram", "ai", "bots", "users", "customfields", "webhooks", "tags", "n8n"] as const;
+  const validTabs = ["whatsapp", "telegram", "encomiendas", "ai", "bots", "users", "customfields", "webhooks", "tags", "n8n"] as const;
   type SettingsTabId = (typeof validTabs)[number];
   const initialTab = validTabs.includes(searchParams.get("tab") as SettingsTabId)
     ? (searchParams.get("tab") as SettingsTabId)
@@ -160,6 +160,7 @@ export default function Settings() {
     { id: "whatsapp" as const, label: t("settings.tabs.whatsapp") },
     ...(user?.role === "ADMIN" ? [{ id: "users" as const, label: "Equipo y Vendedoras" }] : []),
     ...(user?.role === "ADMIN" ? [{ id: "telegram" as const, label: "Telegram" }] : []),
+    ...(user?.role === "ADMIN" ? [{ id: "encomiendas" as const, label: "Pruebas Encomiendas" }] : []),
     { id: "ai" as const, label: t("settings.tabs.ai") },
     { id: "bots" as const, label: t("settings.tabs.bots") },
     ...(user?.role === "ADMIN" ? [{ id: "customfields" as const, label: t("settings.tabs.custom_fields") }] : []),
@@ -193,6 +194,7 @@ export default function Settings() {
 
       {activeTab === "whatsapp" && <WhatsappSettings />}
       {activeTab === "telegram" && user?.role === "ADMIN" && <TelegramSettings />}
+      {activeTab === "encomiendas" && user?.role === "ADMIN" && <EncomiendaProofsSettings />}
       {activeTab === "ai" && <AISettings />}
       {activeTab === "bots" && <BotSettings />}
       {activeTab === "users" && user?.role === "ADMIN" && <UserSettings />}
@@ -3151,6 +3153,311 @@ function TelegramSettings() {
             {testingAlerts ? "Enviando..." : "Probar bot de atencion"}
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+interface EncomiendaProofItemUI {
+  id: string;
+  imageUrl: string;
+  city?: string;
+  caption?: string;
+  active: boolean;
+  createdAt: string;
+}
+
+function EncomiendaProofsSettings() {
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [enabled, setEnabled] = useState(true);
+  const [maxPhotosPerChat, setMaxPhotosPerChat] = useState(2);
+  const [items, setItems] = useState<EncomiendaProofItemUI[]>([]);
+  const [uploadCity, setUploadCity] = useState("");
+  const [uploadCaption, setUploadCaption] = useState("");
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const mediaBase = import.meta.env.VITE_API_URL || "";
+
+  useEffect(() => {
+    loadProofs();
+  }, []);
+
+  async function loadProofs() {
+    setLoading(true);
+    try {
+      const { data } = await api.get("/api/encomienda-proofs");
+      setEnabled(data.enabled !== false);
+      setMaxPhotosPerChat(Number(data.maxPhotosPerChat) || 2);
+      setItems(Array.isArray(data.items) ? data.items : []);
+    } catch {
+      setNotice({ ok: false, text: "No se pudieron cargar las fotos de encomiendas." });
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSaveSettings() {
+    setSaving(true);
+    setNotice(null);
+    try {
+      const { data } = await api.put("/api/encomienda-proofs/settings", { enabled, maxPhotosPerChat });
+      setEnabled(data.enabled !== false);
+      setMaxPhotosPerChat(Number(data.maxPhotosPerChat) || 2);
+      setNotice({ ok: true, text: "Configuración guardada. El bot ya usa estas fotos para generar confianza." });
+    } catch (err: any) {
+      setNotice({ ok: false, text: err.response?.data?.error || "Error guardando ajustes" });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleFilesUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    setUploading(true);
+    setNotice(null);
+    let uploaded = 0;
+    let lastErr = "";
+    for (const file of files) {
+      const fd = new FormData();
+      fd.append("file", file);
+      if (uploadCity.trim()) fd.append("city", uploadCity.trim());
+      if (uploadCaption.trim()) fd.append("caption", uploadCaption.trim());
+      try {
+        await api.post("/api/encomienda-proofs/upload", fd, {
+          headers: { "Content-Type": "multipart/form-data" },
+        });
+        uploaded += 1;
+      } catch (err: any) {
+        lastErr = err.response?.data?.error || "Error subiendo imagen";
+      }
+    }
+    e.target.value = "";
+    setUploadCity("");
+    setUploadCaption("");
+    await loadProofs();
+    if (uploaded > 0) {
+      setNotice({
+        ok: true,
+        text: `${uploaded} ${uploaded === 1 ? "foto agregada" : "fotos agregadas"} correctamente.`,
+      });
+    } else if (lastErr) {
+      setNotice({ ok: false, text: lastErr });
+    }
+    setUploading(false);
+  }
+
+  async function toggleItemActive(item: EncomiendaProofItemUI) {
+    try {
+      const { data } = await api.put(`/api/encomienda-proofs/${item.id}`, { active: !item.active });
+      setItems(Array.isArray(data.items) ? data.items : []);
+    } catch {}
+  }
+
+  async function deleteItem(itemId: string) {
+    if (!confirm("¿Eliminar esta foto de encomienda?")) return;
+    try {
+      const { data } = await api.delete(`/api/encomienda-proofs/${itemId}`);
+      setItems(Array.isArray(data.items) ? data.items : []);
+      setNotice({ ok: true, text: "Foto eliminada." });
+    } catch {
+      setNotice({ ok: false, text: "No se pudo eliminar la foto." });
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center gap-2 py-8 text-sm text-ink-3">
+        <Loader2 className="h-4 w-4 animate-spin" /> Cargando pruebas de encomiendas...
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-4xl space-y-5">
+      {/* Card 1: Configuracion automatica */}
+      <div className="card rounded-2xl p-5 space-y-4">
+        <div className="flex items-start gap-3">
+          <div className="w-9 h-9 rounded-xl bg-violet-500/15 text-violet-600 dark:text-violet-300 flex items-center justify-center flex-shrink-0">
+            <ShieldCheck className="h-5 w-5" />
+          </div>
+          <div>
+            <h3 className="text-base font-semibold text-ink">Pruebas de Encomiendas Pasadas (Confianza Interior)</h3>
+            <p className="text-xs text-ink-3 mt-0.5">
+              Cuando un cliente del interior dude de transferir antes, pida referencias o desconfíe, el bot le envía automáticamente fotos reales de paquetes y boletas anteriores (máximo 1 vez por chat, priorizando su ciudad).
+            </p>
+          </div>
+        </div>
+
+        <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 cursor-pointer">
+          <div>
+            <p className="text-sm font-medium text-ink">Enviar fotos automáticamente cuando un cliente del interior duda o pide referencias</p>
+            <p className="text-xs text-ink-3">Ayuda a cerrar encomiendas con pago previo sin pasar todo a una vendedora.</p>
+          </div>
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(e) => setEnabled(e.target.checked)}
+            className="h-4 w-4 accent-violet-600"
+          />
+        </label>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold text-ink-2">Cantidad de fotos por envío de confianza</p>
+            <div className="flex flex-wrap gap-1.5">
+              {[1, 2, 3].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setMaxPhotosPerChat(n)}
+                  className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
+                    maxPhotosPerChat === n
+                      ? "border-violet-500 bg-violet-600 text-white"
+                      : "border-slate-200 dark:border-slate-700 text-ink-2 hover:border-violet-400"
+                  }`}
+                >
+                  {n} {n === 1 ? "foto" : "fotos"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSaveSettings}
+            disabled={saving}
+            className="btn-primary rounded-xl text-sm disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            <Save className="h-4 w-4" />
+            {saving ? "Guardando..." : "Guardar ajustes"}
+          </button>
+        </div>
+      </div>
+
+      {/* Card 2: Subir fotos */}
+      <div className="card rounded-2xl p-5 space-y-4">
+        <h3 className="text-base font-semibold text-ink">Subir fotos de encomiendas despachadas</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-medium text-ink-2 mb-1">Ciudad destino (opcional)</label>
+            <input
+              value={uploadCity}
+              onChange={(e) => setUploadCity(e.target.value)}
+              placeholder="Ej: Concepción, Encarnación, Ciudad del Este"
+              className="input w-full rounded-xl text-sm"
+            />
+            <p className="text-[11px] text-ink-3 mt-1">Si el cliente es de esa ciudad, el bot prioriza esta foto.</p>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-ink-2 mb-1">Descripción / pie de foto (opcional)</label>
+            <input
+              value={uploadCaption}
+              onChange={(e) => setUploadCaption(e.target.value)}
+              placeholder="Ej: Encomienda despachada por NSA"
+              className="input w-full rounded-xl text-sm"
+            />
+          </div>
+        </div>
+
+        <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-dashed border-violet-500/50 bg-violet-500/5 hover:bg-violet-500/10 text-sm font-medium text-violet-600 dark:text-violet-300 cursor-pointer transition-colors">
+          {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+          <span>{uploading ? "Subiendo fotos..." : "Elegir una o varias fotos (JPG, PNG, WEBP)"}</span>
+          <input
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            multiple
+            disabled={uploading}
+            onChange={handleFilesUpload}
+            className="hidden"
+          />
+        </label>
+
+        <p className="text-[11.5px] text-amber-600 dark:text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-xl px-3 py-2">
+          Consejo de privacidad: recortá o tapá números de teléfono o C.I. de otros clientes en las guías antes de subirlas.
+        </p>
+
+        {notice && (
+          <div
+            className={`rounded-xl px-3 py-2 text-xs ${
+              notice.ok
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+            }`}
+          >
+            {notice.text}
+          </div>
+        )}
+      </div>
+
+      {/* Card 3: Galeria */}
+      <div className="card rounded-2xl p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-semibold text-ink">Fotos cargadas ({items.length})</h3>
+          <span className="text-xs text-ink-3">
+            {items.filter((i) => i.active).length} activas
+          </span>
+        </div>
+
+        {items.length === 0 ? (
+          <p className="text-sm text-ink-3 py-4 text-center">
+            Todavía no subiste fotos de encomiendas. Subí 2 o 3 fotos de paquetes/boletas arriba para que el bot las envíe cuando un cliente del interior dude.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {items.map((item) => (
+              <div
+                key={item.id}
+                className={`rounded-2xl border overflow-hidden flex flex-col ${
+                  item.active
+                    ? "border-slate-200 dark:border-slate-800 bg-[var(--bg-surface)]"
+                    : "border-slate-200/60 dark:border-slate-800/60 opacity-60"
+                }`}
+              >
+                <div className="aspect-[4/3] bg-slate-100 dark:bg-slate-900 overflow-hidden relative">
+                  <img
+                    src={`${mediaBase}${item.imageUrl}`}
+                    alt={item.caption || item.city || "Encomienda enviada"}
+                    className="w-full h-full object-cover"
+                  />
+                  {item.city && (
+                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[11px] font-medium bg-black/70 text-white">
+                      {item.city}
+                    </span>
+                  )}
+                </div>
+                <div className="p-3 space-y-2.5 flex-1 flex flex-col justify-between">
+                  <p className="text-xs text-ink-2 line-clamp-2">
+                    {item.caption || (item.city ? `Encomienda enviada a ${item.city}` : "Encomienda despachada")}
+                  </p>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleItemActive(item)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium border ${
+                        item.active
+                          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+                          : "border-slate-300 dark:border-slate-700 text-ink-3"
+                      }`}
+                    >
+                      {item.active ? "Activa" : "Pausada"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteItem(item.id)}
+                      className="px-2.5 py-1 rounded-lg text-xs border border-rose-500/30 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-1"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Eliminar
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

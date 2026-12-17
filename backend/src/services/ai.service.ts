@@ -5,6 +5,7 @@ import { Anthropic } from "@anthropic-ai/sdk";
 import { getKnowledgeContent } from "./knowledge.service";
 import { getLiveInventoryContext } from "./store-inventory.service";
 import { encrypt, decrypt, isEncrypted } from "./crypto.service";
+import { detectInteriorTrustNeed } from "./encomienda-proof.service";
 
 const NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
 const DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1";
@@ -109,6 +110,7 @@ export function sanitizeUserPromptContent(content: string, maxLen = MAX_USER_MES
     .replace(/\[\[\s*IMAGEN\s*:[^\]]*\]\]/gi, "[imagen-omitida]")
     .replace(/\[\[\s*DERIVAR_HUMANO\s*\]\]/gi, "[derivacion-omitida]")
     .replace(/\[\[\s*PEDIDO_CONFIRMADO\s*:[^\]]*\]\]/gi, "[pedido-omitido]")
+    .replace(/\[\[\s*ENVIAR_PRUEBAS_ENCOMIENDA\s*\]\]/gi, "[pruebas-omitidas]")
     .trim();
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}...` : cleaned;
 }
@@ -477,6 +479,8 @@ export function buildConversationStateGuard(
     now?: Date;
     humanOpenHour?: number;
     humanCloseHour?: number;
+    hasEncomiendaProofs?: boolean;
+    encomiendaProofsAlreadySent?: boolean;
   },
 ): string {
   const handoffTiming = getParaguayHumanAttentionStatus(context?.now, {
@@ -585,6 +589,15 @@ export function buildConversationStateGuard(
     );
   }
 
+  if (context?.hasEncomiendaProofs && !context?.encomiendaProofsAlreadySent) {
+    const trustCheck = detectInteriorTrustNeed(relevant);
+    if (trustCheck.needsTrust) {
+      rules.push(
+        `- El cliente es del interior${trustCheck.cityHint ? ` (${trustCheck.cityHint})` : ""} y expresó duda de transferir antes, miedo o pidió referencias: tranquilizalo con empatía, mencioná nuestra tienda oficial *seiva.com.py* y avisale que le compartís ahora mismo unas fotos de encomiendas reales enviadas recientemente, añadiendo en una línea aparte al final: [[ENVIAR_PRUEBAS_ENCOMIENDA]].`,
+      );
+    }
+  }
+
   if (rules.length === 0) return "";
   return ["## Estado actual de esta conversación (OBLIGATORIO)", ...rules].join("\n");
 }
@@ -603,6 +616,8 @@ export async function generateResponse(
     hasAdReferral?: boolean;
     humanOpenHour?: number;
     humanCloseHour?: number;
+    hasEncomiendaProofs?: boolean;
+    encomiendaProofsAlreadySent?: boolean;
   }
 ): Promise<string> {
   let config = await prisma.aIConfig.findUnique({ where: { id: configId } });
@@ -742,7 +757,11 @@ export async function generateResponse(
 - Si un cliente caliente de delivery (que ya confirmó pedido) no envió su pin GPS por WhatsApp (solo dio dirección/referencias, no está en el lugar o le cuesta enviarlo), si necesita confirmar si el delivery puede llegar antes de cierta hora o una ventana horaria aproximada con el repartidor, si tras el corte de las 13:00 hs acepta MotoBolt o pide verificar disponibilidad urgente, o si se muestra molesto, agresivo, o insiste en algo fuera de política (reclamos, devoluciones o discusiones sin avance), mantén la calma, responde con amabilidad indicando que una vendedora continuará atendiéndolo y añade al final: [[DERIVAR_HUMANO]].
 - **PROHIBIDO cerrar con una pregunta de venta o confirmación** (ej. "¿Me confirmás para agendarlo?", "¿Cuántas llevás?") en el mismo mensaje donde incluís [[DERIVAR_HUMANO]]: al derivar, el bot se pausa y nadie respondería si el cliente contesta esa pregunta.
 - **Horario de atención al derivar (OBLIGATORIO):** si el "Estado actual de vendedoras" indica FUERA DE HORARIO (noche, madrugada, domingo o feriado), PROHIBIDO decir "enseguida", "ahora mismo" o "en breve"; indicá con claridad cuándo le escribe la vendedora (ej. *hoy a partir de las 08:00 hs* o *mañana desde las 08:00 hs*).
-- **Desconfianza en pago previo / reclamos (interior):** si el cliente desconfía de transferir antes (miedo a estafa, "carceleros") o reclama por un pedido anterior, NO empujes la venta ni pidas confirmar el pedido en ese mensaje. Mantené calma y empatía, dale señales reales de confianza (nuestra tienda oficial *seiva.com.py*, foto del paquete y boleta/guía verificable de la encomienda al despachar) y avisale que una vendedora le escribe (según el horario de atención) para resolverlo personalmente, cerrando con [[DERIVAR_HUMANO]].
+- **Desconfianza en pago previo / reclamos (interior):** si el cliente desconfía de transferir antes (miedo a estafa, "carceleros") o reclama por un pedido anterior, NO empujes la venta ni pidas confirmar el pedido en ese mensaje. Mantené calma y empatía, dale señales reales de confianza (nuestra tienda oficial *seiva.com.py*, foto del paquete y boleta/guía verificable de la encomienda al despachar) y avisale que una vendedora le escribe (según el horario de atención) para resolverlo personalmente, cerrando con [[DERIVAR_HUMANO]].${
+  options?.hasEncomiendaProofs && !options?.encomiendaProofsAlreadySent
+    ? `\n- **Pruebas reales de encomiendas (Confianza Interior):** tenés fotos reales de encomiendas despachadas disponibles para enviar automáticamente. Cuando un cliente del interior dude de transferir antes, tenga miedo a estafa o pida referencias/pruebas, tranquilizalo con calidez, mencioná *seiva.com.py* y dile que le compartís ahora mismo unas fotos de encomiendas reales enviadas recientemente, añadiendo al final en una línea aparte: [[ENVIAR_PRUEBAS_ENCOMIENDA]]. Si solo tenía duda de confianza (sin reclamo de un pedido anterior ni insulto grave), NO te apagues con [[DERIVAR_HUMANO]]: dejá la charla abierta para cerrar la venta tras mostrarle las pruebas. El marcador [[ENVIAR_PRUEBAS_ENCOMIENDA]] es interno: nunca lo expliques al cliente.`
+    : ""
+}
 - NUNCA digas "un humano", "un asesor humano", "una persona humana" ni "una vendedora humana" al cliente: decí siempre simplemente *una vendedora*.
 - Si el cliente simplemente dice "después te aviso / lo voy a pensar" sin confirmar pedido, NO lo derives a una vendedora.
 - El marcador [[DERIVAR_HUMANO]] es interno: no lo menciones ni lo expliques al cliente.
@@ -755,6 +774,8 @@ export async function generateResponse(
       hasAdReferral: options?.hasAdReferral,
       humanOpenHour: options?.humanOpenHour,
       humanCloseHour: options?.humanCloseHour,
+      hasEncomiendaProofs: options?.hasEncomiendaProofs,
+      encomiendaProofsAlreadySent: options?.encomiendaProofsAlreadySent,
     });
     if (stateGuard) {
       systemPrompt += `\n\n${stateGuard}`;

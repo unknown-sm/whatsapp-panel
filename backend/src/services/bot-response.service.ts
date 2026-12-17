@@ -3,6 +3,7 @@ import { getParaguayHumanAttentionStatus } from "./ai.service";
 const IMAGE_DIRECTIVE = /\[\[IMAGEN:\s*(https?:\/\/[^\s\]]+)\s*\]\]/gi;
 const HANDOFF_DIRECTIVE = /\[\[DERIVAR_HUMANO\]\]/gi;
 const ORDER_DIRECTIVE = /\[\[PEDIDO_CONFIRMADO:\s*([^\]]+)\]\]/gi;
+const ENCOMIENDA_PROOFS_DIRECTIVE = /\[\[ENVIAR_PRUEBAS_ENCOMIENDA\]\]/gi;
 const ORDER_SUMMARY_BLOCK_RE = /resumen\s+de\s+tu\s+pedido/i;
 const GPS_MARKER_RE = /\[Ubicación GPS de WhatsApp recibida:/i;
 const ASKING_LOCATION_RE = /compart[ií]s\s+tu\s+\*?ubicaci[oó]n|necesito\s+tu\s+\*?ubicaci[oó]n|pas[aá](?:me|nos)\s+tu\s+\*?ubicaci[oó]n|mand(?:a|á|ame)\s+tu\s+\*?ubicaci[oó]n/i;
@@ -24,6 +25,7 @@ export type PreparedBotResponse = {
   imageUrl: string | null;
   catalogRequested: boolean;
   escalateToHuman: boolean;
+  sendEncomiendaProofs: boolean;
   confirmedOrder: ConfirmedOrderData | null;
   pendingOrder: PendingOrderData | null;
 };
@@ -278,6 +280,7 @@ export function prepareBotResponse(
   const catalogUrl = knowledge.match(/^PAGINA_ORIGEN:\s*(https?:\/\/\S+)\s*$/m)?.[1] || null;
 
   const escalateToHuman = HANDOFF_DIRECTIVE.test(response);
+  const sendEncomiendaProofs = ENCOMIENDA_PROOFS_DIRECTIVE.test(response);
   let confirmedOrder: ConfirmedOrderData | null = null;
   const orderMatch = [...response.matchAll(ORDER_DIRECTIVE)][0];
   if (orderMatch?.[1]) {
@@ -299,7 +302,8 @@ export function prepareBotResponse(
         response
           .replace(IMAGE_DIRECTIVE, "")
           .replace(HANDOFF_DIRECTIVE, "")
-          .replace(ORDER_DIRECTIVE, ""),
+          .replace(ORDER_DIRECTIVE, "")
+          .replace(ENCOMIENDA_PROOFS_DIRECTIVE, ""),
       ),
     ),
     escalateToHuman,
@@ -322,6 +326,7 @@ export function prepareBotResponse(
     imageUrl: catalogRequested ? null : selectedProduct?.imageUrl || knownImage || autoSingleProduct?.imageUrl || null,
     catalogRequested,
     escalateToHuman,
+    sendEncomiendaProofs,
     confirmedOrder,
     pendingOrder,
   };

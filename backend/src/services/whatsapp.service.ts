@@ -21,6 +21,7 @@ import { prepareBotResponse } from "./bot-response.service";
 import { MessageBatcher } from "./message-batcher.service";
 import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
 import { getParaguayClockNow } from "./dispatch.service";
+import { detectInteriorTrustNeed, getEncomiendaProofConfig, selectEncomiendaProofPhotos } from "./encomienda-proof.service";
 import { autoAssignAgent } from "./routing.service";
 import {
   clearConversationTelegramAlerts,
@@ -880,12 +881,15 @@ async function processBotFlow(conversation: any, userMessage: string) {
             ].join("\n")
           : "";
       const combinedPromoPrompt = [promoPrompt, adReferralPrompt].filter(Boolean).join("\n\n");
-      const [knowledge, liveInventory, playbookPrompt, handoffPolicy] = await Promise.all([
+      const [knowledge, liveInventory, playbookPrompt, handoffPolicy, encomiendaProofConfig] = await Promise.all([
         getKnowledgeContent(bot.id),
         getLiveInventoryContext(aiMessages),
         getPlaybookPromptForContact(conversation.contactId).catch(() => ""),
         getHandoffPolicyConfig(conversation.orgId),
+        getEncomiendaProofConfig(conversation.orgId).catch(() => null),
       ]);
+      const hasActiveProofs = Boolean(encomiendaProofConfig?.enabled && encomiendaProofConfig.items.some((i) => i.active));
+      const proofsAlreadySent = Boolean(contextVars.encomiendaProofsSentAt);
       const combinedKnowledge = [knowledge, liveInventory].filter(Boolean).join("\n\n");
       const response = await generateResponse(configId, aiMessages, {
         botId: bot.id,
@@ -896,6 +900,8 @@ async function processBotFlow(conversation: any, userMessage: string) {
         hasAdReferral: Boolean(adRef?.headline || adRef?.body),
         humanOpenHour: handoffPolicy.humanOpenHour,
         humanCloseHour: handoffPolicy.humanCloseHour,
+        hasEncomiendaProofs: hasActiveProofs,
+        encomiendaProofsAlreadySent: proofsAlreadySent,
       });
       if (response) {
         const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
@@ -939,6 +945,45 @@ async function processBotFlow(conversation: any, userMessage: string) {
           }
           // Lead scoring: MESSAGE_SENT
           addScoreByCondition(conversation.orgId || "", conversation.contactId, "MESSAGE_SENT", "Mensaje enviado por IA").catch(() => {});
+
+          // Pruebas reales de encomiendas pasadas: si es cliente del interior con desconfianza o pedido de referencias
+          if (!proofsAlreadySent && hasActiveProofs) {
+            const trustCheck = detectInteriorTrustNeed(aiMessages);
+            if (prepared.sendEncomiendaProofs || trustCheck.needsTrust) {
+              const selectedProofs = selectEncomiendaProofPhotos(encomiendaProofConfig!, {
+                cityHint: trustCheck.cityHint,
+              });
+              if (selectedProofs.length > 0) {
+                contextVars.encomiendaProofsSentAt = new Date().toISOString();
+                await prisma.conversation
+                  .update({
+                    where: { id: conversation.id },
+                    data: { contextVars },
+                  })
+                  .catch(() => {});
+
+                for (const proof of selectedProofs) {
+                  await sleep(1200);
+                  const caption =
+                    proof.caption?.trim() ||
+                    (proof.city ? `Encomienda enviada a ${proof.city} 📦` : "Encomienda enviada recientemente 📦");
+                  const proofSent = await sendSinglePromoImage(engine, contact.phone, proof.imageUrl, caption);
+                  if (proofSent) {
+                    const proofMsg = await prisma.message.create({
+                      data: {
+                        conversationId: conversation.id,
+                        direction: "outbound",
+                        type: "image",
+                        content: caption,
+                        mediaUrl: proof.imageUrl,
+                      },
+                    });
+                    getIo().emit("message:new", { ...proofMsg, timestamp: proofMsg.timestamp.toISOString() });
+                  }
+                }
+              }
+            }
+          }
 
           if (prepared.confirmedOrder) {
             removeContactTagByName(contact.id, "Falta GPS").catch(() => {});

@@ -353,3 +353,15 @@ test('adjunta foto de producto unico ante consulta puntual (ej. "Ververina tenes
   );
   assert.equal(comparison.imageUrl, null);
 });
+
+test("detecta y oculta [[ENVIAR_PRUEBAS_ENCOMIENDA]] para enviar fotos de confianza", () => {
+  const res = prepareBotResponse(
+    "Entiendo tu consulta! Podés ver nuestra web *seiva.com.py* y ahora mismo te paso fotos de encomiendas reales.\n[[ENVIAR_PRUEBAS_ENCOMIENDA]]",
+    "tienen referencias?",
+    knowledge,
+  );
+  assert.equal(res.sendEncomiendaProofs, true);
+  assert.equal(res.escalateToHuman, false);
+  assert.doesNotMatch(res.text, /ENVIAR_PRUEBAS_ENCOMIENDA/);
+  assert.match(res.text, /fotos de encomiendas reales/);
+});

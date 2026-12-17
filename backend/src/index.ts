@@ -36,6 +36,7 @@ import telegramRoutes from "./routes/telegram.routes";
 import webhookEventRoutes from "./routes/webhook-event.routes";
 import userRoutes from "./routes/user.routes";
 import dispatchRoutes from "./routes/dispatch.routes";
+import encomiendaProofRoutes from "./routes/encomienda-proof.routes";
 import { runPendingWebhookEvents } from "./services/webhook-event.service";
 import { checkHumanSlaAlerts, recoverUnansweredConversations } from "./services/whatsapp.service";
 import { checkScheduledDailyDispatches, getParaguayClockNow } from "./services/dispatch.service";
@@ -491,6 +492,7 @@ app.use("/api/tags", tagRoutes);
 app.use("/api/webhook-events", webhookEventRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/dispatch", dispatchRoutes);
+app.use("/api/encomienda-proofs", encomiendaProofRoutes);
 
 // SPA fallback: send index.html for any non-API route
 if (process.env.NODE_ENV === "production" || process.env.SERVE_FRONTEND === "true") {

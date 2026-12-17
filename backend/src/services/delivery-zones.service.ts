@@ -1,0 +1,249 @@
+import prisma from "../lib/prisma";
+
+export interface DeliveryZonesConfig {
+  groupedCities: string[];
+  groupedDefaultDay: string;
+  confirmCities: string[];
+}
+
+export const DEFAULT_DELIVERY_ZONES_CONFIG: DeliveryZonesConfig = {
+  groupedCities: ["Ypané", "Areguá", "Itauguá"],
+  groupedDefaultDay: "sábados",
+  confirmCities: ["Limpio"],
+};
+
+const SETTING_PREFIX = "delivery_zones_";
+
+const CITY_ALIASES: Record<string, string[]> = {
+  itaugua: ["itaugua", "itagua"],
+  ypane: ["ypane"],
+  aregua: ["aregua"],
+  limpio: ["limpio"],
+};
+
+const DAILY_ZONE_CITY_RE =
+  /\b(?:asuncion|luque|san\s+lorenzo|fernando\s+de\s+la\s+mora|lambare|mariano\s+roque\s+alonso|villa\s+elisa|nemby|capiata|san\s+antonio)\b/i;
+
+export function normalizeCityText(text: string): string {
+  return String(text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function parseCityListInput(raw: string | string[] | undefined): string[] {
+  const parts = Array.isArray(raw)
+    ? raw
+    : typeof raw === "string"
+      ? raw.split(/[\n,;]+/)
+      : [];
+
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of parts) {
+    const clean = String(part || "").trim();
+    const norm = normalizeCityText(clean);
+    if (!clean || !norm || seen.has(norm)) continue;
+    seen.add(norm);
+    out.push(clean);
+    if (out.length >= 40) break;
+  }
+  return out;
+}
+
+function expandAliases(city: string): string[] {
+  const norm = normalizeCityText(city);
+  if (!norm) return [];
+  const aliases = CITY_ALIASES[norm];
+  return aliases ? Array.from(new Set([norm, ...aliases])) : [norm];
+}
+
+function findLastAliasMatch(
+  normalizedText: string,
+  cities: string[],
+): { matchedCity: string; index: number } | null {
+  let best: { matchedCity: string; index: number } | null = null;
+  for (const city of cities) {
+    for (const term of expandAliases(city)) {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`\\b${escaped}\\b`, "gi");
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(normalizedText)) !== null) {
+        if (!best || match.index >= best.index) {
+          best = { matchedCity: city, index: match.index };
+        }
+      }
+    }
+  }
+  return best;
+}
+
+export function matchDeliveryZone(
+  text: string,
+  config: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
+): { zone: "grouped" | "confirm" | null; matchedCity?: string } {
+  const norm = normalizeCityText(text);
+  if (!norm) return { zone: null };
+
+  const groupedHit = findLastAliasMatch(norm, config.groupedCities || []);
+  const confirmHit = findLastAliasMatch(norm, config.confirmCities || []);
+
+  if (!groupedHit && !confirmHit) return { zone: null };
+  if (groupedHit && !confirmHit) return { zone: "grouped", matchedCity: groupedHit.matchedCity };
+  if (confirmHit && !groupedHit) return { zone: "confirm", matchedCity: confirmHit.matchedCity };
+  return groupedHit!.index >= confirmHit!.index
+    ? { zone: "grouped", matchedCity: groupedHit!.matchedCity }
+    : { zone: "confirm", matchedCity: confirmHit!.matchedCity };
+}
+
+export function detectConversationDeliveryZone(
+  messages: { role: string; content: string }[],
+  config: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
+): { zone: "grouped" | "confirm" | null; matchedCity?: string } {
+  const userMsgs = messages.filter((m) => m.role === "user" && m.content?.trim());
+  for (let i = userMsgs.length - 1; i >= 0; i -= 1) {
+    const raw = userMsgs[i].content;
+    const hit = matchDeliveryZone(raw, config);
+    const dailyHit = DAILY_ZONE_CITY_RE.test(normalizeCityText(raw));
+    if (hit.zone && !dailyHit) {
+      return hit;
+    }
+    if (dailyHit && !hit.zone) {
+      return { zone: null };
+    }
+    if (hit.zone && dailyHit) {
+      const norm = normalizeCityText(raw);
+      const dailyMatch = norm.match(DAILY_ZONE_CITY_RE);
+      const dailyIdx = dailyMatch?.index ?? -1;
+      const groupedHit = findLastAliasMatch(norm, config.groupedCities || []);
+      const confirmHit = findLastAliasMatch(norm, config.confirmCities || []);
+      const zoneIdx = Math.max(groupedHit?.index ?? -1, confirmHit?.index ?? -1);
+      if (dailyIdx > zoneIdx) {
+        return { zone: null };
+      }
+      return hit;
+    }
+  }
+  return { zone: null };
+}
+
+export function formatDeliveryZonesPrompt(
+  config: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
+): string {
+  const grouped = (config.groupedCities || []).join(", ");
+  const confirm = (config.confirmCities || []).join(", ");
+  const defaultDay = (config.groupedDefaultDay || "sábados").trim();
+
+  if (!grouped && !confirm) return "";
+
+  const lines: string[] = [
+    "## Zonas alejadas y reglas especiales de cobertura (OBLIGATORIO)",
+  ];
+
+  if (grouped) {
+    lines.push(
+      `- **Zona alejada con ruta agrupada (${grouped}):** SÍ llevamos con delivery gratis (en pedidos desde 150.000 Gs. o productos con promo incluida) y pago al recibir, pero como son zonas más alejadas agrupamos varios pedidos antes de salir. NUNCA prometas entrega "hoy por la tarde" ni "mañana por la tarde" para estas ciudades.`,
+      `  * Explica con claridad y tono positivo: *"¡Sí llegamos a [ciudad] con delivery y pagás al recibir! Como es una zona más alejada, coordinamos el día de entrega agrupando pedidos hacia allá (normalmente vamos los ${defaultDay}, o antes si se juntan varios pedidos en la zona)."*`,
+      `  * Cierra igual el pedido completo: en el Resumen de tu pedido poné *"Entrega: día a confirmar según ruta (habitualmente ${defaultDay} o antes si se juntan pedidos)"*, pedí la confirmación y luego la ubicación GPS como siempre.`,
+      `  * Si el cliente dice que lo necesita urgente hoy sí o sí, ofrécele recibir en otra dirección de trabajo/familiar dentro de la zona diaria (sin transferir antes) o avisá que una vendedora revisa si hay salida/MotoBolt con [[DERIVAR_HUMANO]].`,
+    );
+  }
+
+  if (confirm) {
+    lines.push(
+      `- **Zona sujeta a disponibilidad (${confirm}):** En esta ciudad la cobertura de delivery es variable según la ruta de la semana. NUNCA prometas delivery gratis ni asegures día de salida.`,
+      `  * Explica amablemente que para esa ciudad el delivery depende de la ruta disponible de la semana y **preguntá primero** si cuenta con otra dirección más céntrica donde recibir (por ejemplo trabajo o casa de un familiar en Mariano Roque Alonso, Luque o Asunción, aclarando que puede dejar a alguien encargado y pagar al recibir sin transferir antes).`,
+      `  * Si confirma que solo puede recibir en ${confirm}, anotá producto, cantidad y nombre del cliente, avisa que una vendedora le confirmará la cobertura, costo o envío alternativo y cierra con [[DERIVAR_HUMANO]].`,
+    );
+  }
+
+  return lines.join("\n");
+}
+
+export function buildDeliveryZoneStateGuard(
+  messages: { role: string; content: string }[],
+  config: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
+): string[] {
+  const detected = detectConversationDeliveryZone(messages, config);
+  if (!detected.zone || !detected.matchedCity) return [];
+
+  const defaultDay = (config.groupedDefaultDay || "sábados").trim();
+  if (detected.zone === "grouped") {
+    return [
+      `- El cliente indicó zona alejada con ruta agrupada (*${detected.matchedCity}*): PROHIBIDO prometer que el delivery sale "hoy por la tarde" o "mañana por la tarde". Aclara amablemente que se entrega agrupando pedidos de la zona (habitualmente los *${defaultDay}*, o antes si se juntan varios pedidos), toma igual el Resumen de tu pedido con *"Entrega: a confirmar según ruta (${defaultDay} o antes si se juntan pedidos)"* y pide la ubicación GPS al confirmar.`,
+    ];
+  }
+
+  return [
+    `- El cliente indicó zona sujeta a disponibilidad (*${detected.matchedCity}*): PROHIBIDO prometer delivery gratis o fecha segura de entrega en esa ciudad. Aclara que la llegada depende de la ruta de la semana y preguntale primero si tiene otra dirección más céntrica (ej. trabajo o familiar en Mariano Roque Alonso, Luque o Asunción, aclarando que NO hace falta transferir antes). Si solo puede recibir en ${detected.matchedCity}, anota producto, cantidad y nombre y deriva con [[DERIVAR_HUMANO]] para confirmar cobertura o alternativa.`,
+  ];
+}
+
+function settingKey(orgId?: string | null): string {
+  return `${SETTING_PREFIX}${orgId || "default"}`;
+}
+
+function normalizeConfig(raw: any): DeliveryZonesConfig {
+  const groupedCities =
+    raw && Array.isArray(raw.groupedCities)
+      ? parseCityListInput(raw.groupedCities)
+      : raw && typeof raw.groupedCities === "string"
+        ? parseCityListInput(raw.groupedCities)
+        : [...DEFAULT_DELIVERY_ZONES_CONFIG.groupedCities];
+
+  const confirmCities =
+    raw && Array.isArray(raw.confirmCities)
+      ? parseCityListInput(raw.confirmCities)
+      : raw && typeof raw.confirmCities === "string"
+        ? parseCityListInput(raw.confirmCities)
+        : [...DEFAULT_DELIVERY_ZONES_CONFIG.confirmCities];
+
+  const groupedDefaultDay =
+    typeof raw?.groupedDefaultDay === "string" && raw.groupedDefaultDay.trim()
+      ? raw.groupedDefaultDay.trim().slice(0, 40)
+      : DEFAULT_DELIVERY_ZONES_CONFIG.groupedDefaultDay;
+
+  return { groupedCities, groupedDefaultDay, confirmCities };
+}
+
+export async function getDeliveryZonesConfig(orgId?: string | null): Promise<DeliveryZonesConfig> {
+  const row = await prisma.setting.findUnique({ where: { key: settingKey(orgId) } }).catch(() => null);
+  if (!row?.value) {
+    return {
+      groupedCities: [...DEFAULT_DELIVERY_ZONES_CONFIG.groupedCities],
+      groupedDefaultDay: DEFAULT_DELIVERY_ZONES_CONFIG.groupedDefaultDay,
+      confirmCities: [...DEFAULT_DELIVERY_ZONES_CONFIG.confirmCities],
+    };
+  }
+  try {
+    return normalizeConfig(JSON.parse(row.value));
+  } catch {
+    return {
+      groupedCities: [...DEFAULT_DELIVERY_ZONES_CONFIG.groupedCities],
+      groupedDefaultDay: DEFAULT_DELIVERY_ZONES_CONFIG.groupedDefaultDay,
+      confirmCities: [...DEFAULT_DELIVERY_ZONES_CONFIG.confirmCities],
+    };
+  }
+}
+
+export async function saveDeliveryZonesConfig(
+  orgId: string | undefined,
+  input: { groupedCities?: string[] | string; groupedDefaultDay?: string; confirmCities?: string[] | string },
+): Promise<DeliveryZonesConfig> {
+  const current = await getDeliveryZonesConfig(orgId);
+  const next = normalizeConfig({
+    groupedCities: input.groupedCities !== undefined ? input.groupedCities : current.groupedCities,
+    groupedDefaultDay:
+      input.groupedDefaultDay !== undefined ? input.groupedDefaultDay : current.groupedDefaultDay,
+    confirmCities: input.confirmCities !== undefined ? input.confirmCities : current.confirmCities,
+  });
+  const key = settingKey(orgId);
+  await prisma.setting.upsert({
+    where: { key },
+    create: { key, value: JSON.stringify(next) },
+    update: { value: JSON.stringify(next) },
+  });
+  return next;
+}

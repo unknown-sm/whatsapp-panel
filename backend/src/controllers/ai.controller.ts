@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import * as aiService from "../services/ai.service";
+import * as deliveryZonesService from "../services/delivery-zones.service";
 import { decrypt, isEncrypted } from "../services/crypto.service";
 import { z } from "zod";
 import { AuthRequest } from "../middleware/auth";
@@ -104,5 +105,23 @@ export async function updateHandoffSettings(req: AuthRequest, res: Response) {
     res.json({ settings });
   } catch (error: any) {
     res.status(400).json({ error: error.message || "Error guardando politica IA" });
+  }
+}
+
+export async function getDeliveryZones(req: AuthRequest, res: Response) {
+  try {
+    const zones = await deliveryZonesService.getDeliveryZonesConfig(req.user?.orgId);
+    res.json({ zones });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || "Error obteniendo zonas de delivery" });
+  }
+}
+
+export async function updateDeliveryZones(req: AuthRequest, res: Response) {
+  try {
+    const zones = await deliveryZonesService.saveDeliveryZonesConfig(req.user?.orgId, req.body || {});
+    res.json({ zones });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || "Error guardando zonas de delivery" });
   }
 }

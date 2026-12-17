@@ -6,6 +6,11 @@ import { getKnowledgeContent } from "./knowledge.service";
 import { getLiveInventoryContext } from "./store-inventory.service";
 import { encrypt, decrypt, isEncrypted } from "./crypto.service";
 import { detectInteriorTrustNeed } from "./encomienda-proof.service";
+import {
+  buildDeliveryZoneStateGuard,
+  formatDeliveryZonesPrompt,
+  type DeliveryZonesConfig,
+} from "./delivery-zones.service";
 
 const NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
 const DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1";
@@ -481,6 +486,7 @@ export function buildConversationStateGuard(
     humanCloseHour?: number;
     hasEncomiendaProofs?: boolean;
     encomiendaProofsAlreadySent?: boolean;
+    deliveryZones?: DeliveryZonesConfig;
   },
 ): string {
   const handoffTiming = getParaguayHumanAttentionStatus(context?.now, {
@@ -611,6 +617,11 @@ export function buildConversationStateGuard(
     }
   }
 
+  const zoneRules = buildDeliveryZoneStateGuard(relevant, context?.deliveryZones);
+  for (const zr of zoneRules) {
+    rules.push(zr);
+  }
+
   if (rules.length === 0) return "";
   return ["## Estado actual de esta conversación (OBLIGATORIO)", ...rules].join("\n");
 }
@@ -633,6 +644,7 @@ export async function generateResponse(
     humanCloseHour?: number;
     hasEncomiendaProofs?: boolean;
     encomiendaProofsAlreadySent?: boolean;
+    deliveryZones?: DeliveryZonesConfig;
   }
 ): Promise<string> {
   let config = await prisma.aIConfig.findUnique({ where: { id: configId } });
@@ -672,10 +684,11 @@ export async function generateResponse(
     if (options.customerContextPrompt) {
       systemPrompt += `\n\n${options.customerContextPrompt}`;
     }
+    const deliveryZonesBlock = formatDeliveryZonesPrompt(options?.deliveryZones);
     systemPrompt += `\n\n${formatParaguayDeliveryClock(new Date(), {
       openHour: options?.humanOpenHour,
       closeHour: options?.humanCloseHour,
-    })}
+    })}${deliveryZonesBlock ? `\n\n${deliveryZonesBlock}` : ""}
 
 ## Reglas del canal WhatsApp
 - Ya estás atendiendo al cliente DENTRO de WhatsApp: NUNCA le digas que "escriba por WhatsApp" ni lo mandes a otro número (como +595 992 120 303) para concretar su pedido; coordina el pedido directamente en este chat.
@@ -796,6 +809,7 @@ export async function generateResponse(
       humanCloseHour: options?.humanCloseHour,
       hasEncomiendaProofs: options?.hasEncomiendaProofs,
       encomiendaProofsAlreadySent: options?.encomiendaProofsAlreadySent,
+      deliveryZones: options?.deliveryZones,
     });
     if (stateGuard) {
       systemPrompt += `\n\n${stateGuard}`;

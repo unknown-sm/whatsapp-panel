@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { listConfigs, createConfig, updateConfig, deleteConfig, setDefault, testGenerate, suggestResponses, getHandoffSettings, updateHandoffSettings } from "../controllers/ai.controller";
+import { listConfigs, createConfig, updateConfig, deleteConfig, setDefault, testGenerate, suggestResponses, getHandoffSettings, updateHandoffSettings, getDeliveryZones, updateDeliveryZones } from "../controllers/ai.controller";
 import { authMiddleware, requireAdmin } from "../middleware/auth";
 
 const router = Router();
@@ -10,6 +10,8 @@ router.use(authMiddleware);
 router.get("/", listConfigs);
 router.get("/handoff-settings", getHandoffSettings);
 router.put("/handoff-settings", requireAdmin, updateHandoffSettings);
+router.get("/delivery-zones", getDeliveryZones);
+router.put("/delivery-zones", requireAdmin, updateDeliveryZones);
 router.post("/", requireAdmin, createConfig);
 router.put("/:id", requireAdmin, updateConfig);
 router.delete("/:id", requireAdmin, deleteConfig);

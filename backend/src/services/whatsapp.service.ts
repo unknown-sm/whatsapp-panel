@@ -22,6 +22,12 @@ import { MessageBatcher } from "./message-batcher.service";
 import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
 import { getParaguayClockNow } from "./dispatch.service";
 import { detectInteriorTrustNeed, getEncomiendaProofConfig, selectEncomiendaProofPhotos } from "./encomienda-proof.service";
+import {
+  DEFAULT_DELIVERY_ZONES_CONFIG,
+  detectConversationDeliveryZone,
+  getDeliveryZonesConfig,
+  matchDeliveryZone,
+} from "./delivery-zones.service";
 import { autoAssignAgent } from "./routing.service";
 import {
   clearConversationTelegramAlerts,
@@ -934,11 +940,12 @@ async function processBotFlow(conversation: any, userMessage: string) {
             ].join("\n")
           : "";
       const combinedPromoPrompt = [promoPrompt, adReferralPrompt].filter(Boolean).join("\n\n");
-      const [knowledge, liveInventory, playbookPrompt, handoffPolicy, encomiendaProofConfig, contactRecord, pastDeals] = await Promise.all([
+      const [knowledge, liveInventory, playbookPrompt, handoffPolicy, deliveryZones, encomiendaProofConfig, contactRecord, pastDeals] = await Promise.all([
         getKnowledgeContent(bot.id),
         getLiveInventoryContext(aiMessages),
         getPlaybookPromptForContact(conversation.contactId).catch(() => ""),
         getHandoffPolicyConfig(conversation.orgId),
+        getDeliveryZonesConfig(conversation.orgId).catch(() => DEFAULT_DELIVERY_ZONES_CONFIG),
         getEncomiendaProofConfig(conversation.orgId).catch(() => null),
         prisma.contact.findUnique({ where: { id: conversation.contactId } }),
         prisma.deal.findMany({
@@ -971,6 +978,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
         hasAdReferral: Boolean(adRef?.headline || adRef?.body),
         humanOpenHour: handoffPolicy.humanOpenHour,
         humanCloseHour: handoffPolicy.humanCloseHour,
+        deliveryZones,
         hasEncomiendaProofs: hasActiveProofs,
         encomiendaProofsAlreadySent: proofsAlreadySent,
       });
@@ -1109,8 +1117,13 @@ async function processBotFlow(conversation: any, userMessage: string) {
           }
 
           if (prepared.confirmedOrder) {
+            const orderZone = matchDeliveryZone(prepared.confirmedOrder.city || "", deliveryZones);
+            const isGroupedZone = orderZone.zone === "grouped";
             removeContactTagByName(contact.id, "Falta GPS").catch(() => {});
             ensureContactTag(contact.id, "Pedido confirmado", "#10B981").catch(() => {});
+            if (isGroupedZone) {
+              ensureContactTag(contact.id, "Zona alejada", "#F59E0B").catch(() => {});
+            }
             notifyTelegramOrder(conversation.orgId || contact.orgId || "", {
               contactName: contact.name,
               contactPhone: contact.phone,
@@ -1118,6 +1131,11 @@ async function processBotFlow(conversation: any, userMessage: string) {
               value: prepared.confirmedOrder.value,
               city: prepared.confirmedOrder.city,
               hasGps: contact.latitude !== null && contact.latitude !== undefined,
+              ...(isGroupedZone
+                ? {
+                    deliveryNote: `Zona alejada (${orderZone.matchedCity || prepared.confirmedOrder.city}) · agrupar ruta (${deliveryZones.groupedDefaultDay})`,
+                  }
+                : {}),
               conversationId: conversation.id,
               appUrl: resolveAppUrl(),
             }).catch(() => {});
@@ -1130,6 +1148,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
                 summary: prepared.confirmedOrder.summary,
                 value: prepared.confirmedOrder.value,
                 city: prepared.confirmedOrder.city,
+                ...(isGroupedZone ? { extraTags: ["zona-alejada"] } : {}),
               });
               if (!deal.metaOrderEventSentAt) {
                 dispatchOrderCreatedToMeta(deal).catch(() => {});
@@ -1141,7 +1160,12 @@ async function processBotFlow(conversation: any, userMessage: string) {
           }
 
           if (prepared.pendingOrder && !prepared.confirmedOrder) {
+            const pendingZone = matchDeliveryZone(prepared.pendingOrder.city || "", deliveryZones);
+            const isGroupedPending = pendingZone.zone === "grouped";
             ensureContactTag(contact.id, "Falta GPS", "#F59E0B").catch(() => {});
+            if (isGroupedPending) {
+              ensureContactTag(contact.id, "Zona alejada", "#F59E0B").catch(() => {});
+            }
             try {
               const { deal } = await createOrUpdateOrderDealForContact({
                 contactId: contact.id,
@@ -1151,7 +1175,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
                 summary: prepared.pendingOrder.summary,
                 value: prepared.pendingOrder.value,
                 city: prepared.pendingOrder.city,
-                extraTags: ["falta-gps"],
+                extraTags: isGroupedPending ? ["falta-gps", "zona-alejada"] : ["falta-gps"],
                 notePrefix: `Pedido confirmado (${prepared.pendingOrder.reason})`,
               });
               getIo().emit("deal:updated", { contactId: contact.id, dealId: deal.id });
@@ -1162,6 +1186,10 @@ async function processBotFlow(conversation: any, userMessage: string) {
 
           if (prepared.escalateToHuman) {
             await ensureContactTag(contact.id, "Atender humano", "#EF4444").catch(() => {});
+            const escalatedZone = detectConversationDeliveryZone(aiMessages, deliveryZones);
+            if (escalatedZone.zone === "confirm") {
+              ensureContactTag(contact.id, "Consultar cobertura", "#6366F1").catch(() => {});
+            }
             let assignedAgentId: string | null = conversation.assignedAgentId || null;
             if (!assignedAgentId) {
               assignedAgentId = await autoAssignAgent(contact.id, {

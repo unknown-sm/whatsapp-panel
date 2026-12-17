@@ -133,4 +133,45 @@ describe("dispatch.service & post-sale", () => {
     assert.match(sla.html, /~18 min/);
     assert.equal(sla.buttons[0][0].text, "💬 Atender ahora en CRM");
   });
+
+  it("separa pedidos de zona alejada (Ypane, Aregua, Itagua/Itaugua) en ZONA ALEJADA — AGRUPAR RUTA ordenados por ciudad", () => {
+    const deals: DispatchDealItem[] = [
+      {
+        id: "z1",
+        name: "1x Filtro Purificador",
+        value: 150000,
+        tags: ["pedido-bot", "Itaguá"],
+        contact: { name: "Juan", phone: "595981111111", latitude: -25.39, longitude: -57.35 },
+      },
+      {
+        id: "z2",
+        name: "2x Potasio Citrato",
+        value: 150000,
+        tags: ["pedido-bot", "Ypané"],
+        contact: { name: "Maria", phone: "595981222222", latitude: -25.50, longitude: -57.53 },
+      },
+      {
+        id: "z3",
+        name: "1x Berberina",
+        value: 150000,
+        tags: ["pedido-bot", "Areguá"],
+        contact: { name: "Pedro", phone: "595981333333", latitude: -25.31, longitude: -57.38 },
+      },
+    ];
+
+    const out = formatDailyDispatch(deals, {
+      dateLabel: "17/12/2026",
+      appUrl: "https://crm.seiva.com.py",
+    });
+
+    assert.equal(out.classification.deliveryReady.length, 0);
+    assert.equal(out.classification.groupedZone.length, 3);
+    assert.deepEqual(
+      out.classification.groupedZone.map((d) => d.id),
+      ["z3", "z1", "z2"],
+    );
+    assert.equal(out.summary.groupedZoneTotalGs, 450000);
+    assert.match(out.whatsappText, /ZONA ALEJADA — AGRUPAR RUTA \(3\)/);
+    assert.match(out.telegramParts[0], /ZONA ALEJADA — AGRUPAR RUTA \(3\)/);
+  });
 });

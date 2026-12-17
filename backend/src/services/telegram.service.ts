@@ -182,6 +182,7 @@ export function buildTelegramOrderMessage(params: {
   value?: number | null;
   city?: string | null;
   hasGps?: boolean;
+  deliveryNote?: string | null;
   conversationId: string;
   appUrl: string;
 }): { html: string; buttons: TelegramInlineButton[][] } {
@@ -204,6 +205,9 @@ export function buildTelegramOrderMessage(params: {
     lines.push(metaParts.join(" · "));
   }
   lines.push(`🗺️ <b>Ubicación GPS:</b> ${params.hasGps ? "Recibida" : "Pendiente"}`);
+  if (params.deliveryNote?.trim()) {
+    lines.push(`🗓️ <b>Ruta:</b> ${escapeTelegramHtml(params.deliveryNote.trim())}`);
+  }
 
   return {
     html: lines.join("\n"),
@@ -837,6 +841,7 @@ export async function notifyTelegramOrder(
     value?: number | null;
     city?: string | null;
     hasGps?: boolean;
+    deliveryNote?: string | null;
     conversationId: string;
     appUrl?: string;
   },

@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import api from "../services/api";
 import { useAuthStore } from "../store/authStore";
 import { useTranslation } from "react-i18next";
-import { Save, Wifi, WifiOff, Plus, Trash2, Check, TestTube, Eye, EyeOff, Play, Bot, Webhook, Copy, RefreshCw, Power, PowerOff, Send, Bell, ExternalLink, Loader2, Search, Key, Users, Clock, Sparkles, Upload, ShieldCheck } from "lucide-react";
+import { Save, Wifi, WifiOff, Plus, Trash2, Check, TestTube, Eye, EyeOff, Play, Bot, Webhook, Copy, RefreshCw, Power, PowerOff, Send, Bell, ExternalLink, Loader2, Search, Key, Users, Clock, Sparkles, Upload, ShieldCheck, MapPin } from "lucide-react";
 function N8n(){
   const[,sw]=useState<any[]>([]);const[i,si]=useState(false);const[r,sr]=useState("");const[e,se]=useState("");
   const[ak,sak]=useState("");const[au,sau]=useState("");const[sc,ssc]=useState(false);
@@ -1385,11 +1385,52 @@ function AISettings() {
   const [handoffLoading, setHandoffLoading] = useState(true);
   const [handoffSaving, setHandoffSaving] = useState(false);
   const [handoffNotice, setHandoffNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [groupedCitiesText, setGroupedCitiesText] = useState("Ypané, Areguá, Itauguá");
+  const [groupedDefaultDay, setGroupedDefaultDay] = useState("sábados");
+  const [confirmCitiesText, setConfirmCitiesText] = useState("Limpio");
+  const [zonesSaving, setZonesSaving] = useState(false);
+  const [zonesNotice, setZonesNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     fetchConfigs();
     fetchHandoffSettings();
+    fetchDeliveryZones();
   }, []);
+
+  async function fetchDeliveryZones() {
+    try {
+      const { data }: any = await api.get("/api/ai/delivery-zones");
+      const z = data?.zones;
+      if (z) {
+        if (Array.isArray(z.groupedCities)) setGroupedCitiesText(z.groupedCities.join(", "));
+        if (typeof z.groupedDefaultDay === "string" && z.groupedDefaultDay) setGroupedDefaultDay(z.groupedDefaultDay);
+        if (Array.isArray(z.confirmCities)) setConfirmCitiesText(z.confirmCities.join(", "));
+      }
+    } catch {}
+  }
+
+  async function handleSaveDeliveryZones() {
+    setZonesSaving(true);
+    setZonesNotice(null);
+    try {
+      const { data }: any = await api.put("/api/ai/delivery-zones", {
+        groupedCities: groupedCitiesText,
+        groupedDefaultDay,
+        confirmCities: confirmCitiesText,
+      });
+      const z = data?.zones;
+      if (z) {
+        setGroupedCitiesText((z.groupedCities || []).join(", "));
+        setGroupedDefaultDay(z.groupedDefaultDay || "sábados");
+        setConfirmCitiesText((z.confirmCities || []).join(", "));
+      }
+      setZonesNotice({ ok: true, text: "Zonas de delivery guardadas y activas al instante en el bot y planilla." });
+    } catch (e: any) {
+      setZonesNotice({ ok: false, text: "Error: " + (e.response?.data?.error || e.message) });
+    } finally {
+      setZonesSaving(false);
+    }
+  }
 
   async function fetchHandoffSettings() {
     setHandoffLoading(true);
@@ -1679,6 +1720,92 @@ function AISettings() {
           >
             <Save size={15} />
             {handoffSaving ? "Guardando..." : "Guardar ajustes"}
+          </button>
+        )}
+      </div>
+
+      {/* Zonas de Delivery especiales */}
+      <div className="card mb-6 space-y-4">
+        <div>
+          <h3 className="text-lg font-semibold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
+            <MapPin size={18} className="text-amber-500" />
+            Zonas de Delivery (Ruta Agrupada y Cobertura Especial)
+          </h3>
+          <p className="text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>
+            Configurá ciudades alejadas para que el bot nunca prometa hoy ni mañana sin disponibilidad, y se agrupen en la planilla de reparto.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="sm:col-span-2">
+            <label className="block text-xs font-semibold mb-1" style={{ color: "var(--text-secondary)" }}>
+              Zona alejada — ruta agrupada (separadas por coma)
+            </label>
+            <input
+              type="text"
+              value={groupedCitiesText}
+              onChange={(e) => setGroupedCitiesText(e.target.value)}
+              disabled={!isAdmin}
+              placeholder="Ypané, Areguá, Itauguá"
+              className="input w-full rounded-xl text-sm"
+            />
+            <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>
+              Acepta pedido con GPS y pago al recibir, avisando que sale el día habitual o antes si se juntan pedidos.
+            </p>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1" style={{ color: "var(--text-secondary)" }}>
+              Día habitual de salida
+            </label>
+            <input
+              type="text"
+              value={groupedDefaultDay}
+              onChange={(e) => setGroupedDefaultDay(e.target.value)}
+              disabled={!isAdmin}
+              placeholder="sábados"
+              className="input w-full rounded-xl text-sm"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold mb-1" style={{ color: "var(--text-secondary)" }}>
+            Zona sujeta a disponibilidad — consultar antes de prometer (separadas por coma)
+          </label>
+          <input
+            type="text"
+            value={confirmCitiesText}
+            onChange={(e) => setConfirmCitiesText(e.target.value)}
+            disabled={!isAdmin}
+            placeholder="Limpio"
+            className="input w-full rounded-xl text-sm"
+          />
+          <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>
+            No promete delivery gratis ni fecha; ofrece otra dirección más céntrica o deriva a una vendedora para confirmar ruta.
+          </p>
+        </div>
+
+        {zonesNotice && (
+          <div
+            className={`rounded-xl px-3 py-2 text-xs ${
+              zonesNotice.ok
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+            }`}
+          >
+            {zonesNotice.text}
+          </div>
+        )}
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={handleSaveDeliveryZones}
+            disabled={zonesSaving}
+            className="btn-primary rounded-xl text-sm disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            <Save size={15} />
+            {zonesSaving ? "Guardando..." : "Guardar zonas"}
           </button>
         )}
       </div>

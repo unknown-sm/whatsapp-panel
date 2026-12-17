@@ -1,6 +1,12 @@
 import prisma from "../lib/prisma";
 import { parseHolidayList } from "./ai.service";
 import {
+  DEFAULT_DELIVERY_ZONES_CONFIG,
+  getDeliveryZonesConfig,
+  matchDeliveryZone,
+  type DeliveryZonesConfig,
+} from "./delivery-zones.service";
+import {
   escapeTelegramHtml,
   getRawTelegramConfig,
   resolveAppUrl,
@@ -64,6 +70,7 @@ export interface DispatchDealItem {
 
 export interface DispatchClassification {
   deliveryReady: DispatchDealItem[];
+  groupedZone: DispatchDealItem[];
   encomiendas: DispatchDealItem[];
   missingGps: DispatchDealItem[];
 }
@@ -72,6 +79,8 @@ export interface DispatchSummary {
   totalDeals: number;
   deliveryCount: number;
   deliveryTotalGs: number;
+  groupedZoneCount: number;
+  groupedZoneTotalGs: number;
   encomiendaCount: number;
   encomiendaTotalGs: number;
   missingGpsCount: number;
@@ -156,24 +165,36 @@ function hasValidGps(contact?: DispatchDealItem["contact"]): boolean {
   );
 }
 
-export function classifyDispatchDeals(deals: DispatchDealItem[]): DispatchClassification {
+function buildDealZoneHaystack(deal: DispatchDealItem): string {
+  return [
+    deal.name,
+    deal.notes,
+    deal.contact?.address,
+    deal.contact?.locationName,
+    ...(deal.tags || []),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function classifyDispatchDeals(
+  deals: DispatchDealItem[],
+  deliveryZones: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
+): DispatchClassification {
   const deliveryReady: DispatchDealItem[] = [];
+  const groupedZone: DispatchDealItem[] = [];
   const encomiendas: DispatchDealItem[] = [];
   const missingGps: DispatchDealItem[] = [];
 
   for (const deal of deals) {
-    const haystack = [
-      deal.name,
-      deal.notes,
-      deal.contact?.address,
-      deal.contact?.locationName,
-      ...(deal.tags || []),
-    ]
-      .filter(Boolean)
-      .join(" ");
+    const haystack = buildDealZoneHaystack(deal);
+    const hasGroupedTag = (deal.tags || []).some((t) => /zona-alejada/i.test(t));
+    const zoneMatch = matchDeliveryZone(haystack, deliveryZones);
 
     if (ENCOMIENDA_RE.test(haystack)) {
       encomiendas.push(deal);
+    } else if (hasGroupedTag || zoneMatch.zone === "grouped") {
+      groupedZone.push(deal);
     } else if (hasValidGps(deal.contact)) {
       deliveryReady.push(deal);
     } else {
@@ -181,7 +202,13 @@ export function classifyDispatchDeals(deals: DispatchDealItem[]): DispatchClassi
     }
   }
 
-  return { deliveryReady, encomiendas, missingGps };
+  groupedZone.sort((a, b) => {
+    const cityA = matchDeliveryZone(buildDealZoneHaystack(a), deliveryZones).matchedCity || "";
+    const cityB = matchDeliveryZone(buildDealZoneHaystack(b), deliveryZones).matchedCity || "";
+    return cityA.localeCompare(cityB, "es");
+  });
+
+  return { deliveryReady, groupedZone, encomiendas, missingGps };
 }
 
 function formatGs(value: number): string {
@@ -241,7 +268,7 @@ function chunkLines(lines: string[], maxLen = MAX_TELEGRAM_LEN): string[] {
 
 export function formatDailyDispatch(
   deals: DispatchDealItem[],
-  options: { dateLabel: string; appUrl: string },
+  options: { dateLabel: string; appUrl: string; deliveryZones?: DeliveryZonesConfig },
 ): {
   classification: DispatchClassification;
   summary: DispatchSummary;
@@ -249,13 +276,16 @@ export function formatDailyDispatch(
   telegramParts: string[];
   buttons?: TelegramInlineButton[][];
 } {
-  const classification = classifyDispatchDeals(deals);
+  const classification = classifyDispatchDeals(deals, options.deliveryZones);
   const deliveryTotalGs = classification.deliveryReady.reduce((sum, d) => sum + Number(d.value || 0), 0);
+  const groupedZoneTotalGs = classification.groupedZone.reduce((sum, d) => sum + Number(d.value || 0), 0);
   const encomiendaTotalGs = classification.encomiendas.reduce((sum, d) => sum + Number(d.value || 0), 0);
   const summary: DispatchSummary = {
     totalDeals: deals.length,
     deliveryCount: classification.deliveryReady.length,
     deliveryTotalGs,
+    groupedZoneCount: classification.groupedZone.length,
+    groupedZoneTotalGs,
     encomiendaCount: classification.encomiendas.length,
     encomiendaTotalGs,
     missingGpsCount: classification.missingGps.length,
@@ -291,6 +321,20 @@ export function formatDailyDispatch(
       `🚚 <b>DELIVERY ASUNCIÓN Y ALREDEDORES (${classification.deliveryReady.length})</b>`,
       ...classification.deliveryReady.map((d, i) => formatDealLineHtml(i + 1, d)),
       `💰 <b>Total a rendir delivery:</b> ${escapeTelegramHtml(formatGs(deliveryTotalGs))}`,
+    );
+  }
+
+  if (classification.groupedZone.length > 0) {
+    waSections.push(
+      `\n📍 *ZONA ALEJADA — AGRUPAR RUTA (${classification.groupedZone.length})*`,
+      ...classification.groupedZone.map((d, i) => formatDealLineText(i + 1, d)),
+      `💰 *Total zona alejada:* ${formatGs(groupedZoneTotalGs)}`,
+    );
+    tgLines.push(
+      "",
+      `📍 <b>ZONA ALEJADA — AGRUPAR RUTA (${classification.groupedZone.length})</b>`,
+      ...classification.groupedZone.map((d, i) => formatDealLineHtml(i + 1, d)),
+      `💰 <b>Total zona alejada:</b> ${escapeTelegramHtml(formatGs(groupedZoneTotalGs))}`,
     );
   }
 
@@ -414,13 +458,15 @@ async function loadOpenDealsForOrg(orgId: string): Promise<DispatchDealItem[]> {
 
 export async function getDailyDispatchPreview(orgId: string, now = new Date()) {
   const clock = getParaguayClockNow(now);
-  const [deals, config] = await Promise.all([
+  const [deals, config, deliveryZones] = await Promise.all([
     loadOpenDealsForOrg(orgId),
     getDispatchConfig(orgId),
+    getDeliveryZonesConfig(orgId).catch(() => DEFAULT_DELIVERY_ZONES_CONFIG),
   ]);
   const formatted = formatDailyDispatch(deals, {
     dateLabel: clock.displayDate,
     appUrl: resolveAppUrl(),
+    deliveryZones,
   });
   return {
     dateLabel: clock.displayDate,
@@ -435,14 +481,16 @@ export async function sendDailyDispatchNow(
 ) {
   const now = options?.now || new Date();
   const clock = getParaguayClockNow(now);
-  const [tgCfg, deals] = await Promise.all([
+  const [tgCfg, deals, deliveryZones] = await Promise.all([
     getRawTelegramConfig(orgId),
     loadOpenDealsForOrg(orgId),
+    getDeliveryZonesConfig(orgId).catch(() => DEFAULT_DELIVERY_ZONES_CONFIG),
   ]);
 
   const formatted = formatDailyDispatch(deals, {
     dateLabel: clock.displayDate,
     appUrl: resolveAppUrl(),
+    deliveryZones,
   });
 
   if (options?.isScheduled && deals.length === 0) {

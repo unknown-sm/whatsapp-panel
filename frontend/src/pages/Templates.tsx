@@ -113,7 +113,7 @@ export default function Templates() {
         api.get("/api/templates"),
         api.get("/api/templates/starter-pack"),
         api.get("/api/whatsapp/config"),
-        api.get("/api/whatsapp/meta-capi"),
+        api.get("/api/whatsapp/meta-capi/config"),
       ]);
       if (tplRes.status === "fulfilled") setTemplates(tplRes.value.data.templates || []);
       if (packRes.status === "fulfilled") setStarterPack(packRes.value.data.templates || []);

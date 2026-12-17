@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import api from "../services/api";
 import { useAuthStore } from "../store/authStore";
 import { useTranslation } from "react-i18next";
-import { Save, Wifi, WifiOff, Plus, Trash2, Check, TestTube, Eye, EyeOff, Play, Bot, Webhook, Copy, RefreshCw, Power, PowerOff, Send, Bell, ExternalLink, Loader2 } from "lucide-react";
+import { Save, Wifi, WifiOff, Plus, Trash2, Check, TestTube, Eye, EyeOff, Play, Bot, Webhook, Copy, RefreshCw, Power, PowerOff, Send, Bell, ExternalLink, Loader2, Search } from "lucide-react";
 function N8n(){
   const[,sw]=useState<any[]>([]);const[i,si]=useState(false);const[r,sr]=useState("");const[e,se]=useState("");
   const[ak,sak]=useState("");const[au,sau]=useState("");const[sc,ssc]=useState(false);
@@ -227,6 +227,11 @@ function WhatsappSettings() {
   const [profileActivatingId, setProfileActivatingId] = useState<string | null>(null);
   const [profileNotice, setProfileNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [showConnectAnother, setShowConnectAnother] = useState(false);
+  const [discoveringNumbers, setDiscoveringNumbers] = useState(false);
+  const [discoveredNumbers, setDiscoveredNumbers] = useState<any[] | null>(null);
+  const [connectingDiscoveredId, setConnectingDiscoveredId] = useState<string | null>(null);
+  const [discoverCustomToken, setDiscoverCustomToken] = useState("");
+  const [discoverUsedToken, setDiscoverUsedToken] = useState("");
 
   useEffect(() => { fetchStatus(); fetchMetaCapi(); fetchProfiles(); }, []);
 
@@ -290,6 +295,70 @@ function WhatsappSettings() {
       setProfiles(data.profiles || []);
       setActiveProfile(data.activeProfile || null);
     } catch {}
+  }
+
+  async function handleDiscoverNumbers(customToken?: string) {
+    setDiscoveringNumbers(true);
+    setProfileNotice(null);
+    const trimmed = (customToken ?? "").trim();
+    try {
+      const { data } = await api.post("/api/whatsapp/profiles/discover", {
+        accessToken: trimmed || undefined,
+      });
+      const list = Array.isArray(data?.numbers) ? data.numbers : [];
+      setDiscoveredNumbers(list);
+      setDiscoverUsedToken(trimmed);
+      if (list.length === 0) {
+        setProfileNotice({
+          ok: false,
+          text: "No se encontraron números en ese token. Probá pegando el Access Token de tu número real abajo.",
+        });
+      } else {
+        setProfileNotice({
+          ok: true,
+          text: `Detectados ${list.length} número${list.length === 1 ? "" : "s"} en tu cuenta de Meta.`,
+        });
+      }
+    } catch (e: any) {
+      setProfileNotice({
+        ok: false,
+        text: e.response?.data?.error || "No se pudieron consultar los números en Meta.",
+      });
+    } finally {
+      setDiscoveringNumbers(false);
+    }
+  }
+
+  async function handleConnectDiscovered(item: any) {
+    setConnectingDiscoveredId(item.phoneNumberId);
+    setProfileNotice(null);
+    try {
+      const env = item.isTestNumber ? "sandbox" : "production";
+      const { data } = await api.post("/api/whatsapp/profiles/connect-discovered", {
+        phoneNumberId: item.phoneNumberId,
+        wabaId: item.wabaId || undefined,
+        accessToken: discoverUsedToken || undefined,
+        environment: env,
+        label: env === "production" ? (item.verifiedName || "Produccion") : "Pruebas",
+      });
+      setProfiles(data.profiles || []);
+      setActiveProfile(data.activeProfile || null);
+      setDiscoveredNumbers((curr) =>
+        curr ? curr.map((n) => ({ ...n, isActive: n.phoneNumberId === item.phoneNumberId })) : curr,
+      );
+      await Promise.all([fetchStatus(), fetchMetaCapi()]);
+      setProfileNotice({
+        ok: true,
+        text: `Conectado ${item.displayPhoneNumber || item.phoneNumberId} como ${env === "production" ? "Producción" : "Pruebas"}${data.metaDatasetId ? ` (Dataset ${data.metaDatasetId} vinculado)` : ""}.`,
+      });
+    } catch (e: any) {
+      setProfileNotice({
+        ok: false,
+        text: e.response?.data?.error || "No se pudo conectar el número seleccionado.",
+      });
+    } finally {
+      setConnectingDiscoveredId(null);
+    }
   }
 
   async function fetchMetaCapi() {
@@ -680,6 +749,112 @@ function WhatsappSettings() {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+
+        {status.configured && (
+          <div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-ink">Detectar mi número real automáticamente desde Meta</p>
+                <p className="text-[11px] text-ink-3">
+                  Busca tus números en Meta sin usar el SDK de Facebook (no lo bloquean los adblockers) y conecta Producción en 1 clic.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleDiscoverNumbers()}
+                disabled={discoveringNumbers}
+                className="btn-primary rounded-xl text-xs !py-1.5 !px-3 disabled:opacity-50 inline-flex items-center gap-1.5"
+              >
+                {discoveringNumbers ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
+                {discoveringNumbers ? "Buscando en Meta..." : "Detectar mis números en Meta (1 clic)"}
+              </button>
+            </div>
+
+            {discoveredNumbers && discoveredNumbers.length > 0 && (
+              <div className="space-y-2">
+                {discoveredNumbers.map((item) => (
+                  <div
+                    key={item.phoneNumberId}
+                    className={`rounded-xl border p-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-surface)] ${
+                      item.isActive ? "border-violet-500" : "border-border"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-xs font-semibold text-ink">
+                          {item.displayPhoneNumber || item.phoneNumberId}
+                        </span>
+                        {item.verifiedName && (
+                          <span className="text-xs text-ink-2">· {item.verifiedName}</span>
+                        )}
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                            item.isTestNumber
+                              ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                              : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                          }`}
+                        >
+                          {item.isTestNumber ? "Pruebas" : "Producción"}
+                        </span>
+                        {item.qualityRating && (
+                          <span className="text-[10px] text-ink-3 font-mono">{item.qualityRating}</span>
+                        )}
+                      </div>
+                      <p className="text-[10.5px] font-mono text-ink-3 mt-0.5 truncate">
+                        Phone ID: {item.phoneNumberId}
+                        {item.wabaId ? ` · WABA: ${item.wabaId}` : ""}
+                      </p>
+                    </div>
+                    {item.isActive ? (
+                      <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-violet-600 text-white">
+                        Conectado ahora
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleConnectDiscovered(item)}
+                        disabled={connectingDiscoveredId === item.phoneNumberId}
+                        className="btn-primary rounded-xl text-xs !py-1.5 !px-3 disabled:opacity-50 inline-flex items-center gap-1.5"
+                      >
+                        {connectingDiscoveredId === item.phoneNumberId && (
+                          <Loader2 size={12} className="animate-spin" />
+                        )}
+                        {connectingDiscoveredId === item.phoneNumberId
+                          ? "Conectando..."
+                          : item.isTestNumber
+                            ? "Conectar como Pruebas"
+                            : "Conectar como Producción"}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <details>
+              <summary className="text-[11px] text-ink-3 cursor-pointer">
+                ¿Tu número real está en otra cuenta o usa otro Access Token?
+              </summary>
+              <div className="flex flex-wrap items-center gap-2 mt-2">
+                <input
+                  type="password"
+                  value={discoverCustomToken}
+                  onChange={(e) => setDiscoverCustomToken(e.target.value)}
+                  placeholder="Pegá el Access Token de tu número de Producción..."
+                  className="input flex-1 min-w-[200px] rounded-xl text-xs !py-1.5"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleDiscoverNumbers(discoverCustomToken)}
+                  disabled={discoveringNumbers || !discoverCustomToken.trim()}
+                  className="btn-secondary rounded-xl text-xs !py-1.5 !px-3 disabled:opacity-50"
+                >
+                  Buscar con este token
+                </button>
+              </div>
+            </details>
           </div>
         )}
 

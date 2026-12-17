@@ -525,3 +525,148 @@ export async function completeEmbeddedSignup(data: {
     webhookError,
   };
 }
+
+export interface DiscoveredMetaPhone {
+  phoneNumberId: string;
+  displayPhoneNumber: string;
+  verifiedName: string;
+  qualityRating: string | null;
+  codeVerificationStatus: string | null;
+  wabaId: string;
+  wabaName: string | null;
+  isOnBizApp: boolean;
+  platformType: string | null;
+  isTestNumber: boolean;
+}
+
+export function isLikelyTestPhone(
+  displayPhoneNumber?: string | null,
+  verifiedName?: string | null,
+): boolean {
+  const name = String(verifiedName || "").toLowerCase();
+  const digits = String(displayPhoneNumber || "").replace(/\s+/g, "");
+  return name.includes("test") || digits.startsWith("+1555");
+}
+
+/** Suscribe la app al WABA para recibir webhooks de ese numero. */
+export async function subscribeWabaWebhook(wabaId: string, accessToken: string): Promise<boolean> {
+  await axios.post(
+    `${META_GRAPH_URL}/${wabaId}/subscribed_apps`,
+    {},
+    {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      timeout: 10000,
+    },
+  );
+  return true;
+}
+
+/**
+ * Descubre todos los numeros de WhatsApp accesibles por un Access Token en Meta
+ * combinando /me/businesses (owned + client WABAs), /debug_token granular_scopes
+ * y WABA IDs conocidos, ordenando los numeros reales antes que los de prueba.
+ */
+export async function discoverAllMetaPhoneNumbers(
+  accessToken: string,
+  knownWabaIds: string[] = [],
+  dependencies: { get?: any } = {},
+): Promise<DiscoveredMetaPhone[]> {
+  const get = dependencies.get || axios.get;
+  const headers = { Authorization: `Bearer ${accessToken}` };
+  const phoneFields = "id,display_phone_number,verified_name,quality_rating,code_verification_status";
+
+  const byPhoneId = new Map<string, DiscoveredMetaPhone>();
+  const populatedWabas = new Set<string>();
+  const wabaNames = new Map<string, string | null>();
+  const wabaIdsToQuery = new Set<string>(
+    knownWabaIds.map((id) => String(id || "").trim()).filter(Boolean),
+  );
+
+  const upsertPhone = (raw: any, wabaId: string, wabaName: string | null) => {
+    const id = String(raw?.id || "").trim();
+    if (!id) return;
+    const prev = byPhoneId.get(id);
+    const displayPhoneNumber = String(raw.display_phone_number || prev?.displayPhoneNumber || "").trim();
+    const verifiedName = String(raw.verified_name || prev?.verifiedName || "").trim();
+    byPhoneId.set(id, {
+      phoneNumberId: id,
+      displayPhoneNumber,
+      verifiedName,
+      qualityRating: raw.quality_rating ?? prev?.qualityRating ?? null,
+      codeVerificationStatus: raw.code_verification_status ?? prev?.codeVerificationStatus ?? null,
+      wabaId: wabaId || prev?.wabaId || "",
+      wabaName: wabaName ?? prev?.wabaName ?? null,
+      isOnBizApp: Boolean(raw.is_on_biz_app ?? prev?.isOnBizApp ?? false),
+      platformType: raw.platform_type ?? prev?.platformType ?? null,
+      isTestNumber: isLikelyTestPhone(displayPhoneNumber, verifiedName),
+    });
+  };
+
+  // Estrategia 1: /me/businesses -> owned + client WABAs con sus phone_numbers
+  try {
+    const res = await get(`${META_CAPI_GRAPH_URL}/me/businesses`, {
+      headers,
+      params: {
+        fields: `id,name,owned_whatsapp_business_accounts{id,name,phone_numbers{${phoneFields}}},client_whatsapp_business_accounts{id,name,phone_numbers{${phoneFields}}}`,
+      },
+      timeout: 12000,
+    });
+    const businesses = res.data?.data || [];
+    for (const b of businesses) {
+      const lists = [
+        ...(b.owned_whatsapp_business_accounts?.data || []),
+        ...(b.client_whatsapp_business_accounts?.data || []),
+      ];
+      for (const w of lists) {
+        const wId = String(w?.id || "").trim();
+        if (!wId) continue;
+        const wName = w.name || null;
+        wabaNames.set(wId, wName);
+        wabaIdsToQuery.add(wId);
+        const phones = w.phone_numbers?.data;
+        if (Array.isArray(phones)) {
+          populatedWabas.add(wId);
+          for (const p of phones) upsertPhone(p, wId, wName);
+        }
+      }
+    }
+  } catch {}
+
+  // Estrategia 2: /debug_token granular_scopes (System User tokens / granular permissions)
+  try {
+    const appId = process.env.META_APP_ID;
+    const appSecret = process.env.META_APP_SECRET;
+    const appAccessToken = appId && appSecret ? `${appId}|${appSecret}` : accessToken;
+    const res = await get(`${META_CAPI_GRAPH_URL}/debug_token`, {
+      params: { input_token: accessToken, access_token: appAccessToken },
+      timeout: 10000,
+    });
+    for (const id of extractWabaIdsFromDebugToken(res.data)) {
+      wabaIdsToQuery.add(id);
+    }
+  } catch {}
+
+  // Estrategia 3: consultar /{wabaId}/phone_numbers de WABAs pendientes (debug_token + knownWabaIds)
+  for (const wId of wabaIdsToQuery) {
+    if (populatedWabas.has(wId)) continue;
+    try {
+      const res = await get(`${META_GRAPH_URL}/${wId}/phone_numbers`, {
+        headers,
+        params: { fields: phoneFields },
+        timeout: 10000,
+      });
+      const wName = wabaNames.get(wId) ?? null;
+      for (const p of res.data?.data || []) {
+        upsertPhone(p, wId, wName);
+      }
+    } catch {}
+  }
+
+  return [...byPhoneId.values()].sort((a, b) => {
+    if (a.isTestNumber !== b.isTestNumber) return a.isTestNumber ? 1 : -1;
+    return (a.displayPhoneNumber || a.phoneNumberId).localeCompare(
+      b.displayPhoneNumber || b.phoneNumberId,
+      "es",
+    );
+  });
+}

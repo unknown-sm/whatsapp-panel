@@ -311,3 +311,35 @@ export async function deleteWhatsappProfile(req: Request, res: Response) {
     res.status(400).json({ error: err.message });
   }
 }
+
+export async function discoverWhatsappNumbers(req: Request, res: Response) {
+  try {
+    const orgId = (req as any).user?.orgId as string | undefined;
+    if (!orgId) return res.status(400).json({ error: "Usuario sin organizacion" });
+    const data = await whatsappProfiles.discoverNumbersForProfiles(orgId, req.body?.accessToken);
+    res.json(data);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+export async function connectDiscoveredWhatsappNumber(req: Request, res: Response) {
+  try {
+    const orgId = (req as any).user?.orgId as string | undefined;
+    if (!orgId) return res.status(400).json({ error: "Usuario sin organizacion" });
+    const { phoneNumberId, wabaId, accessToken, label, environment } = req.body || {};
+    if (!phoneNumberId) {
+      return res.status(400).json({ error: "phoneNumberId requerido" });
+    }
+    const data = await whatsappProfiles.connectDiscoveredWhatsappNumber(orgId, {
+      phoneNumberId,
+      wabaId,
+      accessToken,
+      label,
+      environment,
+    });
+    res.json(data);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}

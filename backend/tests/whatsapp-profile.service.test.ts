@@ -5,6 +5,10 @@ import {
   upsertProfileInList,
   type StoredWhatsappProfile,
 } from "../src/services/whatsapp-profile.service";
+import {
+  discoverAllMetaPhoneNumbers,
+  isLikelyTestPhone,
+} from "../src/services/meta-oauth.service";
 
 const SAMPLE_SANDBOX: StoredWhatsappProfile = {
   id: "p-sandbox",
@@ -77,5 +81,86 @@ describe("whatsapp-profile.service", () => {
     const sb = updated.find((p) => p.phoneNumberId === SAMPLE_SANDBOX.phoneNumberId)!;
     assert.equal(sb.id, "p-sandbox");
     assert.equal(sb.label, "Pruebas Principal");
+  });
+
+  it("discoverAllMetaPhoneNumbers agrega WABAs owned/client/conocidas, deduplica y prioriza numeros reales", async () => {
+    const get = async (url: string) => {
+      if (url.endsWith("/me/businesses")) {
+        return {
+          data: {
+            data: [
+              {
+                id: "biz-1",
+                name: "Seiva",
+                owned_whatsapp_business_accounts: {
+                  data: [
+                    {
+                      id: "waba-test",
+                      name: "Test WABA",
+                      phone_numbers: {
+                        data: [
+                          {
+                            id: "phone-test",
+                            display_phone_number: "+1 555-090-5580",
+                            verified_name: "Test Number",
+                            quality_rating: "GREEN",
+                            code_verification_status: "VERIFIED",
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+                client_whatsapp_business_accounts: {
+                  data: [
+                    {
+                      id: "waba-real",
+                      name: "Seiva Prod",
+                      phone_numbers: {
+                        data: [
+                          {
+                            id: "phone-real",
+                            display_phone_number: "+595 992 120 303",
+                            verified_name: "Seiva Paraguay",
+                            quality_rating: "GREEN",
+                            code_verification_status: "VERIFIED",
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        };
+      }
+      if (url.endsWith("/debug_token")) {
+        return { data: { data: { granular_scopes: [] } } };
+      }
+      if (url.includes("/waba-extra/phone_numbers")) {
+        return {
+          data: {
+            data: [
+              {
+                id: "phone-real",
+                display_phone_number: "+595 992 120 303",
+                verified_name: "Seiva Paraguay",
+              },
+            ],
+          },
+        };
+      }
+      return { data: { data: [] } };
+    };
+
+    const list = await discoverAllMetaPhoneNumbers("EAA-test", ["waba-extra"], { get });
+    assert.equal(list.length, 2);
+    assert.equal(list[0].phoneNumberId, "phone-real");
+    assert.equal(list[0].isTestNumber, false);
+    assert.equal(list[1].phoneNumberId, "phone-test");
+    assert.equal(list[1].isTestNumber, true);
+    assert.equal(isLikelyTestPhone("+595 992 120 303", "Seiva"), false);
+    assert.equal(isLikelyTestPhone("+1 555-090-5580", "Test Number"), true);
   });
 });

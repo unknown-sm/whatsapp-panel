@@ -21,6 +21,8 @@ router.post("/meta-capi/test", requireAdmin, metaOAuthController.testMetaCapi);
 
 // Switch entre perfiles guardados (Produccion / Pruebas)
 router.get("/profiles", metaOAuthController.listWhatsappProfiles);
+router.post("/profiles/discover", requireAdmin, metaOAuthController.discoverWhatsappNumbers);
+router.post("/profiles/connect-discovered", requireAdmin, metaOAuthController.connectDiscoveredWhatsappNumber);
 router.post("/profiles/save-current", requireAdmin, metaOAuthController.saveCurrentWhatsappProfile);
 router.post("/profiles/:profileId/activate", requireAdmin, metaOAuthController.activateWhatsappProfile);
 router.delete("/profiles/:profileId", requireAdmin, metaOAuthController.deleteWhatsappProfile);

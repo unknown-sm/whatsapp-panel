@@ -432,6 +432,10 @@ const WRITTEN_ADDRESS_OR_DIFFICULTY_RE =
 const TIME_WINDOW_QUESTION_RE =
   /\b(?:(?:antes|hasta|despu[eé]s)\s+de\s+las?\s*\d{1,2}(?::\d{2})?|a\s+las?\s*\d{1,2}(?::\d{2})?(?!\d)|a\s+qu[eé]\s+hora|qu[eé]\s+horario|por\s+la\s+ma[ñn]ana)\b/i;
 const ORDER_SUMMARY_RE = /resumen\s+de\s+tu\s+pedido|confirm[aá]s\s+(?:tu\s+|el\s+)?pedido/i;
+const AVAILABILITY_OBJECTION_RE =
+  /\bno\s+(?:voy\s+a\s+|vamos\s+a\s+)?(?:estar|estoy|estaré|estare|hay\s+nadie)\b|\bsalgo\s+(?:del\s+trabajo|a\s+las)\b|\bestoy\s+(?:hasta|trabajando)\b|\btrabajo\s+todo\b|\ba\s+la\s+tarde\s+no\b/i;
+const PICKUP_OR_LOCATION_QUESTION_RE =
+  /\b(?:de\s+d[oó]nde\s+son|d[oó]nde\s+(?:est[aá]n|quedan|son)|(?:pasar|ir|voy)\s+a\s+(?:buscar|retirar)|retirar|retiro|tienen\s+local|direcci[oó]n\s+del\s+local)\b/i;
 const CANCEL_OR_COLD_RE =
   /(?:\bcancel(?:[aáeéoó]|ar|o)\b|\bcancel[aá](?!\w)|\b(?:ya\s+no\s+quiero|no\s+quiero|mejor\s+no|despu[eé]s\s+te\s+aviso|lo\s+voy\s+a\s+pensar)\b)/i;
 const GENERIC_PRODUCT_INQUIRY_RE =
@@ -589,7 +593,28 @@ export function buildConversationStateGuard(
     }
   }
 
-  if (hasTimeWindowQuestion) {
+  const assistantTexts = relevant.filter((m) => m.role === "assistant").map((m) => m.content || "").join(" \n ");
+  if (AVAILABILITY_OBJECTION_RE.test(lastUserText)) {
+    const offeredAlt = /encargad|otra\s+(?:ubicaci|direcci)|recibirlo\s+en\s+(?:tu|su)\s+trabajo|familiar|vecino/i.test(assistantTexts);
+    const offeredMoto = /motobolt/i.test(assistantTexts);
+    rules.push(
+      "- ESCALERA DE ENTREGA (PRIORIDAD SOBRE CUALQUIER OTRA REGLA DE DERIVACIÓN): el cliente dice que no va a estar / no puede recibir en el horario. Seguí EXACTAMENTE este orden, un paso por mensaje:",
+      !offeredAlt
+        ? "  PASO ACTUAL → ofrecé alternativas concretas: *dejarlo con un encargado* (familiar, vecino o compañero; aclarando que NO hace falta transferir antes, paga recién al recibir), *recibirlo en su trabajo* u *otra ubicación*. NO derives todavía a una vendedora y NO ofrezcas aún MotoBolt."
+        : !offeredMoto
+          ? "  PASO ACTUAL → ya ofreciste encargado/trabajo/otra ubicación y igual no le sirve: ofrecé *MotoBolt* (delivery rápido al momento, 100% a cargo del cliente, sin envío gratis). NO derives todavía."
+          : `  PASO ACTUAL → ya ofreciste encargado/trabajo/otra ubicación y MotoBolt y no le sirve: recién ahora decile con calidez que una vendedora lo ayuda ${handoffTiming} a coordinar y cerrá con [[DERIVAR_HUMANO]] (sin preguntas de venta en ese mensaje).`,
+      "- Prohibido decir 'ahora mismo' / 'enseguida' si el horario de vendedoras indica fuera de horario.",
+    );
+  }
+
+  if (PICKUP_OR_LOCATION_QUESTION_RE.test(lastUserText)) {
+    rules.push(
+      `- Datos del negocio: SOMOS DE *SAN LORENZO* (NUNCA digas que somos de Asunción). No inventes ni des una dirección exacta del local. Si pregunta por retirar/pasar a buscar, decile que somos de San Lorenzo y que una vendedora le confirma el retiro y la dirección ${handoffTiming}, cerrando con [[DERIVAR_HUMANO]]. Nunca digas 'ahora mismo' fuera de horario.`,
+    );
+  }
+
+  if (hasTimeWindowQuestion && !AVAILABILITY_OBJECTION_RE.test(lastUserText)) {
     rules.push(
       '- El cliente consultó por una restricción o franja horaria ("antes de las X", "hasta las X" o similar): NUNCA estimes, calcules ni prometas si el repartidor llega a tiempo ni digas "queda holgado" o "sería justo". Aclara amablemente que el delivery sale por la tarde según la ruta del día y que confirmar si puede llegar antes de cierta hora o dar una hora aproximada (nunca exacta) corresponde únicamente al delivery o a una vendedora. Ofrece las alternativas (otra dirección por la tarde o dejar a alguien encargado aclarando que NO hace falta transferir antes), y si necesita verificar horario aproximado con el delivery o prefiere MotoBolt, avisa que una vendedora le confirma y añade [[DERIVAR_HUMANO]].',
     );

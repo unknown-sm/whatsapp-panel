@@ -150,3 +150,37 @@ test("Delivery pago: instruye a no repreguntar cantidad", () => {
   const q = quoteOrder(catalog, [{ producto: "Filtro Purificador de Agua", cantidad: 1 }], "Luque");
   assert.match(q.instruccionParaElBot, /NO la vuelvas a preguntar/);
 });
+
+import { buildConversationStateGuard } from "../src/services/ai.service";
+
+test("Escalera de entrega: encargado -> MotoBolt -> vendedora", () => {
+  const base = [
+    { role: "user", content: "quiero 1 filtro, soy de Luque" },
+    { role: "assistant", content: "Resumen de tu pedido ... ¿Me confirmás el pedido?" },
+    { role: "user", content: "a que hora mañana en la tarde creo que no voy a estar" },
+  ];
+  const g1 = buildConversationStateGuard(base);
+  assert.match(g1, /ESCALERA DE ENTREGA/);
+  assert.match(g1, /encargado/);
+  assert.match(g1, /NO derives todav/);
+  const g2 = buildConversationStateGuard([
+    ...base,
+    { role: "assistant", content: "Podés dejarlo con un encargado o recibirlo en tu trabajo." },
+    { role: "user", content: "no voy a estar igual" },
+  ]);
+  assert.match(g2, /ofrecé \*MotoBolt\*/);
+  const g3 = buildConversationStateGuard([
+    ...base,
+    { role: "assistant", content: "Podés dejarlo con un encargado. También MotoBolt corre por tu cuenta." },
+    { role: "user", content: "no voy a estar tampoco" },
+  ]);
+  assert.match(g3, /\[\[DERIVAR_HUMANO\]\]/);
+});
+
+test("Pregunta de retiro: somos de San Lorenzo", () => {
+  const g = buildConversationStateGuard([
+    { role: "assistant", content: "Resumen de tu pedido" },
+    { role: "user", content: "de dond son si quiere pasar a buscar" },
+  ]);
+  assert.match(g, /SAN LORENZO/);
+});

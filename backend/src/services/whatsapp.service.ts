@@ -130,6 +130,17 @@ export async function processIncomingMessage(data: any, organizationId?: string)
   const changes = entry.changes || [];
   for (const change of changes) {
     const value = change.value;
+    const statuses = value.statuses || [];
+    for (const st of statuses) {
+      if (st?.status === "failed") {
+        console.error(
+          "[META_STATUS_FAILED]",
+          st.recipient_id,
+          st.id,
+          JSON.stringify(st.errors || []),
+        );
+      }
+    }
     const messages = value.messages || [];
 
     for (const msg of messages) {
@@ -952,6 +963,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
       const response = await generateResponse(configId, aiMessages, {
         botId: bot.id,
         knowledge,
+        liveInventory,
         playbookPrompt,
         promoPrompt: combinedPromoPrompt,
         customerContextPrompt,
@@ -982,11 +994,34 @@ async function processBotFlow(conversation: any, userMessage: string) {
           }
           let sent = false;
           let sentMediaUrl: string | null = prepared.imageUrl;
+          let splitLongCaptionText = false;
           if (prepared.imageUrl) {
-            sent = await engine.sendImageByUrl(contact.phone, prepared.imageUrl, prepared.text || undefined);
-            if (!sent && prepared.text) {
+            const captionTooLong = Boolean(prepared.text && prepared.text.length > 1000);
+            if (captionTooLong) {
+              const imgOk = await engine.sendImageByUrl(contact.phone, prepared.imageUrl);
+              if (imgOk) {
+                splitLongCaptionText = true;
+                sessionService.trackOutbound(contact.id).catch(() => {});
+                const imgMsg = await prisma.message.create({
+                  data: {
+                    conversationId: conversation.id,
+                    direction: "outbound",
+                    type: "image",
+                    content: "[image]",
+                    mediaUrl: prepared.imageUrl,
+                  },
+                });
+                getIo().emit("message:new", { ...imgMsg, timestamp: imgMsg.timestamp.toISOString() });
+                await sleep(500);
+              }
               sent = await engine.sendText(contact.phone, prepared.text);
               if (sent) sentMediaUrl = null;
+            } else {
+              sent = await engine.sendImageByUrl(contact.phone, prepared.imageUrl, prepared.text || undefined);
+              if (!sent && prepared.text) {
+                sent = await engine.sendText(contact.phone, prepared.text);
+                if (sent) sentMediaUrl = null;
+              }
             }
           } else if (prepared.text) {
             sent = await engine.sendText(contact.phone, prepared.text);
@@ -1000,12 +1035,31 @@ async function processBotFlow(conversation: any, userMessage: string) {
             data: {
               conversationId: conversation.id,
               direction: "outbound",
-              type: sentMediaUrl ? "image" : "text",
+              type: !splitLongCaptionText && sentMediaUrl ? "image" : "text",
               content: prepared.text || "[image]",
-              mediaUrl: sentMediaUrl,
+              mediaUrl: splitLongCaptionText ? null : sentMediaUrl,
             },
           });
           getIo().emit("message:new", { ...message, timestamp: message.timestamp.toISOString() });
+          if (Array.isArray(prepared.extraImageUrls) && prepared.extraImageUrls.length > 0) {
+            for (const extraUrl of prepared.extraImageUrls.slice(0, 1)) {
+              await sleep(700);
+              const extraSent = await engine.sendImageByUrl(contact.phone, extraUrl);
+              if (extraSent) {
+                sessionService.trackOutbound(contact.id).catch(() => {});
+                const extraImgMsg = await prisma.message.create({
+                  data: {
+                    conversationId: conversation.id,
+                    direction: "outbound",
+                    type: "image",
+                    content: "[image]",
+                    mediaUrl: extraUrl,
+                  },
+                });
+                getIo().emit("message:new", { ...extraImgMsg, timestamp: extraImgMsg.timestamp.toISOString() });
+              }
+            }
+          }
           if (maxInboundTs > 0) {
             lastAnsweredInboundTsByConv.set(
               conversation.id,

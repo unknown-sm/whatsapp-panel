@@ -23,6 +23,7 @@ export type PendingOrderData = ConfirmedOrderData & { reason: string };
 export type PreparedBotResponse = {
   text: string;
   imageUrl: string | null;
+  extraImageUrls: string[];
   catalogRequested: boolean;
   escalateToHuman: boolean;
   sendEncomiendaProofs: boolean;
@@ -106,6 +107,10 @@ function normalizeVendedoraWording(text: string): string {
     .replace(/\bun\s+humano\b/gi, replacement);
 }
 
+function normalizeMarkdownBullets(text: string): string {
+  return text.replace(/^([ \t]*)\*[ \t]+/gm, "$1• ");
+}
+
 function distinctiveTokens(name: string): string[] {
   return Array.from(
     new Set(
@@ -116,47 +121,87 @@ function distinctiveTokens(name: string): string[] {
   );
 }
 
-const MULTI_OPTION_OR_UNAVAILABLE_RE =
-  /\b(?:cu[aá]l|eleg[ií]|prefer[ií]s|ambos|ambas|opciones|varios|varias|otras|otros|agotad[oa]|sin\s+stock|no\s+(?:tenemos|hay)|o\s+(?:al|el|la|un|una|prefer[ií]s)|u\s+[a-záéíóúñ]+)\b/i;
+const UNAVAILABLE_LINE_RE = /\b(?:agotad[oa]s?|sin\s+stock|no\s+(?:tenemos|hay)|no\s+est[aá]\s+disponible)\b/i;
+const DISAMBIGUATION_QUESTION_RE =
+  /¿[^?\n]*(?:\bcu[aá]l(?:es)?\b|\bte\s+refer[ií]s\b|\beleg[ií]\b|\bprefer[ií]s\b|\bquer[eé]s\s+ver\b)/i;
+const PRICE_LINE_RE = /\d[\d.]*\s*Gs/i;
 
 /**
- * Cuando el cliente pregunta por un producto puntual (aunque tenga typos como "Ververina")
- * y la IA responde sobre UNA única opción coincidente olvidando [[IMAGEN:...]], adjunta su foto
- * oficial sin repetirla si ya se mencionó en turnos previos ni dispararla en comparativas o resúmenes.
+ * Cuando el cliente pregunta por 1 o 2 productos concretos y la IA omite [[IMAGEN:...]],
+ * detecta hasta 2 productos disponibles mencionados en la respuesta (ignorando líneas de
+ * productos agotados y preguntas puras de desambiguación) sin repetir fotos ya mostradas.
  */
-function singleProductInReplyFallback(
+function extractAvailableProductsInReplyFallback(
   reply: string,
   history: ConversationMessage[],
   products: ProductMedia[],
-): ProductMedia | null {
-  if (!products.length || !reply.trim()) return null;
-  if (
-    ORDER_SUMMARY_BLOCK_RE.test(reply) ||
-    FINAL_ORDER_ACK_RE.test(reply) ||
-    MULTI_OPTION_OR_UNAVAILABLE_RE.test(reply)
-  ) {
-    return null;
+  maxImages = 2,
+): ProductMedia[] {
+  if (!products.length || !reply.trim()) return [];
+  if (ORDER_SUMMARY_BLOCK_RE.test(reply) || FINAL_ORDER_ACK_RE.test(reply)) {
+    return [];
   }
 
-  const matched = bestProductMatch(reply, products);
-  if (!matched) return null;
+  const cleanLines = reply
+    .replace(IMAGE_DIRECTIVE, "")
+    .replace(HANDOFF_DIRECTIVE, "")
+    .replace(ORDER_DIRECTIVE, "")
+    .replace(ENCOMIENDA_PROOFS_DIRECTIVE, "")
+    .split(/\r?\n/)
+    .filter((line) => line.trim() && !UNAVAILABLE_LINE_RE.test(line));
 
-  const replyWords = new Set(normalize(reply).split(" ").filter(Boolean));
-  const matchedTokens = new Set(distinctiveTokens(matched.name));
-  const mentionsSecondProduct = products.some((other) => {
-    if (other.imageUrl === matched.imageUrl) return false;
-    return distinctiveTokens(other.name).some(
-      (token) => token.length >= 4 && !matchedTokens.has(token) && replyWords.has(token),
-    );
-  });
-  if (mentionsSecondProduct) return null;
+  if (!cleanLines.length) return [];
 
-  const alreadyShowcased = history.some(
-    (msg) => msg.role === "assistant" && bestProductMatch(msg.content, products)?.imageUrl === matched.imageUrl,
-  );
-  if (alreadyShowcased) return null;
+  const availableText = cleanLines.join("\n");
+  // Si solo pregunta cuál opción quiere sin estar cotizando un producto disponible, no adivinar foto.
+  if (DISAMBIGUATION_QUESTION_RE.test(availableText) && !PRICE_LINE_RE.test(availableText)) {
+    return [];
+  }
 
-  return matched;
+  const matchedProducts: ProductMedia[] = [];
+  const seenUrls = new Set<string>();
+
+  for (const line of cleanLines) {
+    if (DISAMBIGUATION_QUESTION_RE.test(line) && !PRICE_LINE_RE.test(line)) continue;
+    const lineMatch = bestProductMatch(line, products);
+    if (lineMatch && !seenUrls.has(lineMatch.imageUrl)) {
+      seenUrls.add(lineMatch.imageUrl);
+      matchedProducts.push(lineMatch);
+    }
+  }
+
+  if (matchedProducts.length === 0) {
+    const singleMatch = bestProductMatch(availableText, products);
+    if (singleMatch) {
+      const replyWords = new Set(normalize(availableText).split(" ").filter(Boolean));
+      const matchedTokens = new Set(distinctiveTokens(singleMatch.name));
+      const mentionsSecondProduct = products.some((other) => {
+        if (other.imageUrl === singleMatch.imageUrl) return false;
+        return distinctiveTokens(other.name).some(
+          (token) => token.length >= 4 && !matchedTokens.has(token) && replyWords.has(token),
+        );
+      });
+      if (!mentionsSecondProduct) {
+        matchedProducts.push(singleMatch);
+      }
+    }
+  }
+
+  const alreadyShowcased = new Set<string>();
+  for (const msg of history) {
+    if (msg.role !== "assistant") continue;
+    for (const line of (msg.content || "").split(/\r?\n/)) {
+      if (UNAVAILABLE_LINE_RE.test(line)) continue;
+      const hit = bestProductMatch(line, products);
+      if (hit) alreadyShowcased.add(hit.imageUrl);
+    }
+    const wholeHit = bestProductMatch(msg.content || "", products);
+    if (wholeHit) alreadyShowcased.add(wholeHit.imageUrl);
+  }
+
+  return matchedProducts
+    .filter((p) => !alreadyShowcased.has(p.imageUrl))
+    .slice(0, maxImages);
 }
 
 function normalizeOffHoursHandoffTiming(
@@ -273,7 +318,7 @@ function inferPendingOrderOnEscalation(
 }
 
 /**
- * Convierte la respuesta de IA en texto + una imagen como máximo.
+ * Convierte la respuesta de IA en texto + hasta 2 imágenes de productos como máximo.
  * Solo acepta imágenes presentes en el conocimiento importado: la IA no puede
  * inventar una URL y hacer que el bot la envíe a un cliente.
  */
@@ -286,8 +331,16 @@ export function prepareBotResponse(
 ): PreparedBotResponse {
   const catalogRequested = CATALOG_REQUEST.test(userMessage);
   const directives = [...response.matchAll(IMAGE_DIRECTIVE)];
-  const candidate = directives[0]?.[1] || null;
-  const knownImage = candidate && knowledge.includes(candidate) ? candidate : null;
+  const validDirectiveUrls = Array.from(
+    new Set(
+      directives
+        .map((d) => d[1])
+        .filter((url): url is string => Boolean(url && knowledge.includes(url))),
+    ),
+  ).slice(0, 2);
+  const knownImage = validDirectiveUrls[0] || null;
+  const directiveExtras = validDirectiveUrls.slice(1);
+
   const products = productMediaFromKnowledge(knowledge);
   const lastAssistant = [...history].reverse().find((message) => message.role === "assistant");
   const selectedProduct = productFromNumberedList(userMessage, history, products)
@@ -315,18 +368,20 @@ export function prepareBotResponse(
     confirmedOrder = inferConfirmedOrderFromHistory(response, userMessage, history, escalateToHuman);
   }
   const pendingOrder = inferPendingOrderOnEscalation(history, escalateToHuman, confirmedOrder);
-  let text = normalizeOffHoursHandoffTiming(
-    normalizeVendedoraWording(
-      stripOverusedSmiley(
-        response
-          .replace(IMAGE_DIRECTIVE, "")
-          .replace(HANDOFF_DIRECTIVE, "")
-          .replace(ORDER_DIRECTIVE, "")
-          .replace(ENCOMIENDA_PROOFS_DIRECTIVE, ""),
+  let text = normalizeMarkdownBullets(
+    normalizeOffHoursHandoffTiming(
+      normalizeVendedoraWording(
+        stripOverusedSmiley(
+          response
+            .replace(IMAGE_DIRECTIVE, "")
+            .replace(HANDOFF_DIRECTIVE, "")
+            .replace(ORDER_DIRECTIVE, "")
+            .replace(ENCOMIENDA_PROOFS_DIRECTIVE, ""),
+        ),
       ),
+      escalateToHuman,
+      options,
     ),
-    escalateToHuman,
-    options,
   )
     .replace(/\*\*([^*\n]+)\*\*/g, "*$1*")
     .replace(/\n{3,}/g, "\n\n")
@@ -335,14 +390,27 @@ export function prepareBotResponse(
     text = `${text}${text ? "\n\n" : ""}Podés ver todos los productos y sus fotos acá: ${catalogUrl}`;
   }
 
-  const autoSingleProduct =
+  const autoMatchedProducts =
     !catalogRequested && !escalateToHuman && !knownImage && !selectedProduct && !options?.activePromoName
-      ? singleProductInReplyFallback(response, history, products)
-      : null;
+      ? extractAvailableProductsInReplyFallback(response, history, products, 2)
+      : [];
+
+  const primaryImage = catalogRequested
+    ? null
+    : selectedProduct?.imageUrl || knownImage || autoMatchedProducts[0]?.imageUrl || null;
+  const rawExtras = catalogRequested
+    ? []
+    : knownImage
+      ? directiveExtras
+      : !selectedProduct
+        ? autoMatchedProducts.slice(1).map((p) => p.imageUrl)
+        : [];
+  const extraImageUrls = rawExtras.filter((u) => Boolean(u && u !== primaryImage)).slice(0, 1);
 
   return {
     text,
-    imageUrl: catalogRequested ? null : selectedProduct?.imageUrl || knownImage || autoSingleProduct?.imageUrl || null,
+    imageUrl: primaryImage,
+    extraImageUrls,
     catalogRequested,
     escalateToHuman,
     sendEncomiendaProofs,

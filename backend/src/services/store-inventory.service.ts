@@ -135,14 +135,20 @@ function levenshtein(a: string, b: string): number {
 }
 
 function termMatches(term: string, haystack: string): boolean {
+  const words = haystack.split(/[^a-z0-9]+/).filter(Boolean);
+  if (/\d/.test(term) || term.length <= 3) {
+    return words.includes(term);
+  }
   if (haystack.includes(term)) return true;
   const maxDist = term.length >= 6 ? 2 : 1;
-  for (const word of haystack.split(/[^a-z0-9]+/)) {
-    if (!word || Math.abs(word.length - term.length) > maxDist) continue;
+  for (const word of words) {
+    if (Math.abs(word.length - term.length) > maxDist) continue;
     if (levenshtein(word, term) <= maxDist) return true;
   }
   return false;
 }
+
+const SHORT_SUPPLEMENT_CODE_RE = /^(?:b\d{1,2}|d3|k2|q10|coq10)$/i;
 
 function extractSearchTerms(messages: { role: string; content: string }[]): string[] {
   const recent = messages
@@ -153,7 +159,12 @@ function extractSearchTerms(messages: { role: string; content: string }[]): stri
 
   const tokens = normalize(source)
     .split(/[^a-z0-9]+/)
-    .filter((t) => t.length >= 3 && !STOPWORDS.has(t) && !/^\d+$/.test(t));
+    .filter(
+      (t) =>
+        (t.length >= 3 || SHORT_SUPPLEMENT_CODE_RE.test(t)) &&
+        !STOPWORDS.has(t) &&
+        !/^\d+$/.test(t),
+    );
 
   return [...new Set(tokens)];
 }
@@ -388,7 +399,7 @@ export function formatMatchingInventory(
 
   return [
     "## Inventario en tiempo real de la tienda (FUENTE DE VERDAD)",
-    "Usa EXCLUSIVAMENTE estos datos de stock, precios y promociones por cantidad para los productos listados aquí. Tienen prioridad absoluta sobre cualquier conocimiento o documento previo.",
+    "Usa EXCLUSIVAMENTE estos datos de stock, precios y promociones por cantidad para los productos listados aquí. Si un producto figura aquí como Estado: DISPONIBLE, ESTÁ EN STOCK aunque cualquier documento o PDF anterior del conocimiento diga 'agotado'.",
     "Indica si está disponible o agotado, pero NO menciones al cliente la cantidad exacta de unidades en stock.",
     "Si el producto tiene 'Promociones por cantidad', menciónala proactivamente incluso si consulta por 1 unidad mostrando SIEMPRE el precio total de la promo (ej: '*2 unidades por 150.000 Gs.*' y opcionalmente el precio unitario).",
     "Si el producto tiene 'Complementos/alternativas disponibles', sugiere uno de forma natural cuando ayude al objetivo del cliente o si el producto consultado está agotado.",

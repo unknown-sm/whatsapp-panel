@@ -536,9 +536,22 @@ export function buildConversationStateGuard(
   const askedLocationAfterSummary =
     firstOrderSummaryIndex >= 0 && firstLocationAskIndex > firstOrderSummaryIndex;
 
+  const lastAssistantMsg = [...relevant].reverse().find((m) => m.role === "assistant")?.content || "";
+  const justSentShortGreeting =
+    relevant.filter((m) => m.role === "assistant").length === 1 &&
+    /^[¡!]?(?:hola|buen\s+d[ií]a|buenas)[^.\n]*[!.👋😊?\s]*(?:¿en\s+qu[eé]\s+te\s+puedo\s+ayudar[^?]*(?:\?|$)|cómo\s+est[aá]s[^?]*(?:\?|$))/i.test(
+      lastAssistantMsg.trim(),
+    ) &&
+    lastAssistantMsg.trim().length <= 120;
   const hasTimeWindowQuestion = TIME_WINDOW_QUESTION_RE.test(lastUserText);
 
   const rules: string[] = [];
+
+  if (justSentShortGreeting) {
+    rules.push(
+      '- Ya saludaste al cliente en el mensaje anterior de esta conversación: NO vuelvas a saludar con "¡Hola!" ni "Buenas" al comienzo; respondé directo a su consulta.',
+    );
+  }
 
   if (firstOrderSummaryIndex >= 0 && hasGpsPin && !hasOrderConfirmationAfterGps && !CANCEL_OR_COLD_RE.test(lastUserText)) {
     rules.push(
@@ -610,6 +623,7 @@ export async function generateResponse(
     maxTokens?: number;
     botId?: string;
     knowledge?: string;
+    liveInventory?: string;
     playbookPrompt?: string;
     promoPrompt?: string;
     customerContextPrompt?: string;
@@ -634,15 +648,16 @@ export async function generateResponse(
   if (options?.botId) {
     const [knowledge, liveInventory] = await Promise.all([
       options.knowledge !== undefined ? Promise.resolve(options.knowledge) : getKnowledgeContent(options.botId),
-      getLiveInventoryContext(messages),
+      options.liveInventory !== undefined ? Promise.resolve(options.liveInventory) : getLiveInventoryContext(messages),
     ]);
     if (knowledge) {
       systemPrompt += `\n\n## Conocimiento del negocio\n${knowledge}`;
       systemPrompt += `\n\n## Reglas para productos e imágenes
-- Cuando el cliente consulte o elija UN producto concreto, o cuando solo haya UNA opción disponible del producto consultado, usa la IMAGEN_PRODUCTO asociada a ese PRODUCTO y añade al final UNA línea: [[IMAGEN:url_exacta]]. En conocimiento antiguo también puedes usar una URL exacta de IMAGENES_PRODUCTO.
+- Cuando el cliente consulte o elija UN producto concreto disponible (o cuando solo haya UNA opción disponible del producto consultado), usa SIEMPRE su IMAGEN_PRODUCTO y añade al final UNA línea: [[IMAGEN:url_exacta]]. En conocimiento antiguo también puedes usar una URL exacta de IMAGENES_PRODUCTO.
+- Cuando el cliente consulte por DOS productos concretos juntos (ej. "vitamina b12 y citrato de potasio" o "omega 3 y espirulina"), incluye hasta **2** líneas [[IMAGEN:url_exacta]] al final (una por cada producto DISPONIBLE consultado; NUNCA incluyas imagen de un producto AGOTADO).
 - Si dice solamente "el combo", "el producto", "quiero más información sobre el producto", "precio" o "info" SIN haber nombrado ningún artículo concreto y SIN "Promoción activa" ni "Anuncio de Meta": **PROHIBIDO asumir, adivinar ni ofrecer productos específicos del catálogo (como combos de Omega/Magnesio u otros) que el cliente no pidió**. Preguntale amablemente qué producto está buscando (si vio una publicación, que te diga el nombre o te mande una captura) y NO envíes ninguna imagen.
-- Nunca envíes más de una imagen en una respuesta y nunca inventes URLs ni uses la imagen de otro producto.
-- Si el cliente pide varios productos, muchas opciones, comparar, ver más o el catálogo, NO incluyas [[IMAGEN:...]]. Resume brevemente e invítalo a ver todas las fotos en PAGINA_ORIGEN.
+- Nunca envíes más de 2 imágenes en una respuesta, nunca inventes URLs ni uses la imagen de otro producto, y NO repitas fotos en resúmenes o confirmaciones de pedido.
+- Si el cliente pide 3+ productos distintos sin definir, comparar todo el catálogo, ver más o el catálogo completo, NO incluyas [[IMAGEN:...]]. Resume brevemente e invítalo a ver todas las fotos en PAGINA_ORIGEN.
 - El marcador [[IMAGEN:...]] es interno: no lo expliques al cliente.`;
     }
     if (liveInventory) {
@@ -666,7 +681,7 @@ export async function generateResponse(
 - Ya estás atendiendo al cliente DENTRO de WhatsApp: NUNCA le digas que "escriba por WhatsApp" ni lo mandes a otro número (como +595 992 120 303) para concretar su pedido; coordina el pedido directamente en este chat.
 - Si el cliente dice algo ambiguo ("sí quiero", "dale", "quiero más información sobre el producto", "cuál es mi pedido?") y NO hay ninguna "Promoción activa en esta conversación", ni "Anuncio de Meta", ni producto concreto en los mensajes recientes, **NO inventes ni ofrezcas un producto específico**: preguntale qué producto está buscando. Si SÍ hay una Promoción activa o producto reciente, asume que habla de ese producto y continúa aplicando la Estrategia de venta activa (destacando valor breve + cantidad y ciudad).
 - **PROHIBIDO sustituir un producto individual por un COMBO:** si el cliente pide un producto individual (ej. "omega 3 puro de 1000 mg", "omega 3", "espirulina", "magnesio") SIN decir "combo" ni nombrar el segundo producto (ej. "magnesio"), NUNCA le cotices ni le sumes un COMBO (como "Omega 3 Puro 1000mg + Magnesio citrato combo"). Cotizá SIEMPRE el producto individual (en Omega 3 puro de 1000 mg sin 6-9, el individual es *Omega 3 120 capsulas DPA-DHA 1000mg UE*). Si querés ofrecer el combo, mencionalo aparte como alternativa opcional, nunca lo metas directo en el total.
-- Usa formato de WhatsApp válido: negrita con un solo asterisco (*texto*), NUNCA doble asterisco (**texto**).
+- Usa formato de WhatsApp válido: negrita con un solo asterisco (*texto*), NUNCA doble asterisco (**texto**). Para listas usa viñeta punto (• ), NUNCA guiones ni asterisco al inicio de la línea (* *texto*).
 - Si un producto no aparece en el inventario web pero sí figura en una Promoción activa o en el Conocimiento del negocio, SÍ está a la venta con los precios y condiciones allí indicados.
 - Precios por cantidad (3 o más unidades del mismo producto): cuando una promo o ficha de un mismo producto indique precio por 1 y por 2 unidades (ej. 1 x 120.000 Gs, 2 x 200.000 Gs → 100.000 Gs c/u) y no defina un tramo específico distinto para 3+, mantén el precio unitario promocional en TODAS las unidades (3 = 300.000 Gs, 4 = 400.000 Gs). NUNCA cobres "pack de 2 + 1 a precio unitario lleno" (320.000 Gs). Aplica SOLO a múltiples unidades del mismo producto (NO aplica a combos cerrados de productos distintos), y si existe un precio específico publicado para 3 o más unidades, usa ese.
 

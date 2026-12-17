@@ -2,6 +2,12 @@ import axios from "axios";
 import FormData from "form-data";
 import prisma from "../lib/prisma";
 import { decrypt, isEncrypted } from "./crypto.service";
+import {
+  ensureWhatsAppCompatibleImageBuffer,
+  fetchAndPrepareImageForWhatsApp,
+  isWhatsAppSupportedImageMime,
+  needsImageConversionForWhatsApp,
+} from "./image-compat.service";
 
 /* Helper: get decrypted config. Offline bloquea envios pero conserva las claves. */
 async function getDecryptedConfig(requireOnline = true) {
@@ -118,6 +124,26 @@ class MetaEngine implements IWhatsAppEngine {
   }
 
   async sendImageByUrl(phone: string, imageUrl: string, caption?: string): Promise<boolean> {
+    if (needsImageConversionForWhatsApp(imageUrl)) {
+      try {
+        const prepared = await fetchAndPrepareImageForWhatsApp(imageUrl);
+        return await this.sendMedia(
+          phone,
+          prepared.buffer,
+          prepared.mimeType,
+          "image",
+          caption,
+          prepared.filename,
+        );
+      } catch (err: any) {
+        console.error(
+          "[MEDIA] Error preparando/convirtiendo imagen para WhatsApp:",
+          imageUrl,
+          err?.message || err,
+        );
+        return false;
+      }
+    }
     const config = await getDecryptedConfig();
     if (!config) return false;
     try {
@@ -163,9 +189,27 @@ class MetaEngine implements IWhatsAppEngine {
   }
 
   async sendMedia(phone: string, buffer: Buffer, mimeType: string, type: MediaType, caption?: string, filename?: string): Promise<boolean> {
-    const mediaId = await this.uploadMedia(buffer, mimeType, filename || "file");
+    let finalBuffer = buffer;
+    let finalMime = mimeType;
+    let finalFilename = filename || "file";
+    if (type === "image" && (!isWhatsAppSupportedImageMime(mimeType) || buffer.length > 4_800_000)) {
+      try {
+        const prepared = await ensureWhatsAppCompatibleImageBuffer(buffer, mimeType, finalFilename);
+        finalBuffer = prepared.buffer;
+        finalMime = prepared.mimeType;
+        finalFilename = prepared.filename;
+      } catch (err: any) {
+        console.error(
+          "[MEDIA] Error convirtiendo buffer de imagen para WhatsApp:",
+          finalFilename,
+          err?.message || err,
+        );
+        return false;
+      }
+    }
+    const mediaId = await this.uploadMedia(finalBuffer, finalMime, finalFilename);
     if (!mediaId) return false;
-    return this.sendMediaById(phone, mediaId, type, caption, filename);
+    return this.sendMediaById(phone, mediaId, type, caption, finalFilename);
   }
 
   async getStatus() {

@@ -260,4 +260,34 @@ describe("store-inventory.service", () => {
     assert.match(out, /PRODUCTO COMBO/);
     assert.match(out, /Regla anti-combo/);
   });
+
+  it("conserva codigos cortos como b12/d3 sin falsos positivos numericos y posiciona ambos productos pedidos (Selva)", () => {
+    const catalog: StoreProduct[] = [
+      { id: 162, nombre: "Vitamina B12 Cianocobalamina 60 Cápsulas UL", precio: 90000, stock: 2, activo: true, categoria: "Suplementos", subcategoria: "vitaminas" },
+      { id: 158, nombre: "Potasio citrato 120 capsulas 500mg UE", precio: 85000, stock: 4, activo: true, categoria: "Suplementos", subcategoria: "minerales" },
+      { id: 115, nombre: "Vitamina D3 120 capsulas 5000ui UE", precio: 85000, stock: 5, activo: true, categoria: "Suplementos", subcategoria: "vitaminas" },
+      { id: 226, nombre: "Vitamina C & Zinci 650mg MX", precio: 75000, stock: 5, activo: true, categoria: "Suplementos" },
+      { id: 220, nombre: "Citrato de Magnesio 120 capsulas Americano NW", precio: 270000, stock: 2, activo: true, categoria: "Suplementos" },
+    ];
+
+    const out = formatMatchingInventory(
+      catalog,
+      [{ role: "user", content: "Busco vitamina b12 y citrato de potasio." }],
+      "https://seiva.com.py",
+    );
+    assert.match(out, /Vitamina B12 Cianocobalamina 60 Cápsulas UL \| Precio unitario: 90\.000 Gs\. \| Estado: DISPONIBLE/);
+    assert.match(out, /Potasio citrato 120 capsulas 500mg UE \| Precio unitario: 85\.000 Gs\. \| Estado: DISPONIBLE/);
+    const b12Idx = out.indexOf("- Vitamina B12 Cianocobalamina 60 Cápsulas UL");
+    const citratoMagIdx = out.indexOf("- Citrato de Magnesio 120 capsulas Americano NW");
+    assert.ok(b12Idx >= 0 && b12Idx < citratoMagIdx, "B12 exacta (2 hits) debe salir antes que Citrato de Magnesio");
+
+    const d3Out = formatMatchingInventory(
+      catalog,
+      [{ role: "user", content: "tenes vitamina d3?" }],
+      "https://seiva.com.py",
+    );
+    const d3Idx = d3Out.indexOf("- Vitamina D3 120 capsulas 5000ui UE");
+    const cIdx = d3Out.indexOf("- Vitamina C & Zinci 650mg MX");
+    assert.ok(d3Idx >= 0 && cIdx >= 0 && d3Idx < cIdx, "d3 debe priorizar Vitamina D3 sobre Vitamina C");
+  });
 });

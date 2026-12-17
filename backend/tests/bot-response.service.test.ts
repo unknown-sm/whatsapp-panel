@@ -22,13 +22,14 @@ test("una recomendación puntual puede incluir una imagen conocida con su ficha"
   assert.equal(result.catalogRequested, false);
 });
 
-test("aunque la IA genere varias imágenes solo se conserva la primera", () => {
+test("aunque la IA genere varias imágenes de catálogo, se conservan hasta 2", () => {
   const result = prepareBotResponse(
     "Opciones:\n[[IMAGEN:https://cdn.seiva.com.py/departamento.jpg]]\n[[IMAGEN:https://cdn.seiva.com.py/casa.jpg]]",
     "Recomiéndame uno",
     knowledge,
   );
   assert.equal(result.imageUrl, "https://cdn.seiva.com.py/departamento.jpg");
+  assert.deepEqual(result.extraImageUrls, ["https://cdn.seiva.com.py/casa.jpg"]);
   assert.equal(result.text, "Opciones:");
 });
 
@@ -381,4 +382,90 @@ test("detecta nombres solo con emoji/telefono y extrae nombre real del resumen d
 
   const prepared = prepareBotResponse(summary, "si", knowledge);
   assert.equal(prepared.customerName, "Paola Ríos");
+});
+
+const selvaProductsKnowledge = `PAGINA_ORIGEN: https://seiva.com.py/tienda
+PRODUCTO: Vitamina B12 Cianocobalamina 60 Cápsulas UL
+FICHA_PRODUCTO: https://seiva.com.py/producto/vitamina-b12-cianocobalamina-60-capsulas-ul
+IMAGEN_PRODUCTO: https://seiva.com.py/img/productos/vitamina-b12-cianocobalamina-60-capsulas-ul.webp
+PRODUCTO: Potasio citrato 120 capsulas 500mg UE
+FICHA_PRODUCTO: https://seiva.com.py/producto/potasio-citrato-120-capsulas-500mg-ue
+IMAGEN_PRODUCTO: https://seiva.com.py/img/productos/potasio-citrato-120-capsulas-500mg-ue.jpg`;
+
+test("convierte viñetas Markdown * **texto** a • *texto* sin dejar * *texto*", () => {
+  const raw = [
+    "Te ayudo con gusto:",
+    "",
+    "* **Vitamina B12 Cianocobalamina 60 Cápsulas UL:** está **agotada** por el momento",
+    "* **Potasio citrato 120 capsulas 500mg UE:** **disponible** a **85.000 Gs.**",
+  ].join("\n");
+
+  const prepared = prepareBotResponse(raw, "Busco vitamina b12 y citrato de potasio.", knowledge);
+  assert.doesNotMatch(prepared.text, /^\*\s+\*/m);
+  assert.match(prepared.text, /^• \*Vitamina B12 Cianocobalamina 60 Cápsulas UL:\* está \*agotada\* por el momento$/m);
+  assert.match(prepared.text, /^• \*Potasio citrato 120 capsulas 500mg UE:\* \*disponible\* a \*85\.000 Gs\.\*$/m);
+});
+
+test("en stock parcial (uno agotado y otro disponible) adjunta la foto del disponible sin bloquear por 'agotada'", () => {
+  const raw = [
+    "* **Vitamina B12 Cianocobalamina 60 Cápsulas UL:** está **agotada** por el momento",
+    "* **Potasio citrato 120 capsulas 500mg UE:** **disponible** a **85.000 Gs.**",
+  ].join("\n");
+
+  const prepared = prepareBotResponse(
+    raw,
+    "Busco vitamina b12 y citrato de potasio.",
+    selvaProductsKnowledge,
+  );
+  assert.equal(
+    prepared.imageUrl,
+    "https://seiva.com.py/img/productos/potasio-citrato-120-capsulas-500mg-ue.jpg",
+  );
+  assert.deepEqual(prepared.extraImageUrls, []);
+});
+
+test("permite adjuntar hasta 2 fotos cuando el cliente pide 2 productos concretos disponibles", () => {
+  const rawBoth = [
+    "¡Ambos disponibles!",
+    "• *Vitamina B12 Cianocobalamina 60 Cápsulas UL:* 90.000 Gs.",
+    "• *Potasio citrato 120 capsulas 500mg UE:* 85.000 Gs.",
+  ].join("\n");
+
+  const fallbackBoth = prepareBotResponse(
+    rawBoth,
+    "Busco vitamina b12 y citrato de potasio.",
+    selvaProductsKnowledge,
+  );
+  assert.equal(
+    fallbackBoth.imageUrl,
+    "https://seiva.com.py/img/productos/vitamina-b12-cianocobalamina-60-capsulas-ul.webp",
+  );
+  assert.deepEqual(fallbackBoth.extraImageUrls, [
+    "https://seiva.com.py/img/productos/potasio-citrato-120-capsulas-500mg-ue.jpg",
+  ]);
+
+  const withDirectives = prepareBotResponse(
+    `${rawBoth}\n[[IMAGEN:https://seiva.com.py/img/productos/vitamina-b12-cianocobalamina-60-capsulas-ul.webp]]\n[[IMAGEN:https://seiva.com.py/img/productos/potasio-citrato-120-capsulas-500mg-ue.jpg]]`,
+    "Busco vitamina b12 y citrato de potasio.",
+    selvaProductsKnowledge,
+  );
+  assert.equal(
+    withDirectives.imageUrl,
+    "https://seiva.com.py/img/productos/vitamina-b12-cianocobalamina-60-capsulas-ul.webp",
+  );
+  assert.deepEqual(withDirectives.extraImageUrls, [
+    "https://seiva.com.py/img/productos/potasio-citrato-120-capsulas-500mg-ue.jpg",
+  ]);
+  assert.doesNotMatch(withDirectives.text, /\[\[IMAGEN:/);
+});
+
+test("solicitud de varios productos o catalogo sigue suprimiendo todas las fotos", () => {
+  const result = prepareBotResponse(
+    "Tengo opciones.\n[[IMAGEN:https://cdn.seiva.com.py/departamento.jpg]]\n[[IMAGEN:https://cdn.seiva.com.py/casa.jpg]]",
+    "Quiero ver varios productos",
+    knowledge,
+  );
+  assert.equal(result.catalogRequested, true);
+  assert.equal(result.imageUrl, null);
+  assert.deepEqual(result.extraImageUrls, []);
 });

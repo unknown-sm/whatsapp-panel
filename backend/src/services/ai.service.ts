@@ -175,6 +175,108 @@ function getParaguayDateParts(date: Date) {
   };
 }
 
+export interface HandoffPolicyConfig {
+  autoResumeEnabled: boolean;
+  inactivityHours: number;
+  promoResumeHours: number;
+  humanOpenHour: number;
+  humanCloseHour: number;
+}
+
+export const DEFAULT_HANDOFF_POLICY: HandoffPolicyConfig = {
+  autoResumeEnabled: true,
+  inactivityHours: 4,
+  promoResumeHours: 2,
+  humanOpenHour: 8,
+  humanCloseHour: 19,
+};
+
+const HANDOFF_POLICY_CACHE_TTL_MS = 30_000;
+const handoffPolicyCache = new Map<string, { value: HandoffPolicyConfig; loadedAt: number }>();
+
+export function normalizeHandoffPolicyConfig(raw: any): HandoffPolicyConfig {
+  const envInactivity = Number(process.env.AI_AUTO_RESUME_HOURS);
+  const fallbackInactivity =
+    Number.isFinite(envInactivity) && envInactivity > 0 ? envInactivity : DEFAULT_HANDOFF_POLICY.inactivityHours;
+
+  const autoResumeEnabled =
+    typeof raw?.autoResumeEnabled === "boolean" ? raw.autoResumeEnabled : DEFAULT_HANDOFF_POLICY.autoResumeEnabled;
+
+  const rawInactivity = Number(raw?.inactivityHours);
+  const inactivityBase =
+    raw?.inactivityHours !== undefined && raw?.inactivityHours !== null && Number.isFinite(rawInactivity)
+      ? rawInactivity
+      : fallbackInactivity;
+  const inactivityHours = Math.min(72, Math.max(0.5, Math.round(inactivityBase * 10) / 10));
+
+  const rawPromo = Number(raw?.promoResumeHours);
+  const promoBase =
+    raw?.promoResumeHours !== undefined && raw?.promoResumeHours !== null && Number.isFinite(rawPromo)
+      ? rawPromo
+      : DEFAULT_HANDOFF_POLICY.promoResumeHours;
+  const promoResumeHours = Math.min(24, Math.max(0, Math.round(promoBase * 10) / 10));
+
+  const rawOpen = Number(raw?.humanOpenHour);
+  const humanOpenHour = Math.min(
+    22,
+    Math.max(
+      0,
+      Math.round(raw?.humanOpenHour !== undefined && Number.isFinite(rawOpen) ? rawOpen : DEFAULT_HANDOFF_POLICY.humanOpenHour),
+    ),
+  );
+
+  const rawClose = Number(raw?.humanCloseHour);
+  const closeDefault =
+    raw?.humanCloseHour !== undefined && Number.isFinite(rawClose) ? rawClose : DEFAULT_HANDOFF_POLICY.humanCloseHour;
+  const humanCloseHour = Math.min(24, Math.max(humanOpenHour + 1, Math.round(closeDefault)));
+
+  return {
+    autoResumeEnabled,
+    inactivityHours,
+    promoResumeHours,
+    humanOpenHour,
+    humanCloseHour,
+  };
+}
+
+function handoffPolicyKey(orgId?: string | null): string {
+  return `handoff_policy_${orgId || "default"}`;
+}
+
+export async function getHandoffPolicyConfig(orgId?: string | null): Promise<HandoffPolicyConfig> {
+  const key = handoffPolicyKey(orgId);
+  const cached = handoffPolicyCache.get(key);
+  if (cached && Date.now() - cached.loadedAt < HANDOFF_POLICY_CACHE_TTL_MS) {
+    return cached.value;
+  }
+  const row = await prisma.setting.findUnique({ where: { key } }).catch(() => null);
+  let parsed: any = {};
+  if (row?.value) {
+    try {
+      parsed = JSON.parse(row.value);
+    } catch {}
+  }
+  const value = normalizeHandoffPolicyConfig(parsed);
+  handoffPolicyCache.set(key, { value, loadedAt: Date.now() });
+  return value;
+}
+
+export async function saveHandoffPolicyConfig(
+  orgId: string | null | undefined,
+  input: Partial<HandoffPolicyConfig>,
+): Promise<HandoffPolicyConfig> {
+  const current = await getHandoffPolicyConfig(orgId);
+  const normalized = normalizeHandoffPolicyConfig({ ...current, ...(input || {}) });
+  const key = handoffPolicyKey(orgId);
+  await prisma.setting.upsert({
+    where: { key },
+    create: { key, value: JSON.stringify(normalized) },
+    update: { value: JSON.stringify(normalized) },
+  });
+  handoffPolicyCache.set(key, { value: normalized, loadedAt: Date.now() });
+  return normalized;
+}
+
 export type ParaguayHumanAttentionStatus = {
   isOpen: boolean;
   nextOpenLabel: string;
@@ -247,7 +349,7 @@ export function getParaguayHumanAttentionStatus(
 
 export function formatParaguayDeliveryClock(
   now = new Date(),
-  options?: { cutoffMinutes?: number; extraHolidays?: string[] },
+  options?: { cutoffMinutes?: number; extraHolidays?: string[]; openHour?: number; closeHour?: number },
 ): string {
   const cutoffMinutes = options?.cutoffMinutes ?? 13 * 60;
   const holidays = new Set<string>(PY_FIXED_HOLIDAYS);
@@ -287,14 +389,22 @@ export function formatParaguayDeliveryClock(
     }
   }
 
-  const attention = getParaguayHumanAttentionStatus(now, { extraHolidays: options?.extraHolidays });
+  const openHour = options?.openHour ?? 8;
+  const closeHour = options?.closeHour ?? 19;
+  const attention = getParaguayHumanAttentionStatus(now, {
+    extraHolidays: options?.extraHolidays,
+    openHour,
+    closeHour,
+  });
+  const openLabel = `${String(openHour).padStart(2, "0")}:00`;
+  const closeLabel = `${String(closeHour).padStart(2, "0")}:00`;
 
   return [
     "## Fecha y hora actual en Paraguay (Delivery)",
     `- Ahora en Paraguay es: ${today.weekdayLabel} ${today.dd}/${today.mm} ${today.hh}:${today.minStr} hs.`,
     "- Horario habitual de salidas: lunes a sábado (no salimos domingos ni feriados), con corte de pedidos a las 13:00 hs.",
     `- Próxima salida disponible del delivery normal (Asunción y alrededores): *${nextWindow}* (${reason}).`,
-    "- Horario de atención de vendedoras: lunes a sábado de 08:00 a 19:00 hs (cerrado domingos y feriados).",
+    `- Horario de atención de vendedoras: lunes a sábado de ${openLabel} a ${closeLabel} hs (cerrado domingos y feriados).`,
     `- Estado actual de vendedoras: ${
       attention.isOpen
         ? "DISPONIBLES AHORA (podés decir que una vendedora le escribe enseguida)."
@@ -361,9 +471,18 @@ function hasOnlyGenericProductInquiry(messages: { role: string; content: string 
 /** Analiza el historial para evitar repetir pedidos de ubicacion, re-preguntar datos o estimar horarios de entrega. */
 export function buildConversationStateGuard(
   messages: { role: string; content: string }[],
-  context?: { hasActivePromo?: boolean; hasAdReferral?: boolean; now?: Date },
+  context?: {
+    hasActivePromo?: boolean;
+    hasAdReferral?: boolean;
+    now?: Date;
+    humanOpenHour?: number;
+    humanCloseHour?: number;
+  },
 ): string {
-  const handoffTiming = getParaguayHumanAttentionStatus(context?.now).handoffPhrase;
+  const handoffTiming = getParaguayHumanAttentionStatus(context?.now, {
+    openHour: context?.humanOpenHour,
+    closeHour: context?.humanCloseHour,
+  }).handoffPhrase;
   const relevant = messages.filter((m) => m.role === "user" || m.role === "assistant");
   let hasGpsPin = false;
   let lastGpsIndex = -1;
@@ -482,6 +601,8 @@ export async function generateResponse(
     promoPrompt?: string;
     hasActivePromo?: boolean;
     hasAdReferral?: boolean;
+    humanOpenHour?: number;
+    humanCloseHour?: number;
   }
 ): Promise<string> {
   let config = await prisma.aIConfig.findUnique({ where: { id: configId } });
@@ -517,7 +638,10 @@ export async function generateResponse(
     if (options.promoPrompt) {
       systemPrompt += `\n\n${options.promoPrompt}`;
     }
-    systemPrompt += `\n\n${formatParaguayDeliveryClock()}
+    systemPrompt += `\n\n${formatParaguayDeliveryClock(new Date(), {
+      openHour: options?.humanOpenHour,
+      closeHour: options?.humanCloseHour,
+    })}
 
 ## Reglas del canal WhatsApp
 - Ya estás atendiendo al cliente DENTRO de WhatsApp: NUNCA le digas que "escriba por WhatsApp" ni lo mandes a otro número (como +595 992 120 303) para concretar su pedido; coordina el pedido directamente en este chat.
@@ -629,6 +753,8 @@ export async function generateResponse(
     const stateGuard = buildConversationStateGuard(messages, {
       hasActivePromo: options?.hasActivePromo,
       hasAdReferral: options?.hasAdReferral,
+      humanOpenHour: options?.humanOpenHour,
+      humanCloseHour: options?.humanCloseHour,
     });
     if (stateGuard) {
       systemPrompt += `\n\n${stateGuard}`;

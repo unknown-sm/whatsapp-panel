@@ -3,7 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import api from "../services/api";
 import { useAuthStore } from "../store/authStore";
 import { useTranslation } from "react-i18next";
-import { Save, Wifi, WifiOff, Plus, Trash2, Check, TestTube, Eye, EyeOff, Play, Bot, Webhook, Copy, RefreshCw, Power, PowerOff, Send, Bell, ExternalLink, Loader2, Search, Key, Users } from "lucide-react";
+import { Save, Wifi, WifiOff, Plus, Trash2, Check, TestTube, Eye, EyeOff, Play, Bot, Webhook, Copy, RefreshCw, Power, PowerOff, Send, Bell, ExternalLink, Loader2, Search, Key, Users, Clock, Sparkles } from "lucide-react";
 function N8n(){
   const[,sw]=useState<any[]>([]);const[i,si]=useState(false);const[r,sr]=useState("");const[e,se]=useState("");
   const[ak,sak]=useState("");const[au,sau]=useState("");const[sc,ssc]=useState(false);
@@ -1362,6 +1362,8 @@ function WhatsappSettings() {
   );
 }
 function AISettings() {
+  const { user } = useAuthStore();
+  const isAdmin = user?.role === "ADMIN";
   const [configs, setConfigs] = useState<any[]>([]);
   const [form, setForm] = useState({ name: "", provider: "openrouter", apiKey: "", model: "", endpoint: "https://openrouter.ai/api/v1" });
   const [editingId, setEditingId] = useState(null);
@@ -1371,8 +1373,44 @@ function AISettings() {
   const [testLoading, setTestLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [handoffSettings, setHandoffSettings] = useState({
+    autoResumeEnabled: true,
+    inactivityHours: 4,
+    promoResumeHours: 2,
+    humanOpenHour: 8,
+    humanCloseHour: 19,
+  });
+  const [handoffLoading, setHandoffLoading] = useState(true);
+  const [handoffSaving, setHandoffSaving] = useState(false);
+  const [handoffNotice, setHandoffNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => { fetchConfigs(); }, []);
+  useEffect(() => {
+    fetchConfigs();
+    fetchHandoffSettings();
+  }, []);
+
+  async function fetchHandoffSettings() {
+    setHandoffLoading(true);
+    try {
+      const { data }: any = await api.get("/api/ai/handoff-settings");
+      if (data?.settings) setHandoffSettings(data.settings);
+    } catch {}
+    finally { setHandoffLoading(false); }
+  }
+
+  async function handleSaveHandoffSettings() {
+    setHandoffSaving(true);
+    setHandoffNotice(null);
+    try {
+      const { data }: any = await api.put("/api/ai/handoff-settings", handoffSettings);
+      if (data?.settings) setHandoffSettings(data.settings);
+      setHandoffNotice({ ok: true, text: "Ajustes guardados: se aplican al instante sin reiniciar el servidor." });
+    } catch (e: any) {
+      setHandoffNotice({ ok: false, text: "Error: " + (e.response?.data?.error || e.message) });
+    } finally {
+      setHandoffSaving(false);
+    }
+  }
 
   async function fetchConfigs() {
     try {
@@ -1461,6 +1499,188 @@ function AISettings() {
 
   return (
     <div className="max-w-2xl">
+      {/* Control IA y Horario de Vendedoras */}
+      <div className="card mb-6 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-semibold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
+              <Sparkles size={18} className="text-violet-500" />
+              Control IA y Horario de Vendedoras
+            </h3>
+            <p className="text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>
+              Ajustá cuánto tiempo espera la IA después de que atiende una vendedora antes de volver a responder sola, y el horario real de atención humana.
+            </p>
+          </div>
+          {handoffLoading && <Loader2 size={16} className="animate-spin flex-shrink-0 text-ink-3" />}
+        </div>
+
+        <label className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 cursor-pointer">
+          <div>
+            <p className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
+              Reactivar IA automáticamente tras inactividad humana
+            </p>
+            <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
+              Si el cliente vuelve a escribir luego de varias horas sin respuesta humana, el bot retoma la charla.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={handoffSettings.autoResumeEnabled}
+            onChange={(e) => setHandoffSettings({ ...handoffSettings, autoResumeEnabled: e.target.checked })}
+            disabled={!isAdmin}
+            className="h-4 w-4 accent-violet-600"
+          />
+        </label>
+
+        {handoffSettings.autoResumeEnabled && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2">
+              <label className="block text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+                Ventana de inactividad humana (horas)
+              </label>
+              <input
+                type="number"
+                min={0.5}
+                max={72}
+                step={0.5}
+                value={handoffSettings.inactivityHours}
+                onChange={(e) => setHandoffSettings({ ...handoffSettings, inactivityHours: Number(e.target.value) || 0.5 })}
+                disabled={!isAdmin}
+                className="input w-full rounded-xl font-mono text-sm"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {[1, 2, 4, 8, 12, 24].map((h) => {
+                  const active = handoffSettings.inactivityHours === h;
+                  return (
+                    <button
+                      key={h}
+                      type="button"
+                      disabled={!isAdmin}
+                      onClick={() => setHandoffSettings({ ...handoffSettings, inactivityHours: h })}
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                        active
+                          ? "border-violet-500 bg-violet-600 text-white"
+                          : "border-slate-200 dark:border-slate-700 text-ink-2 hover:border-violet-400"
+                      }`}
+                    >
+                      {h} h
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2">
+              <label className="block text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
+                Si entra por nueva promo / anuncio (horas)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={24}
+                step={0.5}
+                value={handoffSettings.promoResumeHours}
+                onChange={(e) => setHandoffSettings({ ...handoffSettings, promoResumeHours: Number(e.target.value) || 0 })}
+                disabled={!isAdmin}
+                className="input w-full rounded-xl font-mono text-sm"
+              />
+              <div className="flex flex-wrap gap-1.5">
+                {[0, 1, 2, 4].map((h) => {
+                  const active = handoffSettings.promoResumeHours === h;
+                  return (
+                    <button
+                      key={h}
+                      type="button"
+                      disabled={!isAdmin}
+                      onClick={() => setHandoffSettings({ ...handoffSettings, promoResumeHours: h })}
+                      className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                        active
+                          ? "border-violet-500 bg-violet-600 text-white"
+                          : "border-slate-200 dark:border-slate-700 text-ink-2 hover:border-violet-400"
+                      }`}
+                    >
+                      {h === 0 ? "Inmediato" : `${h} h`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
+          <p className="text-xs font-semibold flex items-center gap-1.5" style={{ color: "var(--text-secondary)" }}>
+            <Clock size={14} /> Horario de atención de vendedoras (lun–sáb, Paraguay)
+          </p>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] mb-1" style={{ color: "var(--text-tertiary)" }}>Desde</label>
+              <select
+                value={handoffSettings.humanOpenHour}
+                disabled={!isAdmin}
+                onChange={(e) => {
+                  const open = Number(e.target.value);
+                  setHandoffSettings({
+                    ...handoffSettings,
+                    humanOpenHour: open,
+                    humanCloseHour: Math.max(handoffSettings.humanCloseHour, open + 1),
+                  });
+                }}
+                className="input w-full rounded-xl text-sm"
+                style={{ color: "var(--text-primary)", background: "var(--bg-card)" }}
+              >
+                {[6, 7, 8, 9, 10, 11, 12].map((h) => (
+                  <option key={h} value={h}>{String(h).padStart(2, "0")}:00 hs</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] mb-1" style={{ color: "var(--text-tertiary)" }}>Hasta</label>
+              <select
+                value={handoffSettings.humanCloseHour}
+                disabled={!isAdmin}
+                onChange={(e) => setHandoffSettings({ ...handoffSettings, humanCloseHour: Number(e.target.value) })}
+                className="input w-full rounded-xl text-sm"
+                style={{ color: "var(--text-primary)", background: "var(--bg-card)" }}
+              >
+                {[15, 16, 17, 18, 19, 20, 21, 22, 23].map((h) => (
+                  <option key={h} value={h} disabled={h <= handoffSettings.humanOpenHour}>
+                    {String(h).padStart(2, "0")}:00 hs
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+            Fuera de este horario (madrugada, noche, domingos o feriados), el bot nunca promete respuesta "enseguida" y avisa cuándo abre la atención.
+          </p>
+        </div>
+
+        {handoffNotice && (
+          <div
+            className={`rounded-xl px-3 py-2 text-xs ${
+              handoffNotice.ok
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+            }`}
+          >
+            {handoffNotice.text}
+          </div>
+        )}
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={handleSaveHandoffSettings}
+            disabled={handoffSaving}
+            className="btn-primary rounded-xl text-sm disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            <Save size={15} />
+            {handoffSaving ? "Guardando..." : "Guardar ajustes"}
+          </button>
+        )}
+      </div>
+
       <div className="card mb-6">
         <h3 className="text-lg font-semibold mb-4" style={{ color: "var(--text-primary)" }}>{editingId ? "Editar Config" : "Nueva Config"}</h3>
         <div className="space-y-3">

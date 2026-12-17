@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { listConfigs, createConfig, updateConfig, deleteConfig, setDefault, testGenerate, suggestResponses } from "../controllers/ai.controller";
+import { listConfigs, createConfig, updateConfig, deleteConfig, setDefault, testGenerate, suggestResponses, getHandoffSettings, updateHandoffSettings } from "../controllers/ai.controller";
 import { authMiddleware, requireAdmin } from "../middleware/auth";
 
 const router = Router();
@@ -8,6 +8,8 @@ router.use(authMiddleware);
 // AI config management and test generation are admin only. The list stays
 // available to authenticated users (BotEditor picker) but returns masked keys.
 router.get("/", listConfigs);
+router.get("/handoff-settings", getHandoffSettings);
+router.put("/handoff-settings", requireAdmin, updateHandoffSettings);
 router.post("/", requireAdmin, createConfig);
 router.put("/:id", requireAdmin, updateConfig);
 router.delete("/:id", requireAdmin, deleteConfig);

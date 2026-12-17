@@ -71,5 +71,37 @@ describe("bot security guards", () => {
       shouldAutoResumeAI({ status: "closed", humanTakeover: true, lastHumanActivityAt: hoursAgo(24), now: base }),
       { resume: false },
     );
+    assert.deepEqual(
+      shouldAutoResumeAI({
+        status: "waiting_agent",
+        humanTakeover: true,
+        lastHumanActivityAt: hoursAgo(48),
+        now: base,
+        autoResumeEnabled: false,
+      }),
+      { resume: false },
+    );
+    assert.deepEqual(
+      shouldAutoResumeAI({
+        status: "waiting_agent",
+        humanTakeover: true,
+        lastHumanActivityAt: hoursAgo(1.2),
+        now: base,
+        inactivityHours: 1,
+      }),
+      { resume: true, reason: "inactivity_timeout" },
+    );
+    assert.deepEqual(
+      shouldAutoResumeAI({
+        status: "waiting_agent",
+        humanTakeover: true,
+        lastHumanActivityAt: hoursAgo(0.6),
+        now: base,
+        matchedPromo: true,
+        inactivityHours: 4,
+        promoResumeHours: 0.5,
+      }),
+      { resume: true, reason: "new_promo_entry" },
+    );
   });
 });

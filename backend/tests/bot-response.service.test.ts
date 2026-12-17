@@ -319,3 +319,37 @@ test('reemplaza "enseguida" por el proximo horario de atencion al derivar de mad
   );
   assert.equal(openRes.text, "Una vendedora te va a atender enseguida para ayudarte.");
 });
+
+const storeSingleProductKnowledge = `PAGINA_ORIGEN: https://seiva.com.py/tienda
+PRODUCTO: Berberina 120 capsulas 500mg UE
+FICHA_PRODUCTO: https://seiva.com.py/producto/berberina-120
+IMAGEN_PRODUCTO: https://seiva.com.py/img/productos/berberina-120.jpg
+PRODUCTO: Omega 3-6-9 + Magnesio citrato 120caps combo
+FICHA_PRODUCTO: https://seiva.com.py/producto/omega-3-6-9-combo
+IMAGEN_PRODUCTO: https://seiva.com.py/img/productos/omega-combo.jpg`;
+
+test('adjunta foto de producto unico ante consulta puntual (ej. "Ververina tenes") sin repetirla ni en comparativas', () => {
+  const firstTurn = prepareBotResponse(
+    "¡Sí, tenemos *Berberina*! Solo hay una presentación disponible:\n\n• *Berberina 120 capsulas 500mg UE* — *85.000 Gs.*",
+    "Ververina tenes",
+    storeSingleProductKnowledge,
+    [],
+  );
+  assert.equal(firstTurn.imageUrl, "https://seiva.com.py/img/productos/berberina-120.jpg");
+
+  const secondTurn = prepareBotResponse(
+    "¡Dale! ¿Cuántas unidades de *Berberina 120 capsulas 500mg UE* querés?",
+    "Si",
+    storeSingleProductKnowledge,
+    [{ role: "assistant", content: firstTurn.text }],
+  );
+  assert.equal(secondTurn.imageUrl, null);
+
+  const comparison = prepareBotResponse(
+    "¿Te referís al *Omega 3-6-9 + Magnesio citrato 120caps combo* o a la *Berberina 120 capsulas 500mg UE*?",
+    "info",
+    storeSingleProductKnowledge,
+    [],
+  );
+  assert.equal(comparison.imageUrl, null);
+});

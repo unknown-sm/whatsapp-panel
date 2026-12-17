@@ -3,7 +3,7 @@ import fs from "fs/promises";
 import path from "path";
 import prisma from "../lib/prisma";
 import { getIo } from "../lib/socket";
-import { generateResponse, classifyIntent } from "./ai.service";
+import { generateResponse, classifyIntent, getHandoffPolicyConfig } from "./ai.service";
 import { resolveEngine } from "./whatsapp-engine";
 import { findBotByKeyword } from "./bot.service";
 import { addScoreByCondition } from "./leadscore.service";
@@ -413,6 +413,7 @@ export async function processIncomingMessage(data: any, organizationId?: string)
           !referral && text.trim()
             ? await findMatchingPromoForBot(conversation.botId, text).catch(() => null)
             : null;
+        const handoffPolicy = await getHandoffPolicyConfig(conversation.orgId || contact.orgId || orgId);
         const decision = shouldAutoResumeAI({
           status: conversation.status,
           humanTakeover: conversation.humanTakeover,
@@ -420,6 +421,9 @@ export async function processIncomingMessage(data: any, organizationId?: string)
           now,
           hasNewAdReferral: Boolean(referral),
           matchedPromo: Boolean(matchedPromo),
+          autoResumeEnabled: handoffPolicy.autoResumeEnabled,
+          inactivityHours: handoffPolicy.inactivityHours,
+          promoResumeHours: handoffPolicy.promoResumeHours,
         });
         if (decision.resume) {
           const { humanTakeoverAt: _drop, ...restVars } = existingVars;
@@ -462,8 +466,13 @@ export function shouldAutoResumeAI(params: {
   now?: Date;
   hasNewAdReferral?: boolean;
   matchedPromo?: boolean;
+  autoResumeEnabled?: boolean;
   inactivityHours?: number;
+  promoResumeHours?: number;
 }): { resume: boolean; reason?: "inactivity_timeout" | "new_promo_entry" } {
+  if (params.autoResumeEnabled === false) {
+    return { resume: false };
+  }
   if (params.status === "silenced" || params.status === "closed") {
     return { resume: false };
   }
@@ -476,11 +485,12 @@ export function shouldAutoResumeAI(params: {
     (Number(process.env.AI_AUTO_RESUME_HOURS) > 0
       ? Number(process.env.AI_AUTO_RESUME_HOURS)
       : DEFAULT_AI_AUTO_RESUME_HOURS);
+  const promoHours = params.promoResumeHours ?? PROMO_AUTO_RESUME_HOURS;
   const elapsedMs = params.lastHumanActivityAt
     ? Math.max(0, nowMs - params.lastHumanActivityAt.getTime())
     : Infinity;
 
-  if ((params.hasNewAdReferral || params.matchedPromo) && elapsedMs >= PROMO_AUTO_RESUME_HOURS * 60 * 60 * 1000) {
+  if ((params.hasNewAdReferral || params.matchedPromo) && elapsedMs >= promoHours * 60 * 60 * 1000) {
     return { resume: true, reason: "new_promo_entry" };
   }
   if (elapsedMs >= inactivityHours * 60 * 60 * 1000) {
@@ -863,10 +873,11 @@ async function processBotFlow(conversation: any, userMessage: string) {
             ].join("\n")
           : "";
       const combinedPromoPrompt = [promoPrompt, adReferralPrompt].filter(Boolean).join("\n\n");
-      const [knowledge, liveInventory, playbookPrompt] = await Promise.all([
+      const [knowledge, liveInventory, playbookPrompt, handoffPolicy] = await Promise.all([
         getKnowledgeContent(bot.id),
         getLiveInventoryContext(aiMessages),
         getPlaybookPromptForContact(conversation.contactId).catch(() => ""),
+        getHandoffPolicyConfig(conversation.orgId),
       ]);
       const combinedKnowledge = [knowledge, liveInventory].filter(Boolean).join("\n\n");
       const response = await generateResponse(configId, aiMessages, {
@@ -876,12 +887,16 @@ async function processBotFlow(conversation: any, userMessage: string) {
         promoPrompt: combinedPromoPrompt,
         hasActivePromo: Boolean(contextVars.activePromo),
         hasAdReferral: Boolean(adRef?.headline || adRef?.body),
+        humanOpenHour: handoffPolicy.humanOpenHour,
+        humanCloseHour: handoffPolicy.humanCloseHour,
       });
       if (response) {
         const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
         if (contact) {
           const prepared = prepareBotResponse(response, userMessage, combinedKnowledge, aiMessages, {
             activePromoName: contextVars.activePromo?.name,
+            humanOpenHour: handoffPolicy.humanOpenHour,
+            humanCloseHour: handoffPolicy.humanCloseHour,
           });
           let sent = false;
           let sentMediaUrl: string | null = prepared.imageUrl;

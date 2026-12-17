@@ -4,6 +4,7 @@ import {
   buildConversationStateGuard,
   formatParaguayDeliveryClock,
   getParaguayHumanAttentionStatus,
+  normalizeHandoffPolicyConfig,
 } from "../src/services/ai.service";
 
 describe("formatParaguayDeliveryClock (America/Asuncion)", () => {
@@ -219,5 +220,46 @@ describe("getParaguayHumanAttentionStatus & horario comercial", () => {
     const xmas = getParaguayHumanAttentionStatus(new Date("2026-12-25T13:00:00Z"));
     assert.equal(xmas.isOpen, false);
     assert.equal(xmas.handoffPhrase, "mañana desde las 08:00 hs");
+  });
+
+  it("normaliza la politica configurable de reactivacion IA y respeta horario de apertura personalizado", () => {
+    assert.deepEqual(normalizeHandoffPolicyConfig({}), {
+      autoResumeEnabled: true,
+      inactivityHours: 4,
+      promoResumeHours: 2,
+      humanOpenHour: 8,
+      humanCloseHour: 19,
+    });
+
+    assert.deepEqual(
+      normalizeHandoffPolicyConfig({
+        autoResumeEnabled: false,
+        inactivityHours: 0.1,
+        promoResumeHours: -2,
+        humanOpenHour: 10,
+        humanCloseHour: 9,
+      }),
+      {
+        autoResumeEnabled: false,
+        inactivityHours: 0.5,
+        promoResumeHours: 0,
+        humanOpenHour: 10,
+        humanCloseHour: 11,
+      },
+    );
+
+    assert.equal(
+      normalizeHandoffPolicyConfig({ inactivityHours: 999 }).inactivityHours,
+      72,
+    );
+
+    // Martes 08:30 PY = 11:30Z, apertura personalizada a las 09:00
+    const customClock = formatParaguayDeliveryClock(new Date("2026-12-15T11:30:00Z"), {
+      openHour: 9,
+      closeHour: 18,
+    });
+    assert.match(customClock, /09:00 a 18:00 hs/);
+    assert.match(customClock, /FUERA DE HORARIO/);
+    assert.match(customClock, /hoy a partir de las 09:00 hs/);
   });
 });

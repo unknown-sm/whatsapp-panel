@@ -103,9 +103,69 @@ function normalizeVendedoraWording(text: string): string {
     .replace(/\bun\s+humano\b/gi, replacement);
 }
 
-function normalizeOffHoursHandoffTiming(text: string, escalateToHuman: boolean, now?: Date): string {
+function distinctiveTokens(name: string): string[] {
+  return Array.from(
+    new Set(
+      normalize(name)
+        .split(" ")
+        .filter((token) => token && !GENERIC_PRODUCT_TOKENS.has(token)),
+    ),
+  );
+}
+
+const MULTI_OPTION_OR_UNAVAILABLE_RE =
+  /\b(?:cu[aá]l|eleg[ií]|prefer[ií]s|ambos|ambas|opciones|varios|varias|otras|otros|agotad[oa]|sin\s+stock|no\s+(?:tenemos|hay)|o\s+(?:al|el|la|un|una|prefer[ií]s)|u\s+[a-záéíóúñ]+)\b/i;
+
+/**
+ * Cuando el cliente pregunta por un producto puntual (aunque tenga typos como "Ververina")
+ * y la IA responde sobre UNA única opción coincidente olvidando [[IMAGEN:...]], adjunta su foto
+ * oficial sin repetirla si ya se mencionó en turnos previos ni dispararla en comparativas o resúmenes.
+ */
+function singleProductInReplyFallback(
+  reply: string,
+  history: ConversationMessage[],
+  products: ProductMedia[],
+): ProductMedia | null {
+  if (!products.length || !reply.trim()) return null;
+  if (
+    ORDER_SUMMARY_BLOCK_RE.test(reply) ||
+    FINAL_ORDER_ACK_RE.test(reply) ||
+    MULTI_OPTION_OR_UNAVAILABLE_RE.test(reply)
+  ) {
+    return null;
+  }
+
+  const matched = bestProductMatch(reply, products);
+  if (!matched) return null;
+
+  const replyWords = new Set(normalize(reply).split(" ").filter(Boolean));
+  const matchedTokens = new Set(distinctiveTokens(matched.name));
+  const mentionsSecondProduct = products.some((other) => {
+    if (other.imageUrl === matched.imageUrl) return false;
+    return distinctiveTokens(other.name).some(
+      (token) => token.length >= 4 && !matchedTokens.has(token) && replyWords.has(token),
+    );
+  });
+  if (mentionsSecondProduct) return null;
+
+  const alreadyShowcased = history.some(
+    (msg) => msg.role === "assistant" && bestProductMatch(msg.content, products)?.imageUrl === matched.imageUrl,
+  );
+  if (alreadyShowcased) return null;
+
+  return matched;
+}
+
+function normalizeOffHoursHandoffTiming(
+  text: string,
+  escalateToHuman: boolean,
+  options?: { now?: Date; humanOpenHour?: number; humanCloseHour?: number },
+): string {
   if (!escalateToHuman) return text;
-  const attn = getParaguayHumanAttentionStatus(now);
+  const attn = getParaguayHumanAttentionStatus(options?.now, {
+    openHour: options?.humanOpenHour,
+    closeHour: options?.humanCloseHour,
+  });
   if (attn.isOpen) return text;
   return text.replace(
     /\b(?:enseguida|en\s+seguida|ahora\s+mismo|en\s+unos\s+minutos|en\s+breve)\b/gi,
@@ -202,7 +262,7 @@ export function prepareBotResponse(
   userMessage: string,
   knowledge: string,
   history: ConversationMessage[] = [],
-  options?: { activePromoName?: string; now?: Date },
+  options?: { activePromoName?: string; now?: Date; humanOpenHour?: number; humanCloseHour?: number },
 ): PreparedBotResponse {
   const catalogRequested = CATALOG_REQUEST.test(userMessage);
   const directives = [...response.matchAll(IMAGE_DIRECTIVE)];
@@ -243,7 +303,7 @@ export function prepareBotResponse(
       ),
     ),
     escalateToHuman,
-    options?.now,
+    options,
   )
     .replace(/\*\*([^*\n]+)\*\*/g, "*$1*")
     .replace(/\n{3,}/g, "\n\n")
@@ -252,9 +312,14 @@ export function prepareBotResponse(
     text = `${text}${text ? "\n\n" : ""}Podés ver todos los productos y sus fotos acá: ${catalogUrl}`;
   }
 
+  const autoSingleProduct =
+    !catalogRequested && !escalateToHuman && !knownImage && !selectedProduct && !options?.activePromoName
+      ? singleProductInReplyFallback(response, history, products)
+      : null;
+
   return {
     text,
-    imageUrl: catalogRequested ? null : selectedProduct?.imageUrl || knownImage,
+    imageUrl: catalogRequested ? null : selectedProduct?.imageUrl || knownImage || autoSingleProduct?.imageUrl || null,
     catalogRequested,
     escalateToHuman,
     confirmedOrder,

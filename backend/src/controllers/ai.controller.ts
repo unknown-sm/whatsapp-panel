@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import * as aiService from "../services/ai.service";
 import { decrypt, isEncrypted } from "../services/crypto.service";
 import { z } from "zod";
+import { AuthRequest } from "../middleware/auth";
 
 export async function listConfigs(req: Request, res: Response) {
   try {
@@ -85,5 +86,23 @@ export async function suggestResponses(req: Request, res: Response) {
     res.json(result);
   } catch (error: any) {
     res.status(500).json({ error: error.message || "Error generando sugerencias" });
+  }
+}
+
+export async function getHandoffSettings(req: AuthRequest, res: Response) {
+  try {
+    const settings = await aiService.getHandoffPolicyConfig(req.user?.orgId);
+    res.json({ settings });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || "Error obteniendo politica IA" });
+  }
+}
+
+export async function updateHandoffSettings(req: AuthRequest, res: Response) {
+  try {
+    const settings = await aiService.saveHandoffPolicyConfig(req.user?.orgId, req.body || {});
+    res.json({ settings });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || "Error guardando politica IA" });
   }
 }

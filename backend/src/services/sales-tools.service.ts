@@ -1,0 +1,409 @@
+import {
+  fetchStoreProducts,
+  isComboProduct,
+  resolveProductImageUrl,
+  searchStoreProducts,
+  type StoreProduct,
+} from "./store-inventory.service";
+import {
+  DEFAULT_DELIVERY_ZONES_CONFIG,
+  matchDeliveryZone,
+  normalizeCityText,
+  type DeliveryZonesConfig,
+} from "./delivery-zones.service";
+
+export const FREE_DELIVERY_MIN_GS = 150_000;
+export const PAID_DELIVERY_GS = 15_000;
+
+const DAILY_CITIES = [
+  "asuncion", "san lorenzo", "luque", "fernando de la mora", "lambare",
+  "capiata", "mariano roque alonso", "villa elisa", "nemby", "san antonio",
+];
+
+export type DeliveryType =
+  | "free_daily"
+  | "paid_daily"
+  | "grouped_far_zone"
+  | "confirm_coverage"
+  | "encomienda"
+  | "city_required";
+
+export interface QuoteItemInput {
+  producto: string;
+  cantidad: number;
+}
+
+export interface QuoteLine {
+  producto: string;
+  productoId: number;
+  cantidad: number;
+  precioListaGs: number;
+  precioUnitarioAplicadoGs: number;
+  totalLineaGs: number;
+  descuento?: string;
+  disponible: boolean;
+  esCombo: boolean;
+}
+
+export interface QuoteResult {
+  ok: boolean;
+  error?: string;
+  lineas: QuoteLine[];
+  subtotalGs: number;
+  ahorroTotalGs: number;
+  deliveryType: DeliveryType;
+  deliveryGs: number;
+  faltaParaDeliveryGratisGs: number;
+  totalGs: number;
+  entrega: string;
+  pago: string;
+  avisos: string[];
+  instruccionParaElBot: string;
+}
+
+const fmt = (n: number) => `${Math.round(n).toLocaleString("es-PY")} Gs.`;
+
+function norm(s: string) {
+  return normalizeCityText(s);
+}
+
+export function classifyCity(
+  city: string | undefined,
+  zones: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
+): { type: "unknown" | "daily" | "grouped" | "confirm" | "interior"; city?: string } {
+  const c = norm(city || "");
+  if (!c) return { type: "unknown" };
+  const z = matchDeliveryZone(c, zones);
+  if (z.zone === "grouped") return { type: "grouped", city: z.matchedCity };
+  if (z.zone === "confirm") return { type: "confirm", city: z.matchedCity };
+  if (DAILY_CITIES.some((d) => new RegExp(`\\b${d}\\b`).test(c))) return { type: "daily", city };
+  return { type: "interior", city };
+}
+
+function tierUnitPrice(p: StoreProduct, qty: number): number | null {
+  const tiers = (Array.isArray(p.price_tiers) ? p.price_tiers : [])
+    .filter((t) => t && Number(t.min_cantidad) > 0 && Number(t.descuento) > 0)
+    .sort((a, b) => a.min_cantidad - b.min_cantidad);
+  const hit = [...tiers].reverse().find((t) => qty >= t.min_cantidad && (!t.max_cantidad || qty <= t.max_cantidad));
+  return hit ? Math.max(0, Number(p.precio) - Number(hit.descuento)) : null;
+}
+
+function brandUnitPrice(p: StoreProduct): number | null {
+  const md = p.marca_descuento;
+  if (!md || !(Number(md.min_cantidad) > 0) || !(Number(md.valor) > 0)) return null;
+  const base = Number(p.precio) || 0;
+  return md.tipo_descuento === "porcentaje"
+    ? Math.max(0, Math.round(base * (1 - Number(md.valor) / 100)))
+    : Math.max(0, base - Number(md.valor));
+}
+
+export function resolveProduct(products: StoreProduct[], ref: string): StoreProduct | null {
+  const q = String(ref || "").trim();
+  if (!q) return null;
+  const active = products.filter((p) => p && p.activo !== false);
+  if (/^\d+$/.test(q)) {
+    const byId = active.find((p) => p.id === Number(q));
+    if (byId) return byId;
+  }
+  const nq = norm(q);
+  const exact = active.find((p) => norm(p.nombre) === nq || (p.sku && norm(p.sku) === nq));
+  if (exact) return exact;
+  return searchStoreProducts(active, q, { limit: 1, includeOutOfStock: true, hitsFirst: true }).results[0]?.product ?? null;
+}
+
+export function quoteOrder(
+  products: StoreProduct[],
+  items: QuoteItemInput[],
+  city?: string,
+  zones: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
+): QuoteResult {
+  const avisos: string[] = [];
+  const resolved: { p: StoreProduct; qty: number }[] = [];
+  for (const it of items || []) {
+    const qty = Math.max(1, Math.min(50, Math.floor(Number(it.cantidad) || 1)));
+    const p = resolveProduct(products, it.producto);
+    if (!p) {
+      avisos.push(`No encontré "${it.producto}" en el catálogo: no lo cotices, preguntale al cliente cuál es.`);
+      continue;
+    }
+    const existing = resolved.find((r) => r.p.id === p.id);
+    if (existing) existing.qty += qty;
+    else resolved.push({ p, qty });
+  }
+
+  if (!resolved.length) {
+    return {
+      ok: false,
+      error: "Ningún producto reconocido",
+      lineas: [],
+      subtotalGs: 0,
+      ahorroTotalGs: 0,
+      deliveryType: "city_required",
+      deliveryGs: 0,
+      faltaParaDeliveryGratisGs: 0,
+      totalGs: 0,
+      entrega: "",
+      pago: "",
+      avisos,
+      instruccionParaElBot: "No cotices nada. Preguntale al cliente qué producto busca.",
+    };
+  }
+
+  const brandUnits = resolved.reduce(
+    (acc, r) => (brandUnitPrice(r.p) !== null ? acc + r.qty : acc),
+    0,
+  );
+
+  const lineas: QuoteLine[] = resolved.map(({ p, qty }) => {
+    const list = Number(p.precio) || 0;
+    let unit = list;
+    let descuento: string | undefined;
+    const tier = tierUnitPrice(p, qty);
+    if (tier !== null && tier < unit) {
+      unit = tier;
+      descuento = `Promo por cantidad: ${fmt(tier)} c/u llevando ${qty}`;
+    }
+    const combo = isComboProduct(p.nombre);
+    const bu = brandUnitPrice(p);
+    if (!combo && bu !== null && brandUnits >= Number(p.marca_descuento!.min_cantidad) && bu < unit) {
+      unit = bu;
+      descuento = `Descuento combinable ${p.marca_descuento!.marca_nombre || "de marca"} (-${fmt(list - bu)} por unidad) por llevar 2+ artículos de la marca`;
+    }
+    const disponible = Number(p.stock ?? 0) > 0;
+    if (!disponible) avisos.push(`"${p.nombre}" está AGOTADO: avisale al cliente, no lo ofrezcas como disponible.`);
+    if (combo) avisos.push(`"${p.nombre}" es un COMBO de 2 productos: confirmá que el cliente pidió el combo.`);
+    return {
+      producto: p.nombre,
+      productoId: p.id,
+      cantidad: qty,
+      precioListaGs: list,
+      precioUnitarioAplicadoGs: unit,
+      totalLineaGs: unit * qty,
+      descuento,
+      disponible,
+      esCombo: combo,
+    };
+  });
+
+  const subtotal = lineas.reduce((a, l) => a + l.totalLineaGs, 0);
+  const ahorro = lineas.reduce((a, l) => a + (l.precioListaGs - l.precioUnitarioAplicadoGs) * l.cantidad, 0);
+  const anyFreeFlag = resolved.some((r) => r.p.delivery_gratis);
+  const zone = classifyCity(city, zones);
+  const qualifies = subtotal >= FREE_DELIVERY_MIN_GS || anyFreeFlag;
+
+  let deliveryType: DeliveryType;
+  let deliveryGs = 0;
+  let entrega = "";
+  let pago = "Pagás al recibir (efectivo o transferencia).";
+  let falta = 0;
+  let instr = "";
+
+  switch (zone.type) {
+    case "unknown":
+      deliveryType = "city_required";
+      entrega = "Falta la ciudad";
+      instr = "Preguntá la ciudad. Mientras tanto podés decir 'delivery gratis en Asunción y alrededores desde 150.000 Gs.'.";
+      break;
+    case "daily":
+      if (qualifies) {
+        deliveryType = "free_daily";
+        entrega = "Delivery GRATIS con la próxima salida disponible (ver reloj de delivery del prompt)";
+        instr = "El delivery es GRATIS (0 Gs.). PROHIBIDO cobrar 15.000 Gs.";
+      } else {
+        deliveryType = "paid_daily";
+        deliveryGs = PAID_DELIVERY_GS;
+        falta = FREE_DELIVERY_MIN_GS - subtotal;
+        entrega = "Delivery 15.000 Gs. con la próxima salida disponible";
+        instr = `Delivery 15.000 Gs.; faltan ${fmt(falta)} para delivery gratis (podés sugerirlo una vez).`;
+      }
+      break;
+    case "grouped":
+      deliveryType = "grouped_far_zone";
+      entrega = `Zona alejada (${zone.city}): ruta agrupada ${zones.groupedDefaultDay}, antes si se juntan pedidos`;
+      if (!qualifies) {
+        deliveryGs = PAID_DELIVERY_GS;
+        falta = FREE_DELIVERY_MIN_GS - subtotal;
+      }
+      instr = "NUNCA prometas entrega hoy ni mañana: se coordina por ruta agrupada y avisás el día.";
+      break;
+    case "confirm":
+      deliveryType = "confirm_coverage";
+      entrega = `Cobertura variable (${zone.city}): hay que consultar disponibilidad`;
+      instr = "NO prometas delivery gratis ni fecha. Ofrecé alternativa de dirección cercana o derivá a una vendedora.";
+      break;
+    default:
+      deliveryType = "encomienda";
+      entrega = "Encomienda al interior (costo del envío por cuenta del cliente, tarifa de la transportadora)";
+      pago = "Se abona ANTES del despacho por transferencia o QR. No hay pago al recibir.";
+      instr = "NO pidas ubicación GPS. Pedí agencia preferida y nombre completo.";
+  }
+
+  const total = subtotal + deliveryGs;
+  if (ahorro > 0) instr += ` Mencioná al cliente el ahorro total de ${fmt(ahorro)}.`;
+
+  return {
+    ok: true,
+    lineas,
+    subtotalGs: subtotal,
+    ahorroTotalGs: ahorro,
+    deliveryType,
+    deliveryGs,
+    faltaParaDeliveryGratisGs: falta,
+    totalGs: total,
+    entrega,
+    pago,
+    avisos,
+    instruccionParaElBot: instr.trim(),
+  };
+}
+
+export function searchProductsTool(products: StoreProduct[], query: string, baseUrl = "") {
+  const { results, restrictedMatch } = searchStoreProducts(products, query, { limit: 5 });
+  if (!results.length) {
+    return restrictedMatch
+      ? { resultados: [], nota: "Ese artículo no se comercializa por WhatsApp. No lo menciones ni des precios." }
+      : { resultados: [], nota: "Sin coincidencias. Preguntale al cliente qué producto busca." };
+  }
+  return {
+    resultados: results.map(({ product: p }) => {
+      const tiers = (p.price_tiers || [])
+        .filter((t) => Number(t.descuento) > 0)
+        .map((t) => `${t.min_cantidad}+ u: ${fmt(Number(p.precio) - Number(t.descuento))} c/u`);
+      const bu = brandUnitPrice(p);
+      return {
+        id: p.id,
+        nombre: p.nombre,
+        precioGs: Number(p.precio) || 0,
+        disponible: Number(p.stock ?? 0) > 0,
+        esCombo: isComboProduct(p.nombre),
+        promosPorCantidad: tiers,
+        descuentoMarca:
+          bu !== null && p.marca_descuento
+            ? `${p.marca_descuento.marca_nombre || "Marca"}: ${fmt(bu)} c/u llevando ${p.marca_descuento.min_cantidad}+ artículos de la marca`
+            : undefined,
+        imagen: resolveProductImageUrl(p, baseUrl) || undefined,
+      };
+    }),
+  };
+}
+
+// ---- Definiciones de tools (formato OpenAI / OpenRouter) ----
+export const SALES_TOOLS_OPENAI = [
+  {
+    type: "function",
+    function: {
+      name: "buscar_productos",
+      description:
+        "Busca productos reales del catálogo (precio, stock, promos por cantidad, descuento de marca, imagen). Usala SIEMPRE antes de dar un precio.",
+      parameters: {
+        type: "object",
+        properties: { consulta: { type: "string", description: "Nombre o descripción del producto, ej. 'omega 3 1000mg'" } },
+        required: ["consulta"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "cotizar_pedido",
+      description:
+        "Calcula el total EXACTO del pedido (descuentos, promos, UniErvas, delivery según ciudad). NUNCA calcules precios a mano: usá esta herramienta y copiá sus números.",
+      parameters: {
+        type: "object",
+        properties: {
+          items: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                producto: { type: "string", description: "Nombre exacto o id del producto" },
+                cantidad: { type: "integer", minimum: 1 },
+              },
+              required: ["producto", "cantidad"],
+            },
+          },
+          ciudad: { type: "string", description: "Ciudad del cliente si ya la dijo" },
+        },
+        required: ["items"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "derivar_vendedora",
+      description: "Pasa la conversación a una vendedora (el bot se pausa). No cierres con pregunta de venta en ese mensaje.",
+      parameters: { type: "object", properties: { motivo: { type: "string" } }, required: ["motivo"] },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "enviar_pruebas_encomienda",
+      description: "Envía fotos reales de encomiendas despachadas a un cliente del interior que desconfía o pide referencias.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "registrar_pedido_confirmado",
+      description:
+        "Registra el pedido SOLO cuando el cliente ya confirmó todo (en delivery, ya envió el pin GPS; en encomienda, ya dio ciudad/agencia).",
+      parameters: {
+        type: "object",
+        properties: {
+          producto: { type: "string", description: "Producto y cantidad, ej. '2x Filtro Purificador'" },
+          totalGs: { type: "integer" },
+          ciudad: { type: "string" },
+        },
+        required: ["producto", "totalGs", "ciudad"],
+      },
+    },
+  },
+] as const;
+
+export interface SalesToolContext {
+  products: StoreProduct[];
+  baseUrl: string;
+  zones: DeliveryZonesConfig;
+  markers: string[];
+}
+
+export function executeSalesTool(name: string, rawArgs: any, ctx: SalesToolContext): unknown {
+  const args = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
+  switch (name) {
+    case "buscar_productos":
+      return searchProductsTool(ctx.products, String(args.consulta || ""), ctx.baseUrl);
+    case "cotizar_pedido":
+      return quoteOrder(ctx.products, Array.isArray(args.items) ? args.items : [], args.ciudad, ctx.zones);
+    case "derivar_vendedora":
+      if (!ctx.markers.includes("[[DERIVAR_HUMANO]]")) ctx.markers.push("[[DERIVAR_HUMANO]]");
+      return { ok: true, nota: "Derivación registrada. Despedite brevemente indicando que una vendedora lo atiende (respetando el horario)." };
+    case "enviar_pruebas_encomienda":
+      if (!ctx.markers.includes("[[ENVIAR_PRUEBAS_ENCOMIENDA]]")) ctx.markers.push("[[ENVIAR_PRUEBAS_ENCOMIENDA]]");
+      return { ok: true, nota: "Se enviarán las fotos. Avisale al cliente que se las compartís ahora." };
+    case "registrar_pedido_confirmado": {
+      const total = Math.max(0, Math.round(Number(args.totalGs) || 0));
+      const clean = (s: unknown) => String(s || "").replace(/[|\[\]\n]/g, " ").trim();
+      ctx.markers.push(`[[PEDIDO_CONFIRMADO: ${clean(args.producto)} | ${total} | ${clean(args.ciudad)}]]`);
+      return { ok: true, nota: "Pedido registrado. Confirmá el cierre al cliente." };
+    }
+    default:
+      return { error: `Herramienta desconocida: ${name}` };
+  }
+}
+
+export async function buildSalesToolContext(
+  zones: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
+): Promise<SalesToolContext | null> {
+  const base = process.env.STORE_API_URL?.trim();
+  if (!base) return null;
+  try {
+    const products = await fetchStoreProducts(base);
+    if (!products.length) return null;
+    return { products, baseUrl: base.replace(/\/+$/, ""), zones, markers: [] };
+  } catch {
+    return null;
+  }
+}

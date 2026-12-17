@@ -302,6 +302,52 @@ export async function fetchStoreProducts(
   return inflight;
 }
 
+export interface StoreSearchHit {
+  product: StoreProduct;
+  hits: number;
+}
+
+/** Búsqueda determinista por texto libre (misma lógica que el inventario en vivo). */
+export function searchStoreProducts(
+  products: StoreProduct[],
+  query: string,
+  options: { allowCombos?: boolean; includeOutOfStock?: boolean; limit?: number; hitsFirst?: boolean } = {},
+): { results: StoreSearchHit[]; restrictedMatch: boolean } {
+  const terms = [...new Set(tokenizeInventoryTerms(query || ""))];
+  if (!terms.length) return { results: [], restrictedMatch: false };
+  const extra = getExcludedStoreSlugs();
+  const active = products.filter((p) => p && p.activo !== false && typeof p.nombre === "string");
+  const allowed = active.filter((p) => !isMetaRestrictedProduct(p, extra));
+  const restricted = active.filter((p) => isMetaRestrictedProduct(p, extra));
+  const asksCombo = options.allowCombos ?? /\b(combo|pack|kit)\b|\+/i.test(query || "");
+  let scored = scoreMatchingProducts(allowed, terms);
+  if (!options.includeOutOfStock) {
+    const inStock = scored.filter((s) => Number(s.product.stock ?? 0) > 0);
+    if (inStock.length) scored = inStock;
+  }
+  scored.sort(
+    (a, b) =>
+      (options.hitsFirst ? b.hits - a.hits : 0) ||
+      ((b.product.stock ?? 0) > 0 ? 1 : 0) - ((a.product.stock ?? 0) > 0 ? 1 : 0) ||
+      (!asksCombo ? (isComboProduct(a.product.nombre) ? 1 : 0) - (isComboProduct(b.product.nombre) ? 1 : 0) : 0) ||
+      b.hits - a.hits ||
+      b.product.id - a.product.id,
+  );
+  return {
+    results: scored.slice(0, options.limit ?? 5),
+    restrictedMatch: scoreMatchingProducts(restricted, terms).length > 0,
+  };
+}
+
+export function resolveProductImageUrl(p: StoreProduct, baseUrl: string): string | null {
+  const img = p.imagen?.trim();
+  const base = (baseUrl || "").replace(/\/+$/, "");
+  if (!img) return null;
+  if (/^https?:\/\//i.test(img)) return img;
+  if (!base) return null;
+  return img.startsWith("/") ? `${base}${img}` : `${base}/img/productos/${img}`;
+}
+
 export function isComboProduct(name: string): boolean {
   return /\b(combo|pack|kit)\b|\+/i.test(name || "");
 }

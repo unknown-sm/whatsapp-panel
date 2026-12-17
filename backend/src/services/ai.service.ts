@@ -4,6 +4,8 @@ import OpenAI from "openai";
 import { Anthropic } from "@anthropic-ai/sdk";
 import { getKnowledgeContent } from "./knowledge.service";
 import { getLiveInventoryContext } from "./store-inventory.service";
+import { detectStageAndZone, pruneSystemPromptForZone } from "./prompt-context.service";
+import { SALES_TOOLS_OPENAI, buildSalesToolContext, executeSalesTool } from "./sales-tools.service";
 import { encrypt, decrypt, isEncrypted } from "./crypto.service";
 import { detectInteriorTrustNeed } from "./encomienda-proof.service";
 import {
@@ -626,6 +628,98 @@ export function buildConversationStateGuard(
   return ["## Estado actual de esta conversación (OBLIGATORIO)", ...rules].join("\n");
 }
 
+const TOOL_GUIDE = `
+
+## Herramientas (OBLIGATORIO usarlas)
+- Antes de dar CUALQUIER precio o confirmar stock, llamá a buscar_productos.
+- Para totales, descuentos (UniErvas, promos por cantidad) y delivery llamá a cotizar_pedido y copiá sus números EXACTOS: nunca calcules a mano ni cobres delivery si cotizar_pedido dice 0 Gs.
+- Seguí las 'instruccionParaElBot' y 'avisos' que devuelven las herramientas.
+- Para derivar, enviar pruebas de encomienda o registrar el pedido usá las herramientas correspondientes (o los marcadores [[...]] si no podés).
+- Después de usar herramientas, respondé al cliente en un mensaje breve y ordenado, sin mencionar las herramientas.`;
+
+const MAX_TOOL_ROUNDS = 3;
+
+/**
+ * Completion con tool calling (OpenAI/OpenRouter/DeepSeek). Devuelve null si no hay
+ * catálogo, está desactivado o el proveedor/modelo rechaza `tools`, para caer al flujo clásico.
+ */
+export async function tryToolCompletion(
+  config: { provider: string; model: string; apiKey: string },
+  systemPrompt: string,
+  chatMessages: { role: string; content: string }[],
+  maxTokens: number,
+  zones?: DeliveryZonesConfig,
+): Promise<string | null> {
+  if (process.env.AI_SALES_TOOLS === "off") return null;
+  const ctx = await buildSalesToolContext(zones);
+  if (!ctx) return null;
+
+  let client: OpenAI;
+  let build: (msgs: any[]) => any;
+  if (config.provider === "openai") {
+    client = new OpenAI({ apiKey: config.apiKey });
+    build = (msgs) => ({ model: config.model, messages: msgs, max_tokens: maxTokens });
+  } else if (config.provider === "deepseek") {
+    client = new OpenAI({ apiKey: config.apiKey, baseURL: DEEPSEEK_BASE_URL });
+    build = (msgs) => ({ model: config.model, messages: msgs, max_tokens: maxTokens });
+  } else if (config.provider === "openrouter") {
+    client = new OpenAI({
+      apiKey: config.apiKey,
+      baseURL: OPENROUTER_BASE_URL,
+      defaultHeaders: {
+        "HTTP-Referer": process.env.FRONTEND_URL || "https://crm.seiva.com.py",
+        "X-Title": "Seiva CRM",
+      },
+    });
+    build = (msgs) => buildOpenRouterChatPayload(config.model, msgs, maxTokens, false);
+  } else {
+    return null;
+  }
+
+  const msgs: any[] = [
+    { role: "system", content: `${systemPrompt}${TOOL_GUIDE}` },
+    ...chatMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content })),
+  ];
+
+  try {
+    for (let round = 0; round <= MAX_TOOL_ROUNDS; round += 1) {
+      const res: any = await client.chat.completions.create({
+        ...build(msgs),
+        tools: SALES_TOOLS_OPENAI as any,
+        tool_choice: round < MAX_TOOL_ROUNDS ? "auto" : "none",
+      } as any);
+      const msg = res.choices?.[0]?.message;
+      if (!msg) return null;
+      const calls = msg.tool_calls as any[] | undefined;
+      if (calls?.length && round < MAX_TOOL_ROUNDS) {
+        msgs.push({ role: "assistant", content: msg.content ?? null, tool_calls: calls });
+        for (const call of calls) {
+          let args: any = {};
+          try {
+            args = JSON.parse(call.function?.arguments || "{}");
+          } catch {
+            args = {};
+          }
+          const result = executeSalesTool(call.function?.name, args, ctx);
+          msgs.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(result) });
+        }
+        continue;
+      }
+      let content = String(msg.content || "").trim();
+      if (!content) return null;
+      for (const marker of ctx.markers) {
+        const tag = marker.split(":")[0].replace(/\]\]$/, "");
+        if (!content.includes(tag)) content += `\n${marker}`;
+      }
+      return content;
+    }
+    return null;
+  } catch (err) {
+    console.warn(`[AI_TOOLS] Fallback sin tools (${config.model}):`, (err as Error).message);
+    return null;
+  }
+}
+
 export async function generateResponse(
   configId: string,
   messages: { role: string; content: string }[],
@@ -813,9 +907,22 @@ export async function generateResponse(
       encomiendaProofsAlreadySent: options?.encomiendaProofsAlreadySent,
       deliveryZones: options?.deliveryZones,
     });
+    systemPrompt = pruneSystemPromptForZone(systemPrompt, detectStageAndZone(messages).zone);
     if (stateGuard) {
       systemPrompt += `\n\n${stateGuard}`;
     }
+  }
+
+  if (options?.botId && ["openai", "openrouter", "deepseek"].includes(config.provider)) {
+    const sys = systemPrompt || messages.find((m) => m.role === "system")?.content || "";
+    const toolReply = await tryToolCompletion(
+      config as any,
+      sys,
+      messages.map((m) => (m.role === "user" ? { ...m, content: sanitizeUserPromptContent(m.content) } : m)),
+      maxTokens,
+      options.deliveryZones,
+    );
+    if (toolReply !== null) return toolReply;
   }
 
   const safeMessages = messages.map((m) =>

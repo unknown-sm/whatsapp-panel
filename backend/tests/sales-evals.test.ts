@@ -1,0 +1,140 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { quoteOrder, searchProductsTool, executeSalesTool, classifyCity } from "../src/services/sales-tools.service";
+import { detectStageAndZone, pruneSystemPromptForZone } from "../src/services/prompt-context.service";
+import type { StoreProduct } from "../src/services/store-inventory.service";
+
+const UE = { marca_nombre: "UniErvas", min_cantidad: 2, tipo_descuento: "monto_fijo", valor: 10000 };
+
+const catalog: StoreProduct[] = [
+  { id: 1, nombre: "Filtro Purificador de Agua", precio: 120000, stock: 10, activo: true, price_tiers: [{ min_cantidad: 2, descuento: 20000 }] },
+  { id: 26, nombre: "Magnesio citrato 120caps + Potasio 120caps combo", precio: 150000, stock: 5, activo: true, price_tiers: [{ min_cantidad: 2, descuento: 10000 }], marca_descuento: UE },
+  { id: 27, nombre: "Potasio citrato 120 caps UE", precio: 85000, stock: 5, activo: true, price_tiers: [{ min_cantidad: 2, descuento: 10000 }], marca_descuento: UE },
+  { id: 28, nombre: "Magnesio citrato 120 caps UE", precio: 85000, stock: 5, activo: true, marca_descuento: UE },
+  { id: 30, nombre: "Vitamina A-Z 60 caps", precio: 55000, stock: 5, activo: true },
+  { id: 40, nombre: "Omega 3 120 capsulas DPA-DHA 1000mg UE", precio: 100000, stock: 5, activo: true, marca_descuento: UE },
+  { id: 41, nombre: "Omega 3 Puro 1000mg + Magnesio citrato 120caps combo", precio: 170000, stock: 5, activo: true },
+  { id: 42, nombre: "Espirulina Pura 150 capsulas", precio: 150000, stock: 5, activo: true },
+  { id: 50, nombre: "Vitamina B12 Cianocobalamina 60 Cápsulas", precio: 60000, stock: 0, activo: true },
+  { id: 99, nombre: "Ozempic semaglutida", precio: 500000, stock: 3, activo: true },
+] as any;
+
+test("Filtro x2 en Luque: 200k, delivery gratis", () => {
+  const q = quoteOrder(catalog, [{ producto: "Filtro Purificador de Agua", cantidad: 2 }], "Luque");
+  assert.equal(q.totalGs, 200000);
+  assert.equal(q.deliveryType, "free_daily");
+  assert.equal(q.deliveryGs, 0);
+});
+
+test("Filtro x1 en Luque: 120k + delivery 15k y falta para gratis", () => {
+  const q = quoteOrder(catalog, [{ producto: "Filtro", cantidad: 1 }], "Luque");
+  assert.equal(q.deliveryType, "paid_daily");
+  assert.equal(q.totalGs, 135000);
+  assert.equal(q.faltaParaDeliveryGratisGs, 30000);
+});
+
+test("Combo UE 150k + Potasio UE extra => 75k y total 225k (Mirta/UniErvas)", () => {
+  const q = quoteOrder(
+    catalog,
+    [{ producto: "Magnesio citrato 120caps + Potasio 120caps combo", cantidad: 1 }, { producto: "Potasio citrato 120 caps UE", cantidad: 1 }],
+    "San Lorenzo",
+  );
+  const potasio = q.lineas.find((l) => l.productoId === 27)!;
+  assert.equal(potasio.precioUnitarioAplicadoGs, 75000);
+  assert.equal(q.totalGs, 225000);
+  assert.equal(q.ahorroTotalGs, 10000);
+  assert.equal(q.deliveryGs, 0);
+});
+
+test("2 combos UE = 280k sin doble descuento; delivery gratis", () => {
+  const q = quoteOrder(catalog, [{ producto: "Magnesio citrato 120caps + Potasio 120caps combo", cantidad: 2 }], "San Lorenzo");
+  assert.equal(q.totalGs, 280000);
+});
+
+test("2x Potasio UE = 150k (no apila tier + marca)", () => {
+  const q = quoteOrder(catalog, [{ producto: "Potasio citrato 120 caps UE", cantidad: 2 }], "Asunción");
+  assert.equal(q.subtotalGs, 150000);
+});
+
+test("Un solo UE no recibe descuento de marca", () => {
+  const q = quoteOrder(catalog, [{ producto: "Magnesio citrato 120 caps UE", cantidad: 1 }], "Luque");
+  assert.equal(q.subtotalGs, 85000);
+});
+
+test("Omega 3 individual + Espirulina en Encarnación = 250k, encomienda sin GPS (Paola)", () => {
+  const q = quoteOrder(catalog, [{ producto: "omega 3 1000mg", cantidad: 1 }, { producto: "Espirulina Pura 150 capsulas", cantidad: 1 }], "Encarnación");
+  assert.equal(q.lineas[0].esCombo, false);
+  assert.equal(q.subtotalGs, 250000);
+  assert.equal(q.deliveryType, "encomienda");
+  assert.match(q.pago, /ANTES/);
+  assert.match(q.instruccionParaElBot, /NO pidas ubicaci/);
+});
+
+test("Ypané => ruta agrupada sábados, nunca hoy", () => {
+  const q = quoteOrder(catalog, [{ producto: "Filtro Purificador de Agua", cantidad: 2 }], "Ypané");
+  assert.equal(q.deliveryType, "grouped_far_zone");
+  assert.match(q.entrega, /sábados/i);
+});
+
+test("Itagua (typo) también es zona agrupada", () => {
+  assert.equal(classifyCity("Itagua").type, "grouped");
+});
+
+test("Limpio => consultar disponibilidad", () => {
+  const q = quoteOrder(catalog, [{ producto: "Filtro Purificador de Agua", cantidad: 2 }], "Limpio");
+  assert.equal(q.deliveryType, "confirm_coverage");
+});
+
+test("Sin ciudad => city_required", () => {
+  const q = quoteOrder(catalog, [{ producto: "Filtro Purificador de Agua", cantidad: 1 }]);
+  assert.equal(q.deliveryType, "city_required");
+});
+
+test("Producto agotado genera aviso", () => {
+  const q = quoteOrder(catalog, [{ producto: "Vitamina B12", cantidad: 1 }], "Luque");
+  assert.ok(q.avisos.some((a) => /AGOTADO/.test(a)));
+});
+
+test("Producto restringido Meta nunca aparece en la búsqueda", () => {
+  const r: any = searchProductsTool(catalog, "ozempic");
+  assert.equal(r.resultados.length, 0);
+  assert.match(r.nota, /WhatsApp/);
+});
+
+test("Búsqueda individual no prioriza combos (anti-combo)", () => {
+  const r: any = searchProductsTool(catalog, "omega 3 1000mg");
+  assert.equal(r.resultados[0].esCombo, false);
+});
+
+test("Herramientas de acción generan marcadores legacy", () => {
+  const ctx = { products: catalog, baseUrl: "", zones: undefined as any, markers: [] as string[] };
+  executeSalesTool("derivar_vendedora", { motivo: "x" }, ctx);
+  executeSalesTool("registrar_pedido_confirmado", { producto: "2x Filtro", totalGs: 200000, ciudad: "Luque" }, ctx);
+  assert.deepEqual(ctx.markers, ["[[DERIVAR_HUMANO]]", "[[PEDIDO_CONFIRMADO: 2x Filtro | 200000 | Luque]]"]);
+});
+
+test("Detecta zona y poda reglas irrelevantes", () => {
+  const prompt = [
+    "## Reglas",
+    "- PAGOS EN ENCOMIENDA (Interior): x",
+    "- PAGOS EN DELIVERY: y",
+    "- **DELIVERY GRATIS OBLIGATORIO ≥ 150.000**: z",
+    "  * sub",
+    "- otra regla",
+    "",
+    "## Reglas de horarios de delivery y MotoBolt",
+    "- moto",
+    "## Siguiente",
+    "- fin",
+  ].join("\n");
+  const daily = pruneSystemPromptForZone(prompt, detectStageAndZone([{ role: "user", content: "soy de San Lorenzo" }]).zone);
+  assert.ok(!daily.includes("PAGOS EN ENCOMIENDA"));
+  assert.ok(daily.includes("PAGOS EN DELIVERY"));
+  const interior = pruneSystemPromptForZone(prompt, detectStageAndZone([{ role: "user", content: "para Concepcion por encomienda" }]).zone);
+  assert.ok(!interior.includes("PAGOS EN DELIVERY"));
+  assert.ok(!interior.includes("* sub"));
+  assert.ok(!interior.includes("MotoBolt"));
+  assert.ok(interior.includes("- otra regla"));
+  assert.ok(interior.includes("## Siguiente"));
+  assert.equal(pruneSystemPromptForZone(prompt, "unknown"), prompt);
+});

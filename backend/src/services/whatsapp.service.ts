@@ -105,6 +105,7 @@ export interface ParsedSmbMessageEcho {
   customerPhone: string;
   type: string;
   text: string;
+  media: ReturnType<typeof mediaService.extractMediaFromPayload>;
   timestampMs?: number;
 }
 
@@ -119,10 +120,12 @@ export function extractSmbMessageEchoes(change: any): ParsedSmbMessageEcho[] {
     if (!echo || typeof echo !== "object") continue;
     const customerPhone = normalizeParaguayPhone(echo.to || echo.recipient_id);
     if (!customerPhone) continue;
+    const media = mediaService.extractMediaFromPayload(echo);
     const rawType = typeof echo.type === "string" ? echo.type.toLowerCase() : "text";
     const type = rawType || "text";
     const bodyText =
       (typeof echo.text?.body === "string" ? echo.text.body : "") ||
+      media?.caption ||
       (typeof echo[type]?.caption === "string" ? echo[type].caption : "") ||
       (typeof echo.interactive?.body?.text === "string" ? echo.interactive.body.text : "");
     const text = (bodyText || `[${type}]`).trim();
@@ -133,6 +136,7 @@ export function extractSmbMessageEchoes(change: any): ParsedSmbMessageEcho[] {
       customerPhone,
       type,
       text,
+      media,
       ...(Number.isFinite(tsSec) && tsSec > 0 ? { timestampMs: tsSec * 1000 } : {}),
     });
   }
@@ -203,8 +207,14 @@ export async function processIncomingMessage(data: any, organizationId?: string)
   const changes = entry.changes || [];
   for (const change of changes) {
     const value = change.value;
+    if (change.field === "tracking_events") {
+      const eventCount = Array.isArray(value?.events) ? value.events.length : 0;
+      console.log(`[META_TRACKING_EVENT] Recibido (${eventCount} eventos)`);
+      continue;
+    }
     if (change.field === "smb_app_state_sync" && Array.isArray(value?.state_sync)) {
       const orgId = organizationId || null;
+      let syncedCount = 0;
       if (orgId) {
         for (const syncItem of value.state_sync) {
           if (syncItem?.type !== "contact" || syncItem?.action === "remove") continue;
@@ -219,15 +229,20 @@ export async function processIncomingMessage(data: any, organizationId?: string)
             const existing = await prisma.contact.findUnique({ where: { phone } });
             if (!existing) {
               await prisma.contact.create({ data: { phone, name: cleanName, orgId } });
+              syncedCount += 1;
             } else if ((!existing.orgId || existing.orgId === orgId) && existing.name !== cleanName) {
               const updatedContact = await prisma.contact.update({
                 where: { id: existing.id },
                 data: { name: cleanName, ...(!existing.orgId ? { orgId } : {}) },
               });
+              syncedCount += 1;
               getIo().emit("conversation:updated", { contactId: updatedContact.id, phone });
             }
           } catch {}
         }
+      }
+      if (syncedCount > 0) {
+        console.log(`[COEXISTENCE] smb_app_state_sync: ${syncedCount} contactos sincronizados`);
       }
       continue;
     }
@@ -242,24 +257,80 @@ export async function processIncomingMessage(data: any, organizationId?: string)
           });
           if (alreadySaved) continue;
         }
-        const contact = await prisma.contact.findFirst({
+        let contact = await prisma.contact.findFirst({
           where: {
             phone: echo.customerPhone,
             ...(orgId ? { orgId } : {}),
           },
         });
-        if (!contact) continue;
-        const conv = await prisma.conversation.findFirst({
+        if (!contact) {
+          const existingByPhone = await prisma.contact.findUnique({ where: { phone: echo.customerPhone } });
+          if (existingByPhone) {
+            if (existingByPhone.orgId && orgId && existingByPhone.orgId !== orgId) continue;
+            contact = existingByPhone;
+          } else {
+            contact = await prisma.contact.create({
+              data: { phone: echo.customerPhone, orgId: orgId || undefined },
+            });
+          }
+        }
+        let conv = await prisma.conversation.findFirst({
           where: {
             contactId: contact.id,
             status: { in: ["active", "waiting_agent"] },
           },
           orderBy: { updatedAt: "desc" },
         });
-        if (!conv) continue;
+        const now = new Date();
+        if (!conv) {
+          const defaultBot = await findBotByKeyword("");
+          conv = await prisma.conversation.create({
+            data: {
+              contactId: contact.id,
+              botId: defaultBot?.id || null,
+              status: "active",
+              humanTakeover: true,
+              orgId: contact.orgId || orgId || undefined,
+              contextVars: { humanTakeoverAt: now.toISOString() },
+            },
+          });
+        }
 
         cancelPendingBotReply(conv.id);
-        const now = new Date();
+
+        let savedEchoMedia: {
+          localPath: string;
+          url: string;
+          filename: string;
+          size: number;
+          buffer: Buffer;
+          mimeType: string;
+        } | null = null;
+        let echoTranscription: string | null = null;
+        if (echo.media?.mediaId) {
+          try {
+            savedEchoMedia = await mediaService.saveMediaLocally(
+              echo.media.mediaId,
+              echo.media.mimeType || "application/octet-stream",
+            );
+            if (echo.media.type === "audio" || echo.media.type === "voice") {
+              echoTranscription = await mediaService
+                .transcribeAudioIfPossible(
+                  echo.media.mediaId,
+                  savedEchoMedia
+                    ? { buffer: savedEchoMedia.buffer, mimeType: savedEchoMedia.mimeType }
+                    : undefined,
+                )
+                .catch(() => null);
+            }
+          } catch (echoMediaErr) {
+            console.warn(
+              `[COEXISTENCE] No se pudo descargar media de eco ${echo.media.mediaId}:`,
+              (echoMediaErr as Error).message,
+            );
+          }
+        }
+
         const echoMsg = await prisma.message.create({
           data: {
             conversationId: conv.id,
@@ -267,6 +338,12 @@ export async function processIncomingMessage(data: any, organizationId?: string)
             externalId: echo.externalId || null,
             type: echo.type,
             content: echo.text,
+            mediaUrl: savedEchoMedia?.url,
+            mediaLocalPath: savedEchoMedia?.localPath,
+            mediaMimeType: echo.media?.mimeType,
+            mediaFilename: savedEchoMedia?.filename,
+            mediaSize: savedEchoMedia?.size,
+            transcription: echoTranscription,
           },
         });
         const cleanVars = clearConversationTelegramAlerts(conv.contextVars);

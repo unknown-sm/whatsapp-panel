@@ -20,16 +20,36 @@ export function extractPhoneNumberId(payload: any): string | null {
   return null;
 }
 
+export function extractWabaId(payload: any): string | null {
+  for (const entry of payload?.entry || []) {
+    const id = entry?.id;
+    if (typeof id === "string" && id) return id;
+  }
+  return null;
+}
+
 export function retryDelayMs(attempts: number): number {
   return Math.min(5 * 60 * 1000, 5000 * 2 ** Math.max(0, attempts - 1));
 }
 
-async function resolveOrganizationId(phoneNumberId: string | null, db: any = prisma): Promise<string | null> {
-  if (!phoneNumberId) return null;
-  const config = await db.whatsappConfig.findFirst({
-    where: { phoneNumberId },
-    select: { id: true, orgId: true },
-  });
+async function resolveOrganizationId(
+  phoneNumberId: string | null,
+  db: any = prisma,
+  wabaId: string | null = null,
+): Promise<string | null> {
+  let config: { id: string; orgId: string | null } | null = null;
+  if (phoneNumberId) {
+    config = await db.whatsappConfig.findFirst({
+      where: { phoneNumberId },
+      select: { id: true, orgId: true },
+    });
+  }
+  if (!config && wabaId) {
+    config = await db.whatsappConfig.findFirst({
+      where: { wabaId },
+      select: { id: true, orgId: true },
+    });
+  }
   if (!config) return null;
   if (config.orgId) return config.orgId;
 
@@ -46,7 +66,8 @@ async function resolveOrganizationId(phoneNumberId: string | null, db: any = pri
 
 export async function enqueueWebhookEvent(input: { payload: any; rawBody: Buffer }, db: any = prisma) {
   const phoneNumberId = extractPhoneNumberId(input.payload);
-  const orgId = await resolveOrganizationId(phoneNumberId, db);
+  const wabaId = extractWabaId(input.payload);
+  const orgId = await resolveOrganizationId(phoneNumberId, db, wabaId);
   const eventKey = webhookEventKey(input.rawBody);
 
   try {

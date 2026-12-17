@@ -147,6 +147,13 @@ describe("bot security guards", () => {
             id: "wamid.echo2",
             to: "+595 983 916746",
             type: "audio",
+            audio: { id: "media-audio-1", mime_type: "audio/ogg; codecs=opus" },
+          },
+          {
+            id: "wamid.echo3",
+            to: "595981222333",
+            type: "image",
+            image: { id: "media-img-1", mime_type: "image/jpeg", caption: "Este combo está disponible" },
           },
         ],
       },
@@ -157,6 +164,7 @@ describe("bot security guards", () => {
         customerPhone: "595985439076",
         type: "text",
         text: "Hola Mirta, el delivery es gratis hoy!",
+        media: null,
         timestampMs: 1797517960 * 1000,
       },
       {
@@ -164,6 +172,30 @@ describe("bot security guards", () => {
         customerPhone: "595983916746",
         type: "audio",
         text: "[audio]",
+        media: {
+          type: "audio",
+          mediaId: "media-audio-1",
+          mimeType: "audio/ogg; codecs=opus",
+          sha256: undefined,
+          fileSize: undefined,
+          caption: "",
+          filename: undefined,
+        },
+      },
+      {
+        externalId: "wamid.echo3",
+        customerPhone: "595981222333",
+        type: "image",
+        text: "Este combo está disponible",
+        media: {
+          type: "image",
+          mediaId: "media-img-1",
+          mimeType: "image/jpeg",
+          sha256: undefined,
+          fileSize: undefined,
+          caption: "Este combo está disponible",
+          filename: undefined,
+        },
       },
     ]);
   });

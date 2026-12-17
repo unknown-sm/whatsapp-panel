@@ -4,6 +4,7 @@ import {
   WEBHOOK_MAX_ATTEMPTS,
   enqueueWebhookEvent,
   extractPhoneNumberId,
+  extractWabaId,
   processWebhookEvent,
   recoverStuckWebhookEvents,
   retryDelayMs,
@@ -64,9 +65,10 @@ test("la huella es estable y distingue payloads diferentes", () => {
   assert.match(webhookEventKey("abc"), /^sha256:[a-f0-9]{64}$/);
 });
 
-test("extrae phoneNumberId aunque el evento tenga varios cambios", () => {
+test("extrae phoneNumberId aunque el evento tenga varios cambios y hace fallback a wabaId", () => {
   assert.equal(extractPhoneNumberId(payload), "phone-1");
   assert.equal(extractPhoneNumberId({ entry: [] }), null);
+  assert.equal(extractWabaId({ entry: [{ id: "waba-123", changes: [{ field: "smb_app_state_sync" }] }] }), "waba-123");
 });
 
 test("los reintentos usan espera exponencial con tope", () => {

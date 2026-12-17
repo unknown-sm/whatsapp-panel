@@ -351,7 +351,25 @@ const PORT = process.env.PORT || 4000;
 
 const io = initSocket(server);
 
-app.use(helmet());
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", "https://connect.facebook.net"],
+        styleSrc: ["'self'", "https:", "'unsafe-inline'"],
+        imgSrc: ["'self'", "data:", "blob:", "https:"],
+        mediaSrc: ["'self'", "data:", "blob:"],
+        fontSrc: ["'self'", "https:", "data:"],
+        connectSrc: ["'self'", "ws:", "wss:", "https://graph.facebook.com", "https://connect.facebook.net"],
+        workerSrc: ["'self'", "blob:"],
+        manifestSrc: ["'self'"],
+        frameSrc: ["'self'", "https://www.facebook.com", "https://web.facebook.com"],
+        objectSrc: ["'none'"],
+      },
+    },
+  }),
+);
 app.set("trust proxy", 1);
 
 // CORS restringido: CORS_ORIGINS (separado por comas) define los orígenes válidos.
@@ -421,7 +439,16 @@ app.use("/uploads", express.static("uploads", {
 // Serve frontend static files in production
 const frontendDist = path.join(__dirname, "../../frontend/dist");
 if (process.env.NODE_ENV === "production" || process.env.SERVE_FRONTEND === "true") {
-  app.use(express.static(frontendDist));
+  app.use(
+    express.static(frontendDist, {
+      setHeaders: (res, filePath) => {
+        const base = path.basename(filePath);
+        if (base === "sw.js" || base === "registerSW.js" || base === "manifest.webmanifest") {
+          res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+        }
+      },
+    }),
+  );
 }
 
 app.get("/api/health", (_req, res) => {

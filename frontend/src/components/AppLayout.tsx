@@ -10,7 +10,7 @@ import {
   LayoutDashboard, Bot, MessageSquare, Clock, Settings, LogOut,
   KanbanSquare, Target, Megaphone, BarChart3, FileText,
   FlaskConical, Send, Star, ClipboardList, Globe, MessageCircle, Webhook, Tag, Plus,
-  Bell, Check, ExternalLink, Loader2, X, Users,
+  Bell, Check, ExternalLink, Loader2, X, Users, Download,
 } from "lucide-react";
 
 const languages: Record<string, { label: string; flag: string }> = {
@@ -37,6 +37,32 @@ export default function AppLayout() {
   const [tgLoading, setTgLoading] = useState(false);
   const [tgConfirming, setTgConfirming] = useState(false);
   const [tgNotice, setTgNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<any>(null);
+
+  useEffect(() => {
+    const onBeforeInstall = (e: any) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    const onInstalled = () => setInstallPrompt(null);
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("appinstalled", onInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("appinstalled", onInstalled);
+    };
+  }, []);
+
+  async function handleInstallPwa() {
+    if (!installPrompt) return;
+    try {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice?.outcome === "accepted") {
+        setInstallPrompt(null);
+      }
+    } catch {}
+  }
 
   useEffect(() => {
     const token = localStorage.getItem("token");
@@ -304,6 +330,18 @@ export default function AppLayout() {
           </div>
 
           <div className="flex items-center gap-1.5">
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={handleInstallPwa}
+                className="h-9 px-2.5 rounded-xl bg-violet-600 text-white hover:bg-violet-700 flex items-center gap-1 text-xs font-medium shadow-sm transition-colors"
+                title="Instalar app en el celular"
+              >
+                <Download className="h-3.5 w-3.5 flex-shrink-0" />
+                <span>Instalar app</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={openTelegramModal}

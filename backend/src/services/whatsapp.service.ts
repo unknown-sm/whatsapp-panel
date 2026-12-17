@@ -17,7 +17,7 @@ import { getKnowledgeContent } from "./knowledge.service";
 import { getLiveInventoryContext } from "./store-inventory.service";
 import { getPlaybookPromptForContact } from "./playbook.service";
 import { findMatchingPromoForBot, formatActivePromoPrompt } from "./promo.service";
-import { prepareBotResponse, isGenericOrEmojiContactName } from "./bot-response.service";
+import { prepareBotResponse, isGenericOrEmojiContactName, shouldUpgradeContactName } from "./bot-response.service";
 import { normalizeParaguayPhone } from "./contact-import.service";
 import { MessageBatcher } from "./message-batcher.service";
 import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
@@ -1031,7 +1031,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
             humanOpenHour: handoffPolicy.humanOpenHour,
             humanCloseHour: handoffPolicy.humanCloseHour,
           });
-          if (prepared.customerName && isGenericOrEmojiContactName(contact.name)) {
+          if (prepared.customerName && shouldUpgradeContactName(contact.name, prepared.customerName)) {
             const fallbackContact = contact;
             contact = await prisma.contact
               .update({

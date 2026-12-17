@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  extractCustomerNameFromMessage,
   extractCustomerNameFromOrderSummary,
   isGenericOrEmojiContactName,
   prepareBotResponse,
+  shouldUpgradeContactName,
 } from "../src/services/bot-response.service";
 
 const knowledge = `PAGINA_ORIGEN: https://seiva.com.py/catalogo
@@ -493,4 +495,26 @@ IMAGEN_PRODUCTO: https://seiva.com.py/img/productos/vitamina-a-hasta-la-z-60-cap
   assert.equal(realCatalog.catalogRequested, true);
   assert.match(realCatalog.text, /https:\/\/seiva\.com\.py$/);
   assert.doesNotMatch(realCatalog.text, /\/producto\/omega-3-6-9/);
+});
+
+test("detecta nombre y apellido temprano y actualiza contactos genericos o de una sola palabra sin pisar nombres completos", () => {
+  const askedNameHistory = [
+    { role: "assistant", content: "¡Perfecto! ¿De qué ciudad nos escribís y tu *nombre y apellido*?" },
+  ];
+  assert.equal(extractCustomerNameFromMessage("maría gonzález", askedNameHistory), "María González");
+  assert.equal(extractCustomerNameFromMessage("Me llamo juan pérez", []), "Juan Pérez");
+  assert.equal(extractCustomerNameFromMessage("Soy de Luque", askedNameHistory), null);
+  assert.equal(extractCustomerNameFromMessage("Quiero 2 unidades", askedNameHistory), null);
+  assert.equal(extractCustomerNameFromMessage("Sí confirmo", askedNameHistory), null);
+
+  assert.equal(shouldUpgradeContactName(".", "Rosa Benítez"), true);
+  assert.equal(shouldUpgradeContactName("🤍", "Paola Ríos"), true);
+  assert.equal(shouldUpgradeContactName("Selva", "Selva Benítez"), true);
+  assert.equal(shouldUpgradeContactName("Paola Ríos", "Otra Persona"), false);
+
+  const earlyPrepared = prepareBotResponse("¡Gracias María!", "maría gonzález", knowledge, askedNameHistory);
+  assert.equal(earlyPrepared.customerName, "María González");
+
+  const summaryWithFullLabel = "📋 *Resumen de tu pedido:*\n• *Nombre y apellido:* Carlos López\n¿Confirmás?";
+  assert.equal(extractCustomerNameFromOrderSummary(summaryWithFullLabel), "Carlos López");
 });

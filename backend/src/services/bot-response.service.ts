@@ -234,13 +234,108 @@ export function isGenericOrEmojiContactName(name?: string | null): boolean {
 }
 
 export function extractCustomerNameFromOrderSummary(text: string): string | null {
-  const match = String(text || "").match(/^[•*\-\s]*\*?\s*Nombre\s*:?\s*\*?\s*(.+)$/im);
+  const match = String(text || "").match(/^[•*\-\s]*\*?\s*Nombre(?:\s+y\s+apellido)?\s*:?\s*\*?\s*(.+)$/im);
   if (!match?.[1]) return null;
   const cleaned = cleanMarkdownField(match[1]).replace(/^[<\[("']+|[>\]"']+$/g, "").trim();
   if (!cleaned || cleaned.length > 80) return null;
   if (/^(nombre|cliente|sin\s+nombre|no\s+indicado|pendiente)$/i.test(cleaned)) return null;
   if (!/[a-zA-ZÀ-ÿ]{2,}/.test(cleaned)) return null;
   return cleaned;
+}
+
+const NAME_STOPWORDS = new Set([
+  "de", "del", "la", "el", "los", "las", "en", "para", "por", "con", "sin",
+  "cliente", "asuncion", "luque", "capiata", "san", "lorenzo", "lambare",
+  "fernando", "mora", "mariano", "roque", "alonso", "nemby", "villa", "elisa",
+  "limpio", "itagua", "itaugua", "ypane", "aregua", "encarnacion", "concepcion",
+  "ciudad", "este", "oviedo", "villarrica", "caaguazu", "quiero", "necesito",
+  "busco", "precio", "cuanto", "cuesta", "si", "no", "dale", "ok", "buenas",
+  "hola", "confirmo", "confirmado", "gracias", "delivery", "encomienda",
+  "efectivo", "transferencia", "unidades", "unidad", "combo", "combos",
+  "potasio", "magnesio", "vitamina", "omega", "espirulina", "berberina", "filtro",
+  "casa", "trabajo", "tarde", "manana", "hoy", "lunes", "martes", "miercoles",
+  "jueves", "viernes", "sabado", "domingo", "porque", "tengo", "estoy", "soy",
+]);
+
+const NAME_QUESTION_RE =
+  /(?:nombre\s+y\s+apellido|a\s+nombre\s+de\s+qui[eé]n|c[oó]mo\s+te\s+llam[aá]s|tu\s+\*?nombre)/i;
+
+function isCleanPersonNamePhrase(candidate: string): boolean {
+  const words = candidate.split(/\s+/).filter(Boolean);
+  if (words.length < 2 || words.length > 4) return false;
+  if (/[?\d@/\\[\]{}]/.test(candidate)) return false;
+  for (const w of words) {
+    if (!/^[A-Za-zÀ-ÿ'-]{2,25}$/.test(w)) return false;
+    if (NAME_STOPWORDS.has(normalize(w))) return false;
+  }
+  return true;
+}
+
+function formatPersonNameCase(raw: string): string {
+  return raw
+    .trim()
+    .split(/\s+/)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(" ");
+}
+
+/**
+ * Extrae nombre y apellido desde el mensaje del cliente cuando se presenta
+ * ("Me llamo Juan Pérez", "Soy María González") o responde directamente tras
+ * pedirle el nombre y apellido.
+ */
+export function extractCustomerNameFromMessage(
+  userMessage: string,
+  history: ConversationMessage[] = [],
+): string | null {
+  const raw = String(userMessage || "").trim();
+  if (!raw || raw.length > 100) return null;
+
+  const explicitMatch = raw.match(
+    /\b(?:me\s+llamo|mi\s+nombre(?:\s+y\s+apellido)?\s+es|soy)\s+([A-ZÁÉÍÓÚÑa-záéíóúñ]{2,}(?:\s+[A-ZÁÉÍÓÚÑa-záéíóúñ]{2,}){1,3})\b/i,
+  );
+  if (explicitMatch?.[1]) {
+    const candidate = explicitMatch[1].trim();
+    if (isCleanPersonNamePhrase(candidate)) {
+      return formatPersonNameCase(candidate);
+    }
+  }
+
+  const lastAssistant = [...history].reverse().find((m) => m.role === "assistant")?.content || "";
+  if (!NAME_QUESTION_RE.test(lastAssistant)) return null;
+
+  const stripped = raw
+    .replace(/^(?:es|a\s+nombre\s+de|soy)\s+/i, "")
+    .replace(/[.,!]+$/g, "")
+    .trim();
+  if (!isCleanPersonNamePhrase(stripped)) return null;
+  return formatPersonNameCase(stripped);
+}
+
+/**
+ * Decide si actualizar el nombre guardado del contacto en el CRM:
+ * - Siempre si el nombre actual es genérico, vacío, solo números o emojis (ej. ".", "🤍").
+ * - También si el nombre actual es una sola palabra (ej. "Selva") y el nuevo incluye
+ *   nombre + apellido empezando igual (ej. "Selva Benítez").
+ * - Nunca sobreescribe un nombre completo ya guardado (ej. "Paola Ríos").
+ */
+export function shouldUpgradeContactName(
+  currentName?: string | null,
+  extractedName?: string | null,
+): boolean {
+  const next = (extractedName || "").trim();
+  if (!next || isGenericOrEmojiContactName(next)) return false;
+
+  const cur = (currentName || "").trim();
+  if (isGenericOrEmojiContactName(cur)) return true;
+
+  const curWords = normalize(cur).split(/\s+/).filter(Boolean);
+  const nextWords = normalize(next).split(/\s+/).filter(Boolean);
+  if (curWords.length === 1 && nextWords.length >= 2 && nextWords[0] === curWords[0]) {
+    return true;
+  }
+
+  return false;
 }
 
 function parseOrderSummaryFields(text: string): ConfirmedOrderData | null {
@@ -367,7 +462,9 @@ export function prepareBotResponse(
 
   const escalateToHuman = HANDOFF_DIRECTIVE.test(response);
   const sendEncomiendaProofs = ENCOMIENDA_PROOFS_DIRECTIVE.test(response);
-  const customerName = extractCustomerNameFromOrderSummary(response);
+  const customerName =
+    extractCustomerNameFromOrderSummary(response) ||
+    extractCustomerNameFromMessage(userMessage, history);
   let confirmedOrder: ConfirmedOrderData | null = null;
   const orderMatch = [...response.matchAll(ORDER_DIRECTIVE)][0];
   if (orderMatch?.[1]) {

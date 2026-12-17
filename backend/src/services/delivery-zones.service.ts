@@ -155,7 +155,7 @@ export function formatDeliveryZonesPrompt(
     lines.push(
       `- **Zona sujeta a disponibilidad (${confirm}):** En esta ciudad la cobertura de delivery es variable según la ruta de la semana. NUNCA prometas delivery gratis ni asegures día de salida.`,
       `  * Explica amablemente que para esa ciudad el delivery depende de la ruta disponible de la semana y **preguntá primero** si cuenta con otra dirección más céntrica donde recibir (por ejemplo trabajo o casa de un familiar en Mariano Roque Alonso, Luque o Asunción, aclarando que puede dejar a alguien encargado y pagar al recibir sin transferir antes).`,
-      `  * Si confirma que solo puede recibir en ${confirm}, anotá producto, cantidad y nombre del cliente, avisa que una vendedora le confirmará la cobertura, costo o envío alternativo y cierra con [[DERIVAR_HUMANO]].`,
+      `  * Si confirma que solo puede recibir en ${confirm}, anotá producto, cantidad y nombre y apellido del cliente, avisa que una vendedora le confirmará la cobertura, costo o envío alternativo y cierra con [[DERIVAR_HUMANO]].`,
     );
   }
 
@@ -177,7 +177,7 @@ export function buildDeliveryZoneStateGuard(
   }
 
   return [
-    `- El cliente indicó zona sujeta a disponibilidad (*${detected.matchedCity}*): PROHIBIDO prometer delivery gratis o fecha segura de entrega en esa ciudad. Aclara que la llegada depende de la ruta de la semana y preguntale primero si tiene otra dirección más céntrica (ej. trabajo o familiar en Mariano Roque Alonso, Luque o Asunción, aclarando que NO hace falta transferir antes). Si solo puede recibir en ${detected.matchedCity}, anota producto, cantidad y nombre y deriva con [[DERIVAR_HUMANO]] para confirmar cobertura o alternativa.`,
+    `- El cliente indicó zona sujeta a disponibilidad (*${detected.matchedCity}*): PROHIBIDO prometer delivery gratis o fecha segura de entrega en esa ciudad. Aclara que la llegada depende de la ruta de la semana y preguntale primero si tiene otra dirección más céntrica (ej. trabajo o familiar en Mariano Roque Alonso, Luque o Asunción, aclarando que NO hace falta transferir antes). Si solo puede recibir en ${detected.matchedCity}, anota producto, cantidad y nombre y apellido y deriva con [[DERIVAR_HUMANO]] para confirmar cobertura o alternativa.`,
   ];
 }
 

@@ -20,7 +20,7 @@ export interface EncomiendaProofConfig {
 
 export const DEFAULT_ENCOMIENDA_PROOF_CONFIG: EncomiendaProofConfig = {
   enabled: true,
-  maxPhotosPerChat: 2,
+  maxPhotosPerChat: 4,
   items: [],
 };
 
@@ -154,7 +154,7 @@ export function detectInteriorTrustNeed(
 }
 
 /**
- * Selecciona hasta `maxPhotosPerChat` (1..3) fotos activas de encomiendas pasadas,
+ * Selecciona hasta `maxPhotosPerChat` (1..6, por defecto 4) fotos activas de encomiendas pasadas,
  * priorizando primero las que coinciden con la ciudad del cliente.
  */
 export function selectEncomiendaProofPhotos(
@@ -165,7 +165,7 @@ export function selectEncomiendaProofPhotos(
   const active = (config.items || []).filter((item) => item && item.active && item.imageUrl?.trim());
   if (!active.length) return [];
 
-  const limit = Math.min(3, Math.max(1, Math.round(options?.maxCount ?? config.maxPhotosPerChat ?? 2)));
+  const limit = Math.min(6, Math.max(1, Math.round(options?.maxCount ?? config.maxPhotosPerChat ?? 4)));
   const normHint = options?.cityHint ? normalizeText(options.cityHint) : "";
 
   const sorted = [...active].sort((a, b) => {
@@ -190,7 +190,7 @@ function normalizeConfig(raw: any): EncomiendaProofConfig {
   const enabled = typeof raw?.enabled === "boolean" ? raw.enabled : DEFAULT_ENCOMIENDA_PROOF_CONFIG.enabled;
   const maxRaw = Number(raw?.maxPhotosPerChat);
   const maxPhotosPerChat = Number.isFinite(maxRaw)
-    ? Math.min(3, Math.max(1, Math.round(maxRaw)))
+    ? Math.min(6, Math.max(1, Math.round(maxRaw)))
     : DEFAULT_ENCOMIENDA_PROOF_CONFIG.maxPhotosPerChat;
   const items: EncomiendaProofItem[] = Array.isArray(raw?.items)
     ? raw.items

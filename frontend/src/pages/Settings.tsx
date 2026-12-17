@@ -3172,7 +3172,7 @@ function EncomiendaProofsSettings() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [enabled, setEnabled] = useState(true);
-  const [maxPhotosPerChat, setMaxPhotosPerChat] = useState(2);
+  const [maxPhotosPerChat, setMaxPhotosPerChat] = useState(4);
   const [items, setItems] = useState<EncomiendaProofItemUI[]>([]);
   const [uploadCity, setUploadCity] = useState("");
   const [uploadCaption, setUploadCaption] = useState("");
@@ -3189,7 +3189,7 @@ function EncomiendaProofsSettings() {
     try {
       const { data } = await api.get("/api/encomienda-proofs");
       setEnabled(data.enabled !== false);
-      setMaxPhotosPerChat(Number(data.maxPhotosPerChat) || 2);
+      setMaxPhotosPerChat(Number(data.maxPhotosPerChat) || 4);
       setItems(Array.isArray(data.items) ? data.items : []);
     } catch {
       setNotice({ ok: false, text: "No se pudieron cargar las fotos de encomiendas." });
@@ -3204,7 +3204,7 @@ function EncomiendaProofsSettings() {
     try {
       const { data } = await api.put("/api/encomienda-proofs/settings", { enabled, maxPhotosPerChat });
       setEnabled(data.enabled !== false);
-      setMaxPhotosPerChat(Number(data.maxPhotosPerChat) || 2);
+      setMaxPhotosPerChat(Number(data.maxPhotosPerChat) || 4);
       setNotice({ ok: true, text: "Configuración guardada. El bot ya usa estas fotos para generar confianza." });
     } catch (err: any) {
       setNotice({ ok: false, text: err.response?.data?.error || "Error guardando ajustes" });
@@ -3308,7 +3308,7 @@ function EncomiendaProofsSettings() {
           <div className="space-y-1.5">
             <p className="text-xs font-semibold text-ink-2">Cantidad de fotos por envío de confianza</p>
             <div className="flex flex-wrap gap-1.5">
-              {[1, 2, 3].map((n) => (
+              {[1, 2, 3, 4].map((n) => (
                 <button
                   key={n}
                   type="button"
@@ -3403,7 +3403,7 @@ function EncomiendaProofsSettings() {
 
         {items.length === 0 ? (
           <p className="text-sm text-ink-3 py-4 text-center">
-            Todavía no subiste fotos de encomiendas. Subí 2 o 3 fotos de paquetes/boletas arriba para que el bot las envíe cuando un cliente del interior dude.
+            Todavía no subiste fotos de encomiendas. Subí 4 o más fotos de paquetes/boletas arriba para que el bot las envíe cuando un cliente del interior dude.
           </p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

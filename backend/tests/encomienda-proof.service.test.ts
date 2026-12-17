@@ -61,5 +61,18 @@ describe("encomienda-proof.service", () => {
     );
 
     assert.deepEqual(selectEncomiendaProofPhotos({ ...cfg, enabled: false }, { cityHint: "Concepción" }), []);
+
+    const cfgFour: EncomiendaProofConfig = {
+      enabled: true,
+      maxPhotosPerChat: 4,
+      items: [
+        ...cfg.items,
+        { id: "5", imageUrl: "/uploads/encomienda-e.jpg", city: "Villarrica", active: true, createdAt: "2026-12-17T09:00:00Z" },
+      ],
+    };
+    assert.deepEqual(
+      selectEncomiendaProofPhotos(cfgFour, { cityHint: "Concepción" }).map((i) => i.id),
+      ["3", "5", "4", "1"],
+    );
   });
 });

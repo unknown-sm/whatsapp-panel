@@ -1,3 +1,5 @@
+import { getParaguayHumanAttentionStatus } from "./ai.service";
+
 const IMAGE_DIRECTIVE = /\[\[IMAGEN:\s*(https?:\/\/[^\s\]]+)\s*\]\]/gi;
 const HANDOFF_DIRECTIVE = /\[\[DERIVAR_HUMANO\]\]/gi;
 const ORDER_DIRECTIVE = /\[\[PEDIDO_CONFIRMADO:\s*([^\]]+)\]\]/gi;
@@ -101,6 +103,16 @@ function normalizeVendedoraWording(text: string): string {
     .replace(/\bun\s+humano\b/gi, replacement);
 }
 
+function normalizeOffHoursHandoffTiming(text: string, escalateToHuman: boolean, now?: Date): string {
+  if (!escalateToHuman) return text;
+  const attn = getParaguayHumanAttentionStatus(now);
+  if (attn.isOpen) return text;
+  return text.replace(
+    /\b(?:enseguida|en\s+seguida|ahora\s+mismo|en\s+unos\s+minutos|en\s+breve)\b/gi,
+    attn.handoffPhrase,
+  );
+}
+
 function cleanMarkdownField(raw: string): string {
   return raw.replace(/\*/g, "").trim();
 }
@@ -190,7 +202,7 @@ export function prepareBotResponse(
   userMessage: string,
   knowledge: string,
   history: ConversationMessage[] = [],
-  options?: { activePromoName?: string },
+  options?: { activePromoName?: string; now?: Date },
 ): PreparedBotResponse {
   const catalogRequested = CATALOG_REQUEST.test(userMessage);
   const directives = [...response.matchAll(IMAGE_DIRECTIVE)];
@@ -221,13 +233,17 @@ export function prepareBotResponse(
     confirmedOrder = inferConfirmedOrderFromHistory(response, userMessage, history, escalateToHuman);
   }
   const pendingOrder = inferPendingOrderOnEscalation(history, escalateToHuman, confirmedOrder);
-  let text = normalizeVendedoraWording(
-    stripOverusedSmiley(
-      response
-        .replace(IMAGE_DIRECTIVE, "")
-        .replace(HANDOFF_DIRECTIVE, "")
-        .replace(ORDER_DIRECTIVE, ""),
+  let text = normalizeOffHoursHandoffTiming(
+    normalizeVendedoraWording(
+      stripOverusedSmiley(
+        response
+          .replace(IMAGE_DIRECTIVE, "")
+          .replace(HANDOFF_DIRECTIVE, "")
+          .replace(ORDER_DIRECTIVE, ""),
+      ),
     ),
+    escalateToHuman,
+    options?.now,
   )
     .replace(/\*\*([^*\n]+)\*\*/g, "*$1*")
     .replace(/\n{3,}/g, "\n\n")

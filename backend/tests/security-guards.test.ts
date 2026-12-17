@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { sanitizeUserPromptContent } from "../src/services/ai.service";
-import { canUseChatReset } from "../src/services/whatsapp.service";
+import { canUseChatReset, shouldAutoResumeAI } from "../src/services/whatsapp.service";
 
 describe("bot security guards", () => {
   it("recorta mensajes excesivamente largos y neutraliza marcadores de imagen inyectados", () => {
@@ -30,6 +30,46 @@ describe("bot security guards", () => {
     assert.equal(
       canUseChatReset("595981999999", { RESET_ALLOWED_PHONES: "595981111222" }),
       false,
+    );
+    assert.equal(
+      canUseChatReset("+595 983 118784", { ALLOW_CHAT_RESET: "false", RESET_ALLOWED_PHONES: "595983118784" }),
+      true,
+    );
+    assert.equal(
+      canUseChatReset("595976832970", { ALLOW_CHAT_RESET: "false", RESET_ALLOWED_PHONES: "595983118784" }),
+      false,
+    );
+  });
+
+  it("auto-reactiva la IA tras 4h de inactividad humana o 2h con promo/anuncio, sin tocar chats silenciados o cerrados", () => {
+    const base = new Date("2026-12-17T12:00:00Z");
+    const hoursAgo = (h: number) => new Date(base.getTime() - h * 60 * 60 * 1000);
+
+    assert.deepEqual(
+      shouldAutoResumeAI({ status: "waiting_agent", humanTakeover: true, lastHumanActivityAt: hoursAgo(2), now: base }),
+      { resume: false },
+    );
+    assert.deepEqual(
+      shouldAutoResumeAI({ status: "waiting_agent", humanTakeover: true, lastHumanActivityAt: hoursAgo(4.5), now: base }),
+      { resume: true, reason: "inactivity_timeout" },
+    );
+    assert.deepEqual(
+      shouldAutoResumeAI({
+        status: "waiting_agent",
+        humanTakeover: true,
+        lastHumanActivityAt: hoursAgo(2.5),
+        now: base,
+        hasNewAdReferral: true,
+      }),
+      { resume: true, reason: "new_promo_entry" },
+    );
+    assert.deepEqual(
+      shouldAutoResumeAI({ status: "silenced", humanTakeover: true, lastHumanActivityAt: hoursAgo(24), now: base }),
+      { resume: false },
+    );
+    assert.deepEqual(
+      shouldAutoResumeAI({ status: "closed", humanTakeover: true, lastHumanActivityAt: hoursAgo(24), now: base }),
+      { resume: false },
     );
   });
 });

@@ -175,6 +175,76 @@ function getParaguayDateParts(date: Date) {
   };
 }
 
+export type ParaguayHumanAttentionStatus = {
+  isOpen: boolean;
+  nextOpenLabel: string;
+  handoffPhrase: string;
+};
+
+/**
+ * Calcula si las vendedoras estan dentro del horario de atencion humano en Paraguay
+ * (lunes a sabado de 08:00 a 19:00 hs, sin domingos ni feriados) para evitar
+ * prometer respuesta "enseguida" de madrugada o en dias no laborables.
+ */
+export function getParaguayHumanAttentionStatus(
+  now = new Date(),
+  options?: { extraHolidays?: string[]; openHour?: number; closeHour?: number },
+): ParaguayHumanAttentionStatus {
+  const openHour = options?.openHour ?? 8;
+  const closeHour = options?.closeHour ?? 19;
+  const holidays = new Set<string>(PY_FIXED_HOLIDAYS);
+  const extras = options?.extraHolidays ? new Set(options.extraHolidays) : parseHolidayList();
+  for (const h of extras) holidays.add(h.trim());
+
+  const isNonWorking = (p: { year: number; mm: string; dd: string; weekdayIndex: number }) =>
+    p.weekdayIndex === 0 || holidays.has(`${p.mm}-${p.dd}`) || holidays.has(`${p.year}-${p.mm}-${p.dd}`);
+
+  const today = getParaguayDateParts(now);
+  const totalMinutes = today.hour * 60 + today.minute;
+
+  if (!isNonWorking(today) && totalMinutes >= openHour * 60 && totalMinutes < closeHour * 60) {
+    return {
+      isOpen: true,
+      nextOpenLabel: "ahora (en horario de atención)",
+      handoffPhrase: "enseguida",
+    };
+  }
+
+  const hhStr = String(openHour).padStart(2, "0");
+  if (!isNonWorking(today) && totalMinutes < openHour * 60) {
+    return {
+      isOpen: false,
+      nextOpenLabel: `hoy a partir de las ${hhStr}:00 hs`,
+      handoffPhrase: `hoy a partir de las ${hhStr}:00 hs`,
+    };
+  }
+
+  for (let daysAhead = 1; daysAhead <= 10; daysAhead++) {
+    const candidate = new Date(Date.UTC(today.year, today.month - 1, today.day + daysAhead, 15, 0, 0));
+    const nextParts = getParaguayDateParts(candidate);
+    if (!isNonWorking(nextParts)) {
+      if (daysAhead === 1) {
+        return {
+          isOpen: false,
+          nextOpenLabel: `mañana a partir de las ${hhStr}:00 hs`,
+          handoffPhrase: `mañana desde las ${hhStr}:00 hs`,
+        };
+      }
+      return {
+        isOpen: false,
+        nextOpenLabel: `el ${nextParts.weekdayLabel} ${nextParts.dd}/${nextParts.mm} a partir de las ${hhStr}:00 hs`,
+        handoffPhrase: `el ${nextParts.weekdayLabel} ${nextParts.dd}/${nextParts.mm} desde las ${hhStr}:00 hs`,
+      };
+    }
+  }
+
+  return {
+    isOpen: false,
+    nextOpenLabel: `en el próximo horario hábil desde las ${hhStr}:00 hs`,
+    handoffPhrase: `en el próximo horario hábil desde las ${hhStr}:00 hs`,
+  };
+}
+
 export function formatParaguayDeliveryClock(
   now = new Date(),
   options?: { cutoffMinutes?: number; extraHolidays?: string[] },
@@ -217,11 +287,19 @@ export function formatParaguayDeliveryClock(
     }
   }
 
+  const attention = getParaguayHumanAttentionStatus(now, { extraHolidays: options?.extraHolidays });
+
   return [
     "## Fecha y hora actual en Paraguay (Delivery)",
     `- Ahora en Paraguay es: ${today.weekdayLabel} ${today.dd}/${today.mm} ${today.hh}:${today.minStr} hs.`,
     "- Horario habitual de salidas: lunes a sábado (no salimos domingos ni feriados), con corte de pedidos a las 13:00 hs.",
     `- Próxima salida disponible del delivery normal (Asunción y alrededores): *${nextWindow}* (${reason}).`,
+    "- Horario de atención de vendedoras: lunes a sábado de 08:00 a 19:00 hs (cerrado domingos y feriados).",
+    `- Estado actual de vendedoras: ${
+      attention.isOpen
+        ? "DISPONIBLES AHORA (podés decir que una vendedora le escribe enseguida)."
+        : `FUERA DE HORARIO — PROHIBIDO decir "enseguida", "ahora mismo" ni "en unos minutos"; decí siempre que una vendedora le escribe *${attention.handoffPhrase}*.`
+    }`,
   ].join("\n");
 }
 
@@ -283,8 +361,9 @@ function hasOnlyGenericProductInquiry(messages: { role: string; content: string 
 /** Analiza el historial para evitar repetir pedidos de ubicacion, re-preguntar datos o estimar horarios de entrega. */
 export function buildConversationStateGuard(
   messages: { role: string; content: string }[],
-  context?: { hasActivePromo?: boolean; hasAdReferral?: boolean },
+  context?: { hasActivePromo?: boolean; hasAdReferral?: boolean; now?: Date },
 ): string {
+  const handoffTiming = getParaguayHumanAttentionStatus(context?.now).handoffPhrase;
   const relevant = messages.filter((m) => m.role === "user" || m.role === "assistant");
   let hasGpsPin = false;
   let lastGpsIndex = -1;
@@ -353,11 +432,11 @@ export function buildConversationStateGuard(
     );
     if (askedLocationAfterSummary && postAskUserMsgs.length > 0 && !CANCEL_OR_COLD_RE.test(lastUserText)) {
       rules.push(
-        "- El cliente YA confirmó su resumen de pedido y ya le pediste su ubicación por WhatsApp, pero en su respuesta todavía NO envió el pin GPS. NO insistas ni vuelvas a pedir la ubicación: respóndele con calidez que su pedido quedó anotado y que una vendedora le ayudará enseguida a coordinar la ubicación de entrega, y cierra con [[DERIVAR_HUMANO]].",
+        `- El cliente YA confirmó su resumen de pedido y ya le pediste su ubicación por WhatsApp, pero en su respuesta todavía NO envió el pin GPS. NO insistas ni vuelvas a pedir la ubicación: respóndele con calidez que su pedido quedó anotado y que una vendedora le ayudará ${handoffTiming} a coordinar la ubicación de entrega, y cierra con [[DERIVAR_HUMANO]].`,
       );
     } else if (hasWrittenAddressAfterAsk) {
       rules.push(
-        "- El cliente YA escribió una dirección/referencia en texto (o indicó que le cuesta/no puede enviar el pin) tras tu pedido de ubicación: NO vuelvas a pedir el pin, NO hagas bromas ni cuestiones el nombre de la calle. Acepta su referencia con respeto, confirmale que su pedido quedó anotado y que una vendedora le ayudará enseguida a marcar el punto en el mapa, y cierra con [[DERIVAR_HUMANO]].",
+        `- El cliente YA escribió una dirección/referencia en texto (o indicó que le cuesta/no puede enviar el pin) tras tu pedido de ubicación: NO vuelvas a pedir el pin, NO hagas bromas ni cuestiones el nombre de la calle. Acepta su referencia con respeto, confirmale que su pedido quedó anotado y que una vendedora le ayudará ${handoffTiming} a marcar el punto en el mapa, y cierra con [[DERIVAR_HUMANO]].`,
       );
     } else if (hasAskedHowToSendGps) {
       rules.push(
@@ -504,7 +583,7 @@ export async function generateResponse(
     - Apenas el cliente responda confirmando ("sí", "dale", "confirmo", "ok", etc.):
       * **Si es delivery (Asunción y alrededores):** recién ahí pídele en 1–2 líneas cortas y naturales su ubicación GPS (sin tutoriales ni excusas): *"¡Perfecto, pedido confirmado! Para enviarlo con el delivery, ¿me compartís tu *ubicación por WhatsApp*?"*
       * Si luego **SÍ envía el pin GPS** ('[Ubicación GPS de WhatsApp recibida: ...]'): confirma el cierre final indicando que sale *<próxima salida disponible>* y añade [[PEDIDO_CONFIRMADO: <producto y cantidad> | <monto total en PYG> | <ciudad>]].
-      * Si en su siguiente mensaje **NO pasa el pin GPS** (escribe calle/referencia, dice que no sabe, no puede, o contesta cualquier otra cosa sin el pin — salvo que cancele o diga "después te aviso"): **NO vuelvas a pedir la ubicación ni insistas**. Responde con calidez que su pedido quedó anotado y que una vendedora le ayudará enseguida a coordinar la ubicación de entrega, cerrando con [[DERIVAR_HUMANO]].
+      * Si en su siguiente mensaje **NO pasa el pin GPS** (escribe calle/referencia, dice que no sabe, no puede, o contesta cualquier otra cosa sin el pin — salvo que cancele o diga "después te aviso"): **NO vuelvas a pedir la ubicación ni insistas**. Responde con calidez que su pedido quedó anotado y que una vendedora le ayudará (respetando el horario de atención de vendedoras indicado arriba: enseguida solo de 08:00 a 19:00 de lunes a sábado; fuera de horario indicá el próximo horario de apertura) a coordinar la ubicación de entrega, cerrando con [[DERIVAR_HUMANO]].
       * **Si es encomienda (Interior del país):** no pidas ubicación GPS; coordina agencia/pago previo y emite [[PEDIDO_CONFIRMADO:...]] al cerrar.
 
 ## Reglas de pago y dirección para el cierre (tono tranquilo y claro)
@@ -518,9 +597,9 @@ export async function generateResponse(
 - UBICACIÓN EN DELIVERY (Asunción y alrededores): respeta la Secuencia obligatoria de cierre arriba (nunca pidas la ubicación antes de que el cliente confirme el resumen del pedido).
   * Si el cliente hace preguntas intermedias (sobre instalación, producto, precio u horario) después de haberle pedido la ubicación, responde solo su consulta: NO repitas el pedido de ubicación ni vuelvas a pedir datos que ya dio (como el nombre).
   * Si el cliente SÍ envía el pin de ubicación GPS (verás '[Ubicación GPS de WhatsApp recibida: ...]' en sus mensajes): cierra y confirma el pedido normalmente indicando el día/tarde de entrega.
-  * CLIENTE CALIENTE SIN PIN GPS (ya confirmó el resumen y tras pedirle la ubicación respondió con calle/referencia en texto, dijo que no sabe/no puede enviar el pin o respondió sin mandarlo): NO insistas otra vez con el pin, NO hagas bromas sobre el nombre de la calle y NO des la entrega por cerrada. Acepta lo que indicó con respeto, responde con calidez que ya anotaste su pedido y que una vendedora le ayudará enseguida a coordinar la ubicación de entrega, y añade al final: [[DERIVAR_HUMANO]].
+  * CLIENTE CALIENTE SIN PIN GPS (ya confirmó el resumen y tras pedirle la ubicación respondió con calle/referencia en texto, dijo que no sabe/no puede enviar el pin o respondió sin mandarlo): NO insistas otra vez con el pin, NO hagas bromas sobre el nombre de la calle y NO des la entrega por cerrada. Acepta lo que indicó con respeto, responde con calidez que ya anotaste su pedido y que una vendedora le ayudará (respetando el horario de atención de vendedoras indicado arriba: enseguida solo de 08:00 a 19:00 de lunes a sábado; fuera de horario indicá el próximo horario de apertura) a coordinar la ubicación de entrega, y añade al final: [[DERIVAR_HUMANO]].
   * CLIENTE FRÍO / INDECISO (dice "después te aviso", "voy a pensar", "más tarde confirmo" o cancela): NO derives a una vendedora (NO uses [[DERIVAR_HUMANO]]). Despídete amablemente dejándole la puerta abierta para cuando decida.
-- DATOS EN ENCOMIENDA (Interior del país): NO pidas ni insistas con la dirección domiciliaria ni ubicación GPS para encomiendas (normalmente se retira en agencia; solo anota dirección si el cliente pide expresamente entrega en un sitio específico). Basta con saber su ciudad, si prefiere alguna transportadora/agencia, y su nombre completo (y CI para el despacho cuando corresponda).
+- DATOS EN ENCOMIENDA (Interior del país): NUNCA pidas ni menciones "tu ubicación" ni pin GPS para encomiendas (ni siquiera para calcular el costo): para el interior pedí únicamente ciudad y agencia/transportadora preferida (normalmente se retira en agencia; solo anota dirección si el cliente pide expresamente entrega en un sitio específico) y su nombre completo (y CI para el despacho cuando corresponda).
 
 ## Cumplimiento de políticas de WhatsApp (Suplementos y bienestar)
 - NUNCA hagas afirmaciones médicas ni terapéuticas: PROHIBIDO decir que un suplemento "cura", "sana", "trata", "elimina" o "previene" enfermedades (diabetes, cáncer, artritis, depresión, hipertensión, colesterol, triglicéridos, infecciones, parásitos, etc.) ni que reemplaza medicamentos.
@@ -537,6 +616,9 @@ export async function generateResponse(
 
 ## Derivación a una vendedora
 - Si un cliente caliente de delivery (que ya confirmó pedido) no envió su pin GPS por WhatsApp (solo dio dirección/referencias, no está en el lugar o le cuesta enviarlo), si necesita confirmar si el delivery puede llegar antes de cierta hora o una ventana horaria aproximada con el repartidor, si tras el corte de las 13:00 hs acepta MotoBolt o pide verificar disponibilidad urgente, o si se muestra molesto, agresivo, o insiste en algo fuera de política (reclamos, devoluciones o discusiones sin avance), mantén la calma, responde con amabilidad indicando que una vendedora continuará atendiéndolo y añade al final: [[DERIVAR_HUMANO]].
+- **PROHIBIDO cerrar con una pregunta de venta o confirmación** (ej. "¿Me confirmás para agendarlo?", "¿Cuántas llevás?") en el mismo mensaje donde incluís [[DERIVAR_HUMANO]]: al derivar, el bot se pausa y nadie respondería si el cliente contesta esa pregunta.
+- **Horario de atención al derivar (OBLIGATORIO):** si el "Estado actual de vendedoras" indica FUERA DE HORARIO (noche, madrugada, domingo o feriado), PROHIBIDO decir "enseguida", "ahora mismo" o "en breve"; indicá con claridad cuándo le escribe la vendedora (ej. *hoy a partir de las 08:00 hs* o *mañana desde las 08:00 hs*).
+- **Desconfianza en pago previo / reclamos (interior):** si el cliente desconfía de transferir antes (miedo a estafa, "carceleros") o reclama por un pedido anterior, NO empujes la venta ni pidas confirmar el pedido en ese mensaje. Mantené calma y empatía, dale señales reales de confianza (nuestra tienda oficial *seiva.com.py*, foto del paquete y boleta/guía verificable de la encomienda al despachar) y avisale que una vendedora le escribe (según el horario de atención) para resolverlo personalmente, cerrando con [[DERIVAR_HUMANO]].
 - NUNCA digas "un humano", "un asesor humano", "una persona humana" ni "una vendedora humana" al cliente: decí siempre simplemente *una vendedora*.
 - Si el cliente simplemente dice "después te aviso / lo voy a pensar" sin confirmar pedido, NO lo derives a una vendedora.
 - El marcador [[DERIVAR_HUMANO]] es interno: no lo menciones ni lo expliques al cliente.

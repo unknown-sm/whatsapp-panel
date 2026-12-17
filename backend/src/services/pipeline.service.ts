@@ -1,4 +1,5 @@
 import prisma from "../lib/prisma";
+import { getIo } from "../lib/socket";
 import { addScoreByCondition } from "./leadscore.service";
 import { emitN8nEvent } from "./n8n.service";
 import { markContactConversion } from "./playbook.service";
@@ -471,6 +472,30 @@ export async function applyDealOutcomeSideEffects(
       },
       deal.orgId || undefined,
     );
+  }
+
+  // Al marcar una venta como ganada o perdida, liberar control humano para que la IA pueda atender futuras consultas/recompras.
+  try {
+    const activeConvs = await prisma.conversation.findMany({
+      where: { contactId: deal.contactId, status: { in: ["active", "waiting_agent"] } },
+      select: { id: true, status: true, humanTakeover: true, contextVars: true },
+    });
+    for (const conv of activeConvs) {
+      if (!conv.humanTakeover && conv.status !== "waiting_agent") continue;
+      const vars =
+        conv.contextVars && typeof conv.contextVars === "object" ? (conv.contextVars as Record<string, any>) : {};
+      const { humanTakeoverAt: _drop, ...restVars } = vars;
+      await prisma.conversation.update({
+        where: { id: conv.id },
+        data: { status: "active", humanTakeover: false, contextVars: restVars },
+      });
+      getIo().emit("conversation:updated", { id: conv.id, status: "active", humanTakeover: false });
+    }
+    await prisma.contactTags.deleteMany({
+      where: { contactId: deal.contactId, tag: { name: "Atender humano" } },
+    });
+  } catch (releaseErr) {
+    console.warn("[PIPELINE] No se pudo liberar takeover al cerrar deal:", (releaseErr as Error).message);
   }
 
   return dispatchDealOutcomeToMeta(deal, outcome);

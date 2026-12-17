@@ -1,6 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { buildConversationStateGuard, formatParaguayDeliveryClock } from "../src/services/ai.service";
+import {
+  buildConversationStateGuard,
+  formatParaguayDeliveryClock,
+  getParaguayHumanAttentionStatus,
+} from "../src/services/ai.service";
 
 describe("formatParaguayDeliveryClock (America/Asuncion)", () => {
   it("antes del corte de las 13:00 en dia habil programa para hoy por la tarde", () => {
@@ -171,5 +175,49 @@ describe("buildConversationStateGuard", () => {
       { hasActivePromo: false, hasAdReferral: false },
     );
     assert.equal(withNamedProduct, "");
+  });
+});
+
+describe("getParaguayHumanAttentionStatus & horario comercial", () => {
+  it("detecta horario cerrado a las 05:41 AM y no promete atencion enseguida", () => {
+    // Martes 05:41 PY = 08:41Z
+    const dawn = new Date("2026-12-15T08:41:00Z");
+    const status = getParaguayHumanAttentionStatus(dawn);
+    assert.equal(status.isOpen, false);
+    assert.equal(status.handoffPhrase, "hoy a partir de las 08:00 hs");
+
+    const clock = formatParaguayDeliveryClock(dawn);
+    assert.match(clock, /FUERA DE HORARIO/);
+    assert.match(clock, /PROHIBIDO decir "enseguida"/);
+
+    const guard = buildConversationStateGuard(
+      [
+        { role: "assistant", content: "📋 *Resumen de tu pedido:*\n¿Me confirmás?" },
+        { role: "user", content: "Si" },
+        { role: "assistant", content: "¿Me compartís tu *ubicación por WhatsApp*?" },
+        { role: "user", content: "vivo en calle palma" },
+      ],
+      { now: dawn },
+    );
+    assert.match(guard, /hoy a partir de las 08:00 hs/);
+    assert.doesNotMatch(guard, /enseguida/);
+  });
+
+  it("permite decir enseguida en horario habil (10:15 AM) y salta noches, domingos y feriados", () => {
+    const midMorning = getParaguayHumanAttentionStatus(new Date("2026-12-15T13:15:00Z"));
+    assert.equal(midMorning.isOpen, true);
+    assert.equal(midMorning.handoffPhrase, "enseguida");
+
+    const night = getParaguayHumanAttentionStatus(new Date("2026-12-15T23:30:00Z"));
+    assert.equal(night.isOpen, false);
+    assert.equal(night.handoffPhrase, "mañana desde las 08:00 hs");
+
+    const satNight = getParaguayHumanAttentionStatus(new Date("2026-12-19T23:30:00Z"));
+    assert.equal(satNight.isOpen, false);
+    assert.equal(satNight.handoffPhrase, "el lunes 21/12 desde las 08:00 hs");
+
+    const xmas = getParaguayHumanAttentionStatus(new Date("2026-12-25T13:00:00Z"));
+    assert.equal(xmas.isOpen, false);
+    assert.equal(xmas.handoffPhrase, "mañana desde las 08:00 hs");
   });
 });

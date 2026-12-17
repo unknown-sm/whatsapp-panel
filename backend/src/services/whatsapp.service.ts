@@ -317,7 +317,8 @@ export async function processIncomingMessage(data: any, organizationId?: string)
 
       // Reprogramar el próximo follow-up a partir de esta actividad
       // (import dinámico: followup.service ya importa este módulo)
-      import("./followup.service").then((m) => m.refreshFollowUpSchedule(conversation.id)).catch(() => {});
+      const conversationId = conversation.id;
+      import("./followup.service").then((m) => m.refreshFollowUpSchedule(conversationId)).catch(() => {});
 
       // Lead scoring: MESSAGE_RECEIVED
       addScoreByCondition(contact.orgId || "", contact.id, "MESSAGE_RECEIVED", "Mensaje recibido por WhatsApp").catch(() => {});
@@ -361,6 +362,15 @@ export async function processIncomingMessage(data: any, organizationId?: string)
         updatedAt: new Date().toISOString(),
       });
 
+      // Comando de testing: "/reset" solo para telefonos autorizados o cuando ALLOW_CHAT_RESET=true
+      // Se evalua antes del bloqueo por humanTakeover/waiting_agent para que el tester siempre pueda reiniciar.
+      if (text.trim().toLowerCase() === "/reset" && canUseChatReset(phone)) {
+        const { resetBotMemory } = await import("./conversation.service");
+        await resetBotMemory(conversation.id, { clearOrder: true });
+        await sendWhatsAppMessage(phone, "Memoria del bot y pedido de prueba reiniciados. Empezamos de cero: escribi tu consulta.");
+        continue;
+      }
+
       // Si el cliente envia GPS cuando ya paso a atencion humana, avisar a la vendedora y limpiar tag Falta GPS
       if (location && (conversation.humanTakeover || conversation.status === "waiting_agent")) {
         removeContactTagByName(contact.id, "Falta GPS").catch(() => {});
@@ -375,16 +385,61 @@ export async function processIncomingMessage(data: any, organizationId?: string)
         }).catch(() => {});
       }
 
+      // Auto-reactivación inteligente de la IA tras inactividad humana o entrada por nueva promo/anuncio
+      if (
+        conversation.botId &&
+        (conversation.humanTakeover || conversation.status === "waiting_agent") &&
+        conversation.status !== "silenced" &&
+        conversation.status !== "closed"
+      ) {
+        const existingVars =
+          conversation.contextVars && typeof conversation.contextVars === "object"
+            ? (conversation.contextVars as Record<string, any>)
+            : {};
+        let lastHumanActivityAt: Date | null = null;
+        if (typeof existingVars.humanTakeoverAt === "string") {
+          const parsedTakeover = new Date(existingVars.humanTakeoverAt);
+          if (!Number.isNaN(parsedTakeover.getTime())) lastHumanActivityAt = parsedTakeover;
+        }
+        if (!lastHumanActivityAt) {
+          const lastOutbound = await prisma.message.findFirst({
+            where: { conversationId: conversation.id, direction: "outbound" },
+            orderBy: { timestamp: "desc" },
+            select: { timestamp: true },
+          });
+          lastHumanActivityAt = lastOutbound?.timestamp || conversation.updatedAt;
+        }
+        const matchedPromo =
+          !referral && text.trim()
+            ? await findMatchingPromoForBot(conversation.botId, text).catch(() => null)
+            : null;
+        const decision = shouldAutoResumeAI({
+          status: conversation.status,
+          humanTakeover: conversation.humanTakeover,
+          lastHumanActivityAt,
+          now,
+          hasNewAdReferral: Boolean(referral),
+          matchedPromo: Boolean(matchedPromo),
+        });
+        if (decision.resume) {
+          const { humanTakeoverAt: _drop, ...restVars } = existingVars;
+          conversation = await prisma.conversation.update({
+            where: { id: conversation.id },
+            data: { status: "active", humanTakeover: false, contextVars: restVars },
+          });
+          removeContactTagByName(contact.id, "Atender humano").catch(() => {});
+          getIo().emit("conversation:updated", {
+            id: conversation.id,
+            status: "active",
+            humanTakeover: false,
+          });
+          console.log(`[AI AUTO-RESUME] Conversación ${conversation.id} reactivada (${decision.reason})`);
+        }
+      }
+
       if (conversation.botId && conversation.status === "active" && !conversation.humanTakeover) {
         const blocked = await isBlacklisted(contact.id);
         if (!blocked) {
-          // Comando de testing: "/reset" solo para telefonos autorizados o cuando ALLOW_CHAT_RESET=true
-          if (text.trim().toLowerCase() === "/reset" && canUseChatReset(phone)) {
-            const { resetBotMemory } = await import("./conversation.service");
-            await resetBotMemory(conversation.id, { clearOrder: true });
-            await sendWhatsAppMessage(phone, "Memoria del bot y pedido de prueba reiniciados. Empezamos de cero: escribi tu consulta.");
-            continue;
-          }
           const botInputText = formatInboundContentForAI(text, transcription);
           botMessageBatcher.push(conversation.id, {
             text: botInputText,
@@ -395,6 +450,43 @@ export async function processIncomingMessage(data: any, organizationId?: string)
       }
     }
   }
+}
+
+export const DEFAULT_AI_AUTO_RESUME_HOURS = 4;
+export const PROMO_AUTO_RESUME_HOURS = 2;
+
+export function shouldAutoResumeAI(params: {
+  status: string;
+  humanTakeover: boolean;
+  lastHumanActivityAt: Date | null;
+  now?: Date;
+  hasNewAdReferral?: boolean;
+  matchedPromo?: boolean;
+  inactivityHours?: number;
+}): { resume: boolean; reason?: "inactivity_timeout" | "new_promo_entry" } {
+  if (params.status === "silenced" || params.status === "closed") {
+    return { resume: false };
+  }
+  if (!params.humanTakeover && params.status !== "waiting_agent") {
+    return { resume: false };
+  }
+  const nowMs = (params.now || new Date()).getTime();
+  const inactivityHours =
+    params.inactivityHours ??
+    (Number(process.env.AI_AUTO_RESUME_HOURS) > 0
+      ? Number(process.env.AI_AUTO_RESUME_HOURS)
+      : DEFAULT_AI_AUTO_RESUME_HOURS);
+  const elapsedMs = params.lastHumanActivityAt
+    ? Math.max(0, nowMs - params.lastHumanActivityAt.getTime())
+    : Infinity;
+
+  if ((params.hasNewAdReferral || params.matchedPromo) && elapsedMs >= PROMO_AUTO_RESUME_HOURS * 60 * 60 * 1000) {
+    return { resume: true, reason: "new_promo_entry" };
+  }
+  if (elapsedMs >= inactivityHours * 60 * 60 * 1000) {
+    return { resume: true, reason: "inactivity_timeout" };
+  }
+  return { resume: false };
 }
 
 /** Permite /reset desde WhatsApp solo si esta habilitado o el telefono es de prueba. */
@@ -887,11 +979,16 @@ async function processBotFlow(conversation: any, userMessage: string) {
                 orgId: conversation.orgId || contact.orgId || undefined,
               }).catch(() => null);
             }
+            const nextEscalateVars = {
+              ...(contextVars && typeof contextVars === "object" ? contextVars : {}),
+              humanTakeoverAt: new Date().toISOString(),
+            };
             await prisma.conversation.update({
               where: { id: conversation.id },
               data: {
                 status: "waiting_agent",
                 humanTakeover: true,
+                contextVars: nextEscalateVars,
                 ...(assignedAgentId ? { assignedAgentId } : {}),
               },
             });

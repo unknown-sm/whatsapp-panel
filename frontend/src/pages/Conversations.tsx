@@ -767,95 +767,109 @@ export default function Conversations() {
                   </div>
                 </div>
 
-                {/* Botón Datos grande en móvil */}
-                <button
-                  type="button"
-                  onClick={() => setShowContactPanel(!showContactPanel)}
-                  className="md:hidden h-11 px-3.5 rounded-xl border border-border bg-[var(--bg-surface)] text-[13px] font-semibold text-ink inline-flex items-center gap-1.5 flex-shrink-0 hover:bg-[var(--bg-hover)]"
-                  title="Ver datos del cliente y reinicio"
-                >
-                  <Info size={16} />
-                  <span>Datos</span>
-                </button>
-
-                {/* Controles Desktop */}
-                <div className="hidden md:flex items-center gap-2 flex-shrink-0">
-                  <div className="relative" ref={headerTagRef}>
+                {/* Acciones rápidas derechas en Fila 1 (sin pisar el nombre del cliente) */}
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  {(selectedConv.humanTakeover || selectedConv.status === "waiting_agent") && (
                     <button
                       type="button"
-                      onClick={() => {
-                        if (!availableTags.length) {
-                          api.get("/api/tags").then(({ data }) => Array.isArray(data) && setAvailableTags(data)).catch(() => {});
-                        }
-                        setShowHeaderTags((v) => !v);
-                      }}
-                      className={`h-9 px-3 rounded-xl border border-border bg-[var(--bg-surface)] inline-flex items-center gap-1.5 text-[12.5px] font-medium hover:bg-[var(--bg-hover)] transition-colors ${
-                        selectedConv.contact.tags?.length ? "text-violet-600 dark:text-violet-300 border-violet-500/40" : "text-ink-2"
-                      }`}
-                      title="Etiquetar chat"
+                      onClick={() => updateStatus("active")}
+                      disabled={statusSaving}
+                      className="hidden md:inline-flex h-9 px-3 rounded-xl border border-violet-500/50 bg-violet-500/15 text-violet-600 dark:text-violet-300 hover:bg-violet-500/25 text-[12.5px] font-semibold items-center gap-1.5 disabled:opacity-50"
+                      title="Devolver esta conversación al Bot IA"
                     >
-                      <Tag size={14} />
-                      <span>Etiquetas</span>
-                      {(selectedConv.contact.tags?.length || 0) > 0 && (
-                        <span className="font-mono text-[11px] px-1.5 rounded-full bg-violet-500/15">
-                          {selectedConv.contact.tags?.length}
-                        </span>
-                      )}
-                    </button>
-                  </div>
-                  <select
-                    value={selectedConv.status}
-                    disabled={statusSaving}
-                    onChange={(e) => updateStatus(e.target.value)}
-                    className="h-9 text-[12.5px] font-medium px-2.5 rounded-xl border border-border bg-background text-ink disabled:opacity-50"
-                  >
-                    <option value="active">Bot activo</option>
-                    <option value="waiting_agent">Por atender</option>
-                    <option value="silenced">Silenciada</option>
-                    <option value="closed">Cerrada</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => resolveSaleOutcome("WON")}
-                    disabled={outcomeSaving}
-                    className="h-9 px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 text-[12.5px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
-                    title="Marcar venta ganada"
-                  >
-                    <Trophy size={14} />
-                    <span>Ganada</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => resolveSaleOutcome("LOST")}
-                    disabled={outcomeSaving}
-                    className="h-9 px-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 text-[12.5px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
-                    title="Marcar venta perdida o cancelada"
-                  >
-                    <XCircle size={14} />
-                    <span>Perdida</span>
-                  </button>
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      onClick={resetBot}
-                      disabled={resettingBot}
-                      className="h-9 px-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20 text-[12.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
-                      title="Reiniciar pedido de prueba y memoria del bot"
-                    >
-                      {resettingBot ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
-                      <span>Reiniciar</span>
+                      <Sparkles size={14} />
+                      <span>Devolver a la IA</span>
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => setShowContactPanel(!showContactPanel)}
-                    className="h-9 px-2.5 rounded-xl border border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink inline-flex items-center gap-1 text-[12.5px]"
+                    className="md:hidden h-11 px-3.5 rounded-xl border border-border bg-[var(--bg-surface)] text-[13px] font-semibold text-ink inline-flex items-center gap-1.5 flex-shrink-0 hover:bg-[var(--bg-hover)]"
+                    title="Ver datos del cliente y reinicio"
+                  >
+                    <Info size={16} />
+                    <span>Datos</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowContactPanel(!showContactPanel)}
+                    className="hidden md:inline-flex h-9 px-2.5 rounded-xl border border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink items-center gap-1 text-[12.5px]"
                     title="Panel de contacto"
                     aria-label="Panel de contacto"
                   >
                     <ChevronRight size={15} className={`transition-transform ${showContactPanel ? "rotate-180" : ""}`} />
                   </button>
                 </div>
+              </div>
+
+              {/* Barra Desktop de acciones (fila dedicada con wrap para que nunca se corte el nombre) */}
+              <div className="hidden md:flex flex-wrap items-center gap-2 px-4 pb-2.5">
+                <div className="relative" ref={headerTagRef}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!availableTags.length) {
+                        api.get("/api/tags").then(({ data }) => Array.isArray(data) && setAvailableTags(data)).catch(() => {});
+                      }
+                      setShowHeaderTags((v) => !v);
+                    }}
+                    className={`h-8 px-3 rounded-xl border border-border bg-[var(--bg-surface)] inline-flex items-center gap-1.5 text-[12.5px] font-medium hover:bg-[var(--bg-hover)] transition-colors ${
+                      selectedConv.contact.tags?.length ? "text-violet-600 dark:text-violet-300 border-violet-500/40" : "text-ink-2"
+                    }`}
+                    title="Etiquetar chat"
+                  >
+                    <Tag size={13} />
+                    <span>Etiquetas</span>
+                    {(selectedConv.contact.tags?.length || 0) > 0 && (
+                      <span className="font-mono text-[11px] px-1.5 rounded-full bg-violet-500/15">
+                        {selectedConv.contact.tags?.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
+                <select
+                  value={selectedConv.status}
+                  disabled={statusSaving}
+                  onChange={(e) => updateStatus(e.target.value)}
+                  className="h-8 text-[12.5px] font-medium px-2.5 rounded-xl border border-border bg-background text-ink disabled:opacity-50"
+                >
+                  <option value="active">Bot activo</option>
+                  <option value="waiting_agent">Por atender</option>
+                  <option value="silenced">Silenciada</option>
+                  <option value="closed">Cerrada</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => resolveSaleOutcome("WON")}
+                  disabled={outcomeSaving}
+                  className="h-8 px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 text-[12.5px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  title="Marcar venta ganada"
+                >
+                  <Trophy size={13} />
+                  <span>Ganada</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => resolveSaleOutcome("LOST")}
+                  disabled={outcomeSaving}
+                  className="h-8 px-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 text-[12.5px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  title="Marcar venta perdida o cancelada"
+                >
+                  <XCircle size={13} />
+                  <span>Perdida</span>
+                </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={resetBot}
+                    disabled={resettingBot}
+                    className="h-8 px-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20 text-[12.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                    title="Reiniciar pedido de prueba y memoria del bot"
+                  >
+                    {resettingBot ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
+                    <span>Reiniciar</span>
+                  </button>
+                )}
               </div>
 
               {/* Fila 2: Pedido / etiquetas / agente (hace wrap limpio sin chocar con nada) */}
@@ -887,6 +901,17 @@ export default function Conversations() {
 
               {/* Fila 3 (solo móvil): Botones grandes táctiles para vendedoras */}
               <div className="md:hidden px-3 pb-2.5 flex items-center gap-2 overflow-x-auto">
+                {(selectedConv.humanTakeover || selectedConv.status === "waiting_agent") && (
+                  <button
+                    type="button"
+                    onClick={() => updateStatus("active")}
+                    disabled={statusSaving}
+                    className="h-10 px-3.5 rounded-xl border border-violet-500/50 bg-violet-500/15 text-violet-600 dark:text-violet-300 text-[13px] font-semibold inline-flex items-center gap-1.5 flex-shrink-0 disabled:opacity-50"
+                  >
+                    <Sparkles size={15} />
+                    <span>Devolver a la IA</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => resolveSaleOutcome("WON")}

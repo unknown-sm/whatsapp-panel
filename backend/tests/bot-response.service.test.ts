@@ -296,3 +296,26 @@ test('reemplaza menciones a "humano" o "asesor humano" por "una vendedora" en la
   );
   assert.equal(res3.text, "Una vendedora te ayuda enseguida.");
 });
+
+test('reemplaza "enseguida" por el proximo horario de atencion al derivar de madrugada (05:41 AM PY)', () => {
+  const offHours = new Date("2026-12-17T08:41:00Z"); // 05:41 PY
+  const offRes = prepareBotResponse(
+    "Una vendedora te va a atender enseguida para ayudarte. [[DERIVAR_HUMANO]]",
+    "y esto que es",
+    knowledge,
+    [],
+    { now: offHours },
+  );
+  assert.equal(offRes.escalateToHuman, true);
+  assert.equal(offRes.text, "Una vendedora te va a atender hoy a partir de las 08:00 hs para ayudarte.");
+
+  const businessHours = new Date("2026-12-17T13:15:00Z"); // 10:15 PY
+  const openRes = prepareBotResponse(
+    "Una vendedora te va a atender enseguida para ayudarte. [[DERIVAR_HUMANO]]",
+    "consulta",
+    knowledge,
+    [],
+    { now: businessHours },
+  );
+  assert.equal(openRes.text, "Una vendedora te va a atender enseguida para ayudarte.");
+});

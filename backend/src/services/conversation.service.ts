@@ -133,6 +133,9 @@ export async function sendMessage(conversationId: string, content: string, direc
     data: { conversationId, direction, type: "text", content },
   });
 
+  const prevVars =
+    conv.contextVars && typeof conv.contextVars === "object" ? (conv.contextVars as Record<string, any>) : {};
+
   await prisma.conversation.update({
     where: { id: conversationId },
     data: {
@@ -140,7 +143,11 @@ export async function sendMessage(conversationId: string, content: string, direc
       // Un humano escribió: el bot deja de responder esta conversación.
       // Además, si nadie estaba asignado, el agente que escribió queda asignado.
       ...(direction === "outbound"
-        ? { humanTakeover: true, ...(agentId && !conv.assignedAgentId ? { assignedAgentId: agentId } : {}) }
+        ? {
+            humanTakeover: true,
+            contextVars: { ...prevVars, humanTakeoverAt: new Date().toISOString() },
+            ...(agentId && !conv.assignedAgentId ? { assignedAgentId: agentId } : {}),
+          }
         : {}),
     },
   });
@@ -154,10 +161,23 @@ export async function sendMessage(conversationId: string, content: string, direc
 }
 
 export async function assignAgent(conversationId: string, agentId: string) {
+  const existing = await prisma.conversation.findUnique({
+    where: { id: conversationId },
+    select: { contextVars: true },
+  });
+  const prevVars =
+    existing?.contextVars && typeof existing.contextVars === "object"
+      ? (existing.contextVars as Record<string, any>)
+      : {};
   return prisma.conversation.update({
     where: { id: conversationId },
     // Transferir a un humano frena el bot (humanTakeover) aunque el botId siga puesto
-    data: { assignedAgentId: agentId, status: "active", humanTakeover: true },
+    data: {
+      assignedAgentId: agentId,
+      status: "active",
+      humanTakeover: true,
+      contextVars: { ...prevVars, humanTakeoverAt: new Date().toISOString() },
+    },
     include: { assignedAgent: true },
   });
 }
@@ -192,7 +212,7 @@ export async function resetBotMemory(
     await prisma.contactTags.deleteMany({
       where: {
         contactId: conversation.contactId,
-        tag: { name: { in: ["Pedido confirmado", "Atender humano"] } },
+        tag: { name: { in: ["Pedido confirmado", "Atender humano", "Falta GPS", "GPS recibido"] } },
       },
     });
     await prisma.contact.update({
@@ -215,12 +235,35 @@ export async function resetBotMemory(
 }
 
 export async function updateStatus(conversationId: string, status: string) {
-  return prisma.conversation.update({
+  const existing = await prisma.conversation.findUnique({
+    where: { id: conversationId },
+    select: { contactId: true, contextVars: true },
+  });
+  const releasingTakeover = status === "active" || status === "closed";
+  let nextVars: Record<string, any> | undefined;
+  if (releasingTakeover && existing?.contextVars && typeof existing.contextVars === "object") {
+    const { humanTakeoverAt: _drop, ...rest } = existing.contextVars as Record<string, any>;
+    nextVars = rest;
+  }
+
+  const updated = await prisma.conversation.update({
     where: { id: conversationId },
     // "active" reactiva el bot: es la forma de devolverle la conversación.
     // "closed" también libera el takeover (el próximo inbound crea conversación nueva).
-    data: { status, ...(status === "active" || status === "closed" ? { humanTakeover: false } : {}) },
+    data: {
+      status,
+      ...(releasingTakeover ? { humanTakeover: false } : {}),
+      ...(nextVars ? { contextVars: nextVars } : {}),
+    },
   });
+
+  if (status === "active" && existing?.contactId) {
+    await prisma.contactTags
+      .deleteMany({ where: { contactId: existing.contactId, tag: { name: "Atender humano" } } })
+      .catch(() => {});
+  }
+
+  return updated;
 }
 
 export async function addNote(contactId: string, content: string, agentId?: string) {

@@ -154,11 +154,16 @@ export async function sendTemplate(req: Request, res: Response) {
     });
 
     const updatedAt = new Date();
+    const prevVars =
+      conversation.contextVars && typeof conversation.contextVars === "object"
+        ? (conversation.contextVars as Record<string, any>)
+        : {};
     await prisma.conversation.update({
       where: { id: conversation.id },
       data: {
         updatedAt,
         humanTakeover: true,
+        contextVars: { ...prevVars, humanTakeoverAt: updatedAt.toISOString() },
         ...(agentId && !conversation.assignedAgentId ? { assignedAgentId: agentId } : {}),
       },
     });
@@ -444,10 +449,18 @@ export async function sendMedia(req: Request, res: Response) {
       },
     });
 
+    const prevMediaVars =
+      conversation.contextVars && typeof conversation.contextVars === "object"
+        ? (conversation.contextVars as Record<string, any>)
+        : {};
     await prisma.conversation.update({
       where: { id: conversation.id },
       // Media enviada por un humano: también frena el bot
-      data: { updatedAt: new Date(), humanTakeover: true },
+      data: {
+        updatedAt: new Date(),
+        humanTakeover: true,
+        contextVars: { ...prevMediaVars, humanTakeoverAt: new Date().toISOString() },
+      },
     });
 
     getIo().to(conversation.id).emit("message:new", {

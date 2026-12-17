@@ -208,18 +208,15 @@ export async function checkFollowUps() {
         addScoreByCondition(conv.orgId || "", conv.contactId, "MESSAGE_SENT", "Follow-up enviado").catch(() => {});
       }
 
-      // Reprogramar o terminar: si fue el último intento o se saltó por ventana
-      // cerrada sin template, la conversación pasa a waiting_agent.
+      // Reprogramar o terminar: al agotarse los intentos (o saltar por ventana cerrada),
+      // solo detenemos la agenda sin mover leads fríos a `waiting_agent` para no ensuciar la cola humana.
       const exhausted = attemptCount + 1 >= rule.maxAttempts || status === "skipped_window_closed";
       await prisma.conversation.update({
         where: { id: conv.id },
         data: exhausted
-          ? { status: "waiting_agent", nextFollowUpDueAt: null }
+          ? { nextFollowUpDueAt: null }
           : { nextFollowUpDueAt: new Date(Date.now() + rule.delayHours * 60 * 60 * 1000) },
       });
-      if (exhausted) {
-        getIo().emit("conversation:updated", { id: conv.id, status: "waiting_agent" });
-      }
     } catch (err) {
       console.error(`Follow-up error en conversación ${conv.id}:`, err);
     }

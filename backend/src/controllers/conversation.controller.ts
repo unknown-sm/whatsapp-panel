@@ -183,16 +183,28 @@ export async function sendTemplate(req: Request, res: Response) {
 }
 
 // Reinicia la memoria del bot (testing): flujo al paso 0, takeover liberado,
-// y la IA solo ve mensajes posteriores al reset.
+// y la IA solo ve mensajes posteriores al reset. Por defecto también limpia el
+// pedido abierto, ubicación de prueba y etiquetas automáticas para re-testear.
 export async function resetBot(req: Request, res: Response) {
   try {
     const orgId = requireOrgId(req, res);
     if (!orgId) return;
     const owned = await convService.getOwnedConversation(req.params.id, orgId);
     if (!owned) return res.status(404).json({ error: "Conversacion no encontrada" });
-    const conv = await convService.resetBotMemory(req.params.id);
-    getIo().emit("conversation:updated", { id: conv.id, status: conv.status, botReset: true });
-    res.json({ conversation: conv });
+    const clearOrder = req.body?.clearOrder !== false;
+    const { conversation: conv, deletedOpenDeals } = await convService.resetBotMemory(req.params.id, {
+      clearOrder,
+    });
+    getIo().emit("conversation:updated", {
+      id: conv.id,
+      status: conv.status,
+      humanTakeover: false,
+      botReset: true,
+    });
+    if (deletedOpenDeals > 0) {
+      getIo().emit("deal:updated", { contactId: conv.contactId });
+    }
+    res.json({ conversation: conv, deletedOpenDeals });
   } catch {
     res.status(500).json({ error: "Error al reiniciar el bot" });
   }

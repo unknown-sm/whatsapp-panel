@@ -394,7 +394,7 @@ export default function AppLayout() {
             <button
               type="button"
               onClick={openTelegramModal}
-              className={`h-9 px-2.5 rounded-xl border flex items-center gap-1.5 text-xs font-medium transition-colors relative ${
+              className={`h-10 px-3 rounded-xl border flex items-center gap-1.5 text-xs font-medium transition-colors relative ${
                 tgStatus?.subscribed
                   ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                   : "border-violet-500/40 bg-violet-500/10 text-violet-600 dark:text-violet-300"
@@ -414,7 +414,7 @@ export default function AppLayout() {
             <button
               type="button"
               onClick={openChat}
-              className="w-9 h-9 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center justify-center text-ink-2 hover:bg-[var(--bg-hover)] relative"
+              className="w-10 h-10 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center justify-center text-ink-2 hover:bg-[var(--bg-hover)] relative"
               aria-label="Chat interno"
             >
               <MessageCircle className="h-4 w-4" />
@@ -462,7 +462,7 @@ export default function AppLayout() {
             <button
               type="button"
               onClick={logout}
-              className="w-9 h-9 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center justify-center text-ink-2 hover:text-[var(--danger-text)]"
+              className="w-10 h-10 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center justify-center text-ink-2 hover:text-[var(--danger-text)]"
               title={t("sidebar.logout")}
             >
               <LogOut className="h-4 w-4" />
@@ -471,14 +471,14 @@ export default function AppLayout() {
         </div>
 
         {/* Horizontal scrollable nav bar */}
-        <nav className="flex items-center gap-1.5 px-3 pb-2.5 overflow-x-auto">
+        <nav className="flex items-center gap-2 px-3 pb-2.5 overflow-x-auto">
           {navItems.map((item) => {
             const isActive = isNavItemActive(item.to);
             return (
               <Link
                 key={item.to}
                 to={item.to}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-colors flex-shrink-0 ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[13px] font-medium whitespace-nowrap transition-colors flex-shrink-0 ${
                   isActive
                     ? "bg-[var(--accent-soft)] text-[var(--accent-text)]"
                     : "text-ink-2 hover:bg-[var(--bg-hover)] hover:text-ink"

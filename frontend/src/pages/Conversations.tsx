@@ -2,12 +2,13 @@ import { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import api from "../services/api";
 import { io } from "socket.io-client";
+import { useAuthStore } from "../store/authStore";
 import {
   Search, Send, Users, Download, MessageSquare, Sparkles, Trash2,
   Check, CheckCheck, X, Clock, ChevronRight,
   AlertCircle, AlertTriangle, UserCheck, ArrowRight, ArrowLeft, Hash, Plus, Loader2,
   FileText, Mic, Bot, Pause, Play,
-  Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag,
+  Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info,
 } from "lucide-react";
 import { Avatar } from "../components/ui/Avatar";
 import { Badge } from "../components/ui/Badge";
@@ -117,8 +118,8 @@ const statusColors: Record<string, string> = {
 };
 
 const statusLabels: Record<string, string> = {
-  active: "Activa",
-  waiting_agent: "Esperando agente",
+  active: "Bot activo",
+  waiting_agent: "Por atender",
   silenced: "Silenciada",
   closed: "Cerrada",
 };
@@ -167,6 +168,8 @@ function googleMapsUrl(latitude?: number | null, longitude?: number | null) {
 }
 
 export default function Conversations() {
+  const { user } = useAuthStore();
+  const isAdmin = user?.role === "ADMIN";
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(false);
   const [contacts, setContacts] = useState<Contact[]>([]);
@@ -191,6 +194,7 @@ export default function Conversations() {
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [statusSaving, setStatusSaving] = useState(false);
+  const [resettingBot, setResettingBot] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [latestDeal, setLatestDeal] = useState<ConversationDeal | null>(null);
   const [outcomeSaving, setOutcomeSaving] = useState(false);
@@ -403,13 +407,30 @@ export default function Conversations() {
   }
 
   async function resetBot() {
-    if (!selectedConv) return;
+    if (!selectedConv || resettingBot) return;
+    const confirmed = window.confirm(
+      "¿Reiniciar este chat y su pedido abierto para volver a probar el bot desde cero?\n\n" +
+        "• El bot olvidará los mensajes anteriores y volverá a responder\n" +
+        "• Se quitan las etiquetas 'Atender humano' y 'Pedido confirmado'\n" +
+        "• Se borra el pedido abierto y la ubicación GPS de prueba\n" +
+        "(Los mensajes anteriores siguen visibles en el historial)",
+    );
+    if (!confirmed) return;
+
+    setResettingBot(true);
     setActionError(null);
+    setOutcomeNotice(null);
     try {
-      await api.post(`/api/conversations/${selectedConv.id}/reset-bot`);
+      await api.post(`/api/conversations/${selectedConv.id}/reset-bot`, { clearOrder: true });
+      setLatestDeal(null);
       await Promise.all([fetchData(), refreshConversation(selectedConv.id)]);
+      setOutcomeNotice(
+        "Prueba reiniciada: el bot volvió al inicio y se limpió el pedido abierto. Ya podés volver a escribir desde WhatsApp.",
+      );
     } catch (error: any) {
       setActionError(apiError(error, "No se pudo reiniciar la memoria del bot."));
+    } finally {
+      setResettingBot(false);
     }
   }
 
@@ -542,7 +563,7 @@ export default function Conversations() {
           <div className="flex gap-1.5 overflow-x-auto pb-0.5">
             {["", "active", "waiting_agent", "silenced"].map((s) => (
               <button key={s} onClick={() => setStatusFilter(s)}
-                className={`text-[11px] px-2.5 py-1 rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${statusFilter === s ? "bg-brand-soft text-brand-text font-medium" : "text-ink-2 hover:bg-atlas-hover"}`}>
+                className={`text-[12.5px] sm:text-[11.5px] px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-xl sm:rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${statusFilter === s ? "bg-brand-soft text-brand-text font-semibold" : "text-ink-2 hover:bg-atlas-hover"}`}>
                 <span>{s === "waiting_agent" ? "Por atender" : s ? statusLabels[s] : "Todos"}</span>
                 {s === "waiting_agent" && waitingCount > 0 && (
                   <span className="rounded-full bg-rose-500 px-1.5 text-[10px] font-semibold text-white leading-4">
@@ -553,12 +574,12 @@ export default function Conversations() {
             ))}
           </div>
           {availableTags.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pt-1.5 mt-1.5 border-t border-border/60">
-              <Tag size={11} className="text-ink-3 flex-shrink-0" />
+            <div className="flex items-center gap-1.5 overflow-x-auto pt-2 mt-2 border-t border-border/60">
+              <Tag size={12} className="text-ink-3 flex-shrink-0" />
               <button
                 type="button"
                 onClick={() => setTagFilter("")}
-                className={`text-[10.5px] px-2 py-0.5 rounded-full whitespace-nowrap transition-colors ${
+                className={`text-[12px] sm:text-[11px] px-2.5 py-1 sm:py-0.5 rounded-full whitespace-nowrap transition-colors ${
                   !tagFilter ? "bg-violet-600 text-white font-medium" : "text-ink-2 hover:bg-atlas-hover border border-border"
                 }`}
               >
@@ -576,7 +597,7 @@ export default function Conversations() {
                       key={tag.id}
                       type="button"
                       onClick={() => setTagFilter(active ? "" : tag.id)}
-                      className={`text-[10.5px] px-2 py-0.5 rounded-full whitespace-nowrap inline-flex items-center gap-1 transition-colors border ${
+                      className={`text-[12px] sm:text-[11px] px-2.5 py-1 sm:py-0.5 rounded-full whitespace-nowrap inline-flex items-center gap-1 transition-colors border ${
                         active ? "font-semibold" : "text-ink-2 hover:bg-atlas-hover border-border"
                       }`}
                       style={active ? { backgroundColor: tag.color + "22", borderColor: tag.color, color: tag.color } : undefined}
@@ -676,84 +697,257 @@ export default function Conversations() {
           />
         ) : selectedConv ? (
           <>
-            <div className="px-4 py-3 border-b border-border flex items-center justify-between flex-shrink-0 bg-background">
-              <div className="flex items-center gap-3 min-w-0">
-                <button
-                  onClick={() => {
-                    selectedConvRef.current = null;
-                    setSelectedConv(null);
-                    setSelectedContact(null);
-                    if (searchParams.has("chat")) {
-                      const next = new URLSearchParams(searchParams);
-                      next.delete("chat");
-                      setSearchParams(next, { replace: true });
-                    }
-                  }}
-                  className="md:hidden btn-icon !w-8 !h-8 flex-shrink-0"
-                  title="Volver"
-                >
-                  <ArrowLeft size={16} />
-                </button>
-                <Avatar id={selectedConv.contact.id} name={selectedConv.contact.name || selectedConv.contact.phone} size="md" />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <p className="text-[14px] font-[650] text-ink tracking-tight">{selectedConv.contact.name || selectedConv.contact.phone}</p>
-                    {getWindowState(selectedConv).open && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-success" title="Ventana de atención abierta" />
-                    )}
-                    {selectedConv.assignedAgent && (
-                      <Badge variant="default"><UserCheck size={10} className="mr-1" />{selectedConv.assignedAgent.name}</Badge>
-                    )}
-                    {latestDeal && (
-                      <Badge variant={latestDeal.status === "WON" ? "success" : latestDeal.status === "LOST" ? "danger" : "brand"}>
-                        {latestDeal.status === "WON" ? "Ganada" : latestDeal.status === "LOST" ? "Perdida" : "Pedido"}
-                        {latestDeal.value ? ` · Gs. ${Math.round(latestDeal.value).toLocaleString("es-PY")}` : ""}
-                      </Badge>
-                    )}
-                  </div>
-                  <p className="text-[11.5px] text-ink-3">{selectedConv.contact.phone}</p>
-                  {selectedConv.contact.tags && selectedConv.contact.tags.length > 0 && (
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {selectedConv.contact.tags.map((ct) => (
-                        <span
-                          key={ct.tag.id}
-                          className="text-[10px] px-1.5 py-0.5 rounded-full font-medium"
-                          style={{ backgroundColor: ct.tag.color + "22", color: ct.tag.color }}
-                        >
-                          {ct.tag.name}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <div className="relative" ref={headerTagRef}>
+            <div className="border-b border-border flex-shrink-0 bg-background">
+              {/* Fila 1: Volver + Avatar + Nombre + Botones Desktop / Datos Móvil */}
+              <div className="px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
                   <button
                     type="button"
                     onClick={() => {
-                      if (!availableTags.length) {
-                        api.get("/api/tags").then(({ data }) => Array.isArray(data) && setAvailableTags(data)).catch(() => {});
+                      selectedConvRef.current = null;
+                      setSelectedConv(null);
+                      setSelectedContact(null);
+                      if (searchParams.has("chat")) {
+                        const next = new URLSearchParams(searchParams);
+                        next.delete("chat");
+                        setSearchParams(next, { replace: true });
                       }
-                      setShowHeaderTags((v) => !v);
                     }}
-                    className={`btn-icon !h-8 !px-2 !w-auto inline-flex items-center gap-1 text-[11.5px] ${
-                      selectedConv.contact.tags?.length ? "text-violet-600 dark:text-violet-400 border-violet-500/40" : ""
-                    }`}
-                    title="Etiquetar en 1 toque"
+                    className="md:hidden w-11 h-11 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center justify-center flex-shrink-0 text-ink hover:bg-[var(--bg-hover)]"
+                    title="Volver a la lista"
+                    aria-label="Volver a la lista"
                   >
-                    <Tag size={13} />
-                    {(selectedConv.contact.tags?.length || 0) > 0 && (
-                      <span className="font-mono text-[10.5px]">{selectedConv.contact.tags?.length}</span>
-                    )}
+                    <ArrowLeft size={20} />
                   </button>
-                  {showHeaderTags && (
-                    <div className="absolute right-0 top-full mt-1.5 w-52 rounded-xl border border-border bg-[var(--bg-surface)] shadow-lg z-40 p-1.5 space-y-0.5">
-                      <p className="px-2 py-1 text-[10.5px] font-semibold text-ink-3 uppercase tracking-wider">Etiquetar chat</p>
-                      {availableTags.length === 0 ? (
-                        <p className="px-2 py-2 text-xs text-ink-3">Sin etiquetas creadas</p>
-                      ) : (
-                        availableTags.map((tag) => {
+                  <Avatar id={selectedConv.contact.id} name={selectedConv.contact.name || selectedConv.contact.phone} size="md" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <p className="text-[15px] font-[650] text-ink tracking-tight truncate">
+                        {selectedConv.contact.name || selectedConv.contact.phone}
+                      </p>
+                      {getWindowState(selectedConv).open && (
+                        <span className="w-2 h-2 rounded-full bg-success flex-shrink-0" title="Ventana de atención abierta" />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <p className="text-[12px] text-ink-3 truncate">{selectedConv.contact.phone}</p>
+                      {selectedConv.assignedAgent && (
+                        <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-ink-3 truncate">
+                          · <UserCheck size={11} /> {selectedConv.assignedAgent.name}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Botón Datos grande en móvil */}
+                <button
+                  type="button"
+                  onClick={() => setShowContactPanel(!showContactPanel)}
+                  className="md:hidden h-11 px-3.5 rounded-xl border border-border bg-[var(--bg-surface)] text-[13px] font-semibold text-ink inline-flex items-center gap-1.5 flex-shrink-0 hover:bg-[var(--bg-hover)]"
+                  title="Ver datos del cliente y reinicio"
+                >
+                  <Info size={16} />
+                  <span>Datos</span>
+                </button>
+
+                {/* Controles Desktop */}
+                <div className="hidden md:flex items-center gap-2 flex-shrink-0">
+                  <div className="relative" ref={headerTagRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!availableTags.length) {
+                          api.get("/api/tags").then(({ data }) => Array.isArray(data) && setAvailableTags(data)).catch(() => {});
+                        }
+                        setShowHeaderTags((v) => !v);
+                      }}
+                      className={`h-9 px-3 rounded-xl border border-border bg-[var(--bg-surface)] inline-flex items-center gap-1.5 text-[12.5px] font-medium hover:bg-[var(--bg-hover)] transition-colors ${
+                        selectedConv.contact.tags?.length ? "text-violet-600 dark:text-violet-300 border-violet-500/40" : "text-ink-2"
+                      }`}
+                      title="Etiquetar chat"
+                    >
+                      <Tag size={14} />
+                      <span>Etiquetas</span>
+                      {(selectedConv.contact.tags?.length || 0) > 0 && (
+                        <span className="font-mono text-[11px] px-1.5 rounded-full bg-violet-500/15">
+                          {selectedConv.contact.tags?.length}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+                  <select
+                    value={selectedConv.status}
+                    disabled={statusSaving}
+                    onChange={(e) => updateStatus(e.target.value)}
+                    className="h-9 text-[12.5px] font-medium px-2.5 rounded-xl border border-border bg-background text-ink disabled:opacity-50"
+                  >
+                    <option value="active">Bot activo</option>
+                    <option value="waiting_agent">Por atender</option>
+                    <option value="silenced">Silenciada</option>
+                    <option value="closed">Cerrada</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => resolveSaleOutcome("WON")}
+                    disabled={outcomeSaving}
+                    className="h-9 px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/20 text-[12.5px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                    title="Marcar venta ganada"
+                  >
+                    <Trophy size={14} />
+                    <span>Ganada</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => resolveSaleOutcome("LOST")}
+                    disabled={outcomeSaving}
+                    className="h-9 px-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 text-[12.5px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                    title="Marcar venta perdida o cancelada"
+                  >
+                    <XCircle size={14} />
+                    <span>Perdida</span>
+                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={resetBot}
+                      disabled={resettingBot}
+                      className="h-9 px-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300 hover:bg-amber-500/20 text-[12.5px] font-medium inline-flex items-center gap-1.5 disabled:opacity-50"
+                      title="Reiniciar pedido de prueba y memoria del bot"
+                    >
+                      {resettingBot ? <Loader2 size={14} className="animate-spin" /> : <RotateCcw size={14} />}
+                      <span>Reiniciar</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowContactPanel(!showContactPanel)}
+                    className="h-9 px-2.5 rounded-xl border border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink inline-flex items-center gap-1 text-[12.5px]"
+                    title="Panel de contacto"
+                    aria-label="Panel de contacto"
+                  >
+                    <ChevronRight size={15} className={`transition-transform ${showContactPanel ? "rotate-180" : ""}`} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Fila 2: Pedido / etiquetas / agente (hace wrap limpio sin chocar con nada) */}
+              {(latestDeal || (selectedConv.contact.tags?.length || 0) > 0 || selectedConv.assignedAgent) && (
+                <div className="px-3 sm:px-4 pb-2 flex flex-wrap items-center gap-1.5">
+                  {latestDeal && (
+                    <Badge variant={latestDeal.status === "WON" ? "success" : latestDeal.status === "LOST" ? "danger" : "brand"}>
+                      {latestDeal.status === "WON" ? "Ganada" : latestDeal.status === "LOST" ? "Perdida" : "Pedido"}
+                      {latestDeal.value ? ` · Gs. ${Math.round(latestDeal.value).toLocaleString("es-PY")}` : ""}
+                    </Badge>
+                  )}
+                  {selectedConv.assignedAgent && (
+                    <Badge variant="default" className="sm:hidden">
+                      <UserCheck size={10} className="mr-1" />
+                      {selectedConv.assignedAgent.name}
+                    </Badge>
+                  )}
+                  {selectedConv.contact.tags?.map((ct) => (
+                    <span
+                      key={ct.tag.id}
+                      className="text-[11px] px-2 py-0.5 rounded-full font-medium"
+                      style={{ backgroundColor: ct.tag.color + "22", color: ct.tag.color }}
+                    >
+                      {ct.tag.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Fila 3 (solo móvil): Botones grandes táctiles para vendedoras */}
+              <div className="md:hidden px-3 pb-2.5 flex items-center gap-2 overflow-x-auto">
+                <button
+                  type="button"
+                  onClick={() => resolveSaleOutcome("WON")}
+                  disabled={outcomeSaving}
+                  className="h-10 px-3.5 rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 text-[13px] font-semibold inline-flex items-center gap-1.5 flex-shrink-0 disabled:opacity-50"
+                >
+                  <Trophy size={15} />
+                  <span>Ganada</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => resolveSaleOutcome("LOST")}
+                  disabled={outcomeSaving}
+                  className="h-10 px-3.5 rounded-xl border border-rose-500/40 bg-rose-500/15 text-rose-600 dark:text-rose-300 text-[13px] font-semibold inline-flex items-center gap-1.5 flex-shrink-0 disabled:opacity-50"
+                >
+                  <XCircle size={15} />
+                  <span>Perdida</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!availableTags.length) {
+                      api.get("/api/tags").then(({ data }) => Array.isArray(data) && setAvailableTags(data)).catch(() => {});
+                    }
+                    setShowHeaderTags((v) => !v);
+                  }}
+                  className={`h-10 px-3.5 rounded-xl border bg-[var(--bg-surface)] text-[13px] font-medium inline-flex items-center gap-1.5 flex-shrink-0 ${
+                    selectedConv.contact.tags?.length ? "border-violet-500/50 text-violet-600 dark:text-violet-300" : "border-border text-ink"
+                  }`}
+                >
+                  <Tag size={15} />
+                  <span>Etiquetas</span>
+                  {(selectedConv.contact.tags?.length || 0) > 0 && (
+                    <span className="font-mono text-[11px] px-1.5 rounded-full bg-violet-500/15">
+                      {selectedConv.contact.tags?.length}
+                    </span>
+                  )}
+                </button>
+                <select
+                  value={selectedConv.status}
+                  disabled={statusSaving}
+                  onChange={(e) => updateStatus(e.target.value)}
+                  className="h-10 px-3 rounded-xl text-[13px] font-medium border border-border bg-background text-ink flex-shrink-0 disabled:opacity-50"
+                >
+                  <option value="active">Bot activo</option>
+                  <option value="waiting_agent">Por atender</option>
+                  <option value="silenced">Silenciada</option>
+                  <option value="closed">Cerrada</option>
+                </select>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={resetBot}
+                    disabled={resettingBot}
+                    className="h-10 px-3.5 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300 text-[13px] font-medium inline-flex items-center gap-1.5 flex-shrink-0 disabled:opacity-50"
+                  >
+                    {resettingBot ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
+                    <span>Reiniciar</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Selector de etiquetas grande y fácil de tocar (funciona en móvil y desktop) */}
+              {showHeaderTags && (
+                <div
+                  className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-4"
+                  onClick={() => setShowHeaderTags(false)}
+                >
+                  <div
+                    className="w-full max-w-sm rounded-2xl border border-border bg-[var(--bg-surface)] shadow-xl p-4 space-y-2"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-semibold text-ink">Etiquetar chat</p>
+                      <button
+                        type="button"
+                        onClick={() => setShowHeaderTags(false)}
+                        className="w-9 h-9 rounded-xl border border-border flex items-center justify-center text-ink-2"
+                        aria-label="Cerrar etiquetas"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                    {availableTags.length === 0 ? (
+                      <p className="py-4 text-center text-xs text-ink-3">Sin etiquetas creadas</p>
+                    ) : (
+                      <div className="space-y-1.5 max-h-72 overflow-y-auto">
+                        {availableTags.map((tag) => {
                           const assigned = selectedConv.contact.tags?.some((ct) => ct.tag.id === tag.id);
                           return (
                             <button
@@ -761,49 +955,25 @@ export default function Conversations() {
                               type="button"
                               disabled={togglingTagId === tag.id}
                               onClick={() => toggleHeaderTag(tag.id)}
-                              className="w-full text-left px-2 py-1.5 rounded-lg text-xs flex items-center justify-between hover:bg-[var(--bg-hover)] text-ink disabled:opacity-50"
+                              className={`w-full text-left px-3.5 py-3 rounded-xl border text-[14px] flex items-center justify-between transition-colors disabled:opacity-50 ${
+                                assigned
+                                  ? "border-violet-500/50 bg-violet-500/10 font-semibold text-ink"
+                                  : "border-border hover:bg-[var(--bg-hover)] text-ink"
+                              }`}
                             >
-                              <span className="inline-flex items-center gap-2 truncate">
-                                <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: tag.color }} />
+                              <span className="inline-flex items-center gap-2.5 truncate">
+                                <span className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: tag.color }} />
                                 <span className="truncate">{tag.name}</span>
                               </span>
-                              {assigned && <Check size={13} className="text-emerald-500 flex-shrink-0" />}
+                              {assigned && <Check size={17} className="text-emerald-500 flex-shrink-0" />}
                             </button>
                           );
-                        })
-                      )}
-                    </div>
-                  )}
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <select value={selectedConv.status} disabled={statusSaving} onChange={(e) => updateStatus(e.target.value)} className="text-[12px] py-1 px-2 rounded-md border border-border bg-background text-ink disabled:opacity-50">
-                  <option value="active">Activa</option>
-                  <option value="waiting_agent">Esperando agente</option>
-                  <option value="silenced">Silenciada</option>
-                  <option value="closed">Cerrada</option>
-                </select>
-                <button
-                  onClick={() => resolveSaleOutcome("WON")}
-                  disabled={outcomeSaving}
-                  className="btn-icon !w-8 !h-8 text-success hover:bg-[var(--success-muted)] disabled:opacity-50"
-                  title="Venta ganada (actualiza Pipeline, Test A/B y envía Purchase a Meta)"
-                >
-                  <Trophy size={14} />
-                </button>
-                <button
-                  onClick={() => resolveSaleOutcome("LOST")}
-                  disabled={outcomeSaving}
-                  className="btn-icon !w-8 !h-8 text-danger hover:bg-[var(--danger-muted)] disabled:opacity-50"
-                  title="Venta perdida / cancelada (actualiza Pipeline y envía OrderCanceled a Meta)"
-                >
-                  <XCircle size={14} />
-                </button>
-                <button onClick={resetBot} className="btn-icon !w-8 !h-8" title="Reiniciar memoria del bot (para pruebas)">
-                  <RotateCcw size={14} />
-                </button>
-                <button onClick={() => setShowContactPanel(!showContactPanel)} className="btn-icon !w-8 !h-8 flex" title="Panel de contacto" aria-label="Panel de contacto">
-                  <ChevronRight size={14} className={`transition-transform ${showContactPanel ? "rotate-180" : ""}`} />
-                </button>
-              </div>
+              )}
             </div>
 
             {actionError && (
@@ -852,40 +1022,76 @@ export default function Conversations() {
               <div ref={messagesEndRef} />
             </div>
 
-            {/* ── AI Suggestions panel (on demand) ──────────── */}
-            <div className="px-4 py-3 border-t border-border bg-atlas-subtle">
-              <div className="flex items-center justify-between mb-2">
-                <div className="flex items-center gap-1.5">
-                  <Sparkles size={12} className="text-brand-text" />
-                  <span className="section-label">Respuestas sugeridas</span>
-                </div>
-                <button
-                  onClick={fetchSuggestions}
-                  disabled={loadingSuggestions}
-                  className="text-[11px] px-2.5 py-1 rounded-md border border-border bg-background hover:border-brand hover:text-brand-text transition-colors disabled:opacity-50"
-                >
-                  {loadingSuggestions ? "Generando..." : suggestions.length > 0 ? "Regenerar" : "Sugerir respuestas"}
-                </button>
-              </div>
+            {/* ── AI Suggestions panel (compacto cuando está colapsado) ──────────── */}
+            <div className="px-3 sm:px-4 py-2 border-t border-border bg-atlas-subtle">
               {loadingSuggestions ? (
-                <div className="flex gap-2">
-                  {[0, 1, 2].map((i) => <div key={i} className="skeleton h-16 flex-1" />)}
+                <div className="space-y-2 py-1">
+                  <div className="flex items-center justify-between">
+                    <span className="section-label flex items-center gap-1.5">
+                      <Sparkles size={12} className="text-brand-text" /> Generando ideas con IA...
+                    </span>
+                  </div>
+                  <div className="flex gap-2">
+                    {[0, 1, 2].map((i) => <div key={i} className="skeleton h-14 flex-1" />)}
+                  </div>
                 </div>
               ) : suggestions.length > 0 ? (
-                <div className="grid grid-cols-3 gap-2">
-                  {suggestions.map((s) => (
-                    <button key={s.id} onClick={() => sendMessage(s.text)}
-                      className="text-left p-2.5 rounded-md border border-border bg-background hover:border-brand hover:bg-brand-tint transition-all group">
-                      <p className="text-[12px] text-ink leading-relaxed line-clamp-3">{s.text}</p>
-                      <div className="flex items-center justify-between mt-1.5">
-                        <span className="text-[10px] text-ink-3 uppercase tracking-wide">{s.tone}</span>
-                        <ArrowRight size={11} className="text-ink-3 group-hover:text-brand-text transition-colors" />
-                      </div>
-                    </button>
-                  ))}
+                <div className="space-y-2 py-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Sparkles size={12} className="text-brand-text" />
+                      <span className="section-label">Tocá una respuesta para enviarla</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={fetchSuggestions}
+                        className="h-8 px-2.5 rounded-lg border border-border bg-background text-[12px] font-medium text-ink hover:border-brand"
+                      >
+                        Otras ideas
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSuggestions([])}
+                        className="w-8 h-8 rounded-lg border border-border bg-background flex items-center justify-center text-ink-3 hover:text-ink"
+                        aria-label="Cerrar sugerencias"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {suggestions.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => sendMessage(s.text)}
+                        className="text-left p-2.5 rounded-xl border border-border bg-background hover:border-brand hover:bg-brand-tint transition-all group"
+                      >
+                        <p className="text-[12.5px] text-ink leading-relaxed line-clamp-3">{s.text}</p>
+                        <div className="flex items-center justify-between mt-1.5">
+                          <span className="text-[10.5px] text-ink-3 uppercase tracking-wide">{s.tone}</span>
+                          <ArrowRight size={12} className="text-ink-3 group-hover:text-brand-text transition-colors" />
+                        </div>
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : (
-                <p className="text-[11px] text-ink-3">Tocá "Sugerir respuestas" para generar 3 opciones con IA (usa tokens).</p>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12px] text-ink-3 flex items-center gap-1.5">
+                    <Sparkles size={13} className="text-brand-text" />
+                    ¿No sabés qué responder?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={fetchSuggestions}
+                    className="h-9 px-3.5 rounded-xl border border-border bg-background text-[12.5px] font-medium text-ink hover:border-brand hover:text-brand-text inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <Sparkles size={13} className="text-brand-text" />
+                    Sugerir respuesta
+                  </button>
+                </div>
               )}
             </div>
 
@@ -942,8 +1148,10 @@ export default function Conversations() {
             customValues={selectedConv ? contactCustomValues : []}
             messages={messages}
             statusSaving={statusSaving}
+            resettingBot={resettingBot}
             actionError={actionError}
             onStatusChange={updateStatus}
+            onResetBot={resetBot}
             onConversationRefresh={handleContextChanged}
             onNoteAdded={handleNoteAdded}
             onClose={() => setShowContactPanel(false)}
@@ -989,14 +1197,16 @@ function ContactEmptyState({ contact, customValues, onClose }: { contact: Contac
   );
 }
 
-function ContactPanel({ conversation, contact, customValues, messages, statusSaving, actionError, onStatusChange, onConversationRefresh, onNoteAdded, onClose, onTagsChanged }: {
+function ContactPanel({ conversation, contact, customValues, messages, statusSaving, resettingBot, actionError, onStatusChange, onResetBot, onConversationRefresh, onNoteAdded, onClose, onTagsChanged }: {
   conversation: Conversation | null;
   contact: ConversationContact | undefined;
   customValues: any[];
   messages: any[];
   statusSaving: boolean;
+  resettingBot: boolean;
   actionError: string | null;
   onStatusChange: (status: string) => Promise<void>;
+  onResetBot: () => Promise<void>;
   onConversationRefresh: () => Promise<void>;
   onNoteAdded: (note: ContactNote) => void;
   onClose: () => void;
@@ -1168,6 +1378,24 @@ function ContactPanel({ conversation, contact, customValues, messages, statusSav
               ))}
             </div>
           </div>
+        )}
+
+        {conversation && (
+          <section className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
+            <h4 className="text-[12.5px] font-semibold text-ink">Pruebas y reinicio</h4>
+            <p className="text-[11.5px] text-ink-2 leading-relaxed">
+              Reinicia la memoria del bot, limpia el pedido abierto, la ubicación de prueba y las etiquetas automáticas para volver a probar desde cero.
+            </p>
+            <button
+              type="button"
+              onClick={onResetBot}
+              disabled={resettingBot}
+              className="w-full h-11 px-3 rounded-xl border border-amber-500/50 bg-[var(--bg-surface)] text-amber-700 dark:text-amber-300 hover:bg-amber-500/15 text-[13px] font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {resettingBot ? <Loader2 size={16} className="animate-spin" /> : <RotateCcw size={16} />}
+              Reiniciar pedido y bot (pruebas)
+            </button>
+          </section>
         )}
       </div>
     </>
@@ -1833,12 +2061,13 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
             className="hidden"
           />
           <button
+            type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={uploading}
-            className="btn-icon !w-10 !h-10 flex-shrink-0 disabled:opacity-50"
+            className="btn-icon !w-11 !h-11 rounded-xl flex-shrink-0 disabled:opacity-50"
             title="Adjuntar foto, video, audio o documento"
           >
-            <Paperclip size={18} />
+            <Paperclip size={20} />
           </button>
           <Textarea
             value={newMessage}
@@ -1850,16 +2079,16 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
               }
             }}
             rows={1}
-            className="min-h-[40px] max-h-32"
+            className="min-h-[44px] max-h-32 text-[15px] sm:text-[13.5px]"
             placeholder={pendingFile ? "Agregar texto (opcional)..." : "Escribe un mensaje o graba un audio..."}
           />
           {pendingFile ? (
-            <Button onClick={sendFile} disabled={uploading} size="icon" className="h-10 w-10">
-              {uploading ? <Loader2 className="animate-spin" size={16} /> : <Send size={16} />}
+            <Button onClick={sendFile} disabled={uploading} size="icon" className="h-11 w-11 rounded-xl flex-shrink-0">
+              {uploading ? <Loader2 className="animate-spin" size={20} /> : <Send size={20} />}
             </Button>
           ) : newMessage.trim() ? (
-            <Button onClick={() => sendMessage()} size="icon" className="h-10 w-10">
-              <Send size={16} />
+            <Button onClick={() => sendMessage()} size="icon" className="h-11 w-11 rounded-xl flex-shrink-0">
+              <Send size={20} />
             </Button>
           ) : (
             <Button
@@ -1867,10 +2096,10 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
               onClick={startRecording}
               disabled={uploading}
               size="icon"
-              className="h-10 w-10"
+              className="h-11 w-11 rounded-xl flex-shrink-0"
               title="Grabar nota de voz"
             >
-              {uploading ? <Loader2 className="animate-spin" size={16} /> : <Mic size={17} />}
+              {uploading ? <Loader2 className="animate-spin" size={20} /> : <Mic size={20} />}
             </Button>
           )}
         </div>

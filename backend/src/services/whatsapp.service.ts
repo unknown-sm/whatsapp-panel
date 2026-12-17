@@ -337,8 +337,8 @@ export async function processIncomingMessage(data: any, organizationId?: string)
           // Comando de testing: "/reset" solo para telefonos autorizados o cuando ALLOW_CHAT_RESET=true
           if (text.trim().toLowerCase() === "/reset" && canUseChatReset(phone)) {
             const { resetBotMemory } = await import("./conversation.service");
-            await resetBotMemory(conversation.id);
-            await sendWhatsAppMessage(phone, "Memoria del bot reiniciada. Empezamos de cero: escribi tu consulta.");
+            await resetBotMemory(conversation.id, { clearOrder: true });
+            await sendWhatsAppMessage(phone, "Memoria del bot y pedido de prueba reiniciados. Empezamos de cero: escribi tu consulta.");
             continue;
           }
           const botInputText = formatInboundContentForAI(text, transcription);

@@ -166,18 +166,52 @@ export async function assignAgent(conversationId: string, agentId: string) {
  * Reinicia la memoria del bot para pruebas: el flujo vuelve al paso 0, se
  * libera el control humano y la IA solo "ve" los mensajes posteriores al reset
  * (memoryResetAt). Los mensajes NO se borran del historial visible del CRM.
+ * Cuando `clearOrder` es true, limpia además las etiquetas automáticas, la
+ * ubicación GPS de prueba y cualquier pedido abierto (OPEN) para poder
+ * probar el flujo completo de venta desde cero.
  */
-export async function resetBotMemory(conversationId: string) {
-  return prisma.conversation.update({
+export async function resetBotMemory(
+  conversationId: string,
+  options?: { clearOrder?: boolean },
+) {
+  const conversation = await prisma.conversation.update({
     where: { id: conversationId },
     data: {
       status: "active",
       humanTakeover: false,
+      assignedAgentId: null,
       currentStepId: null,
       silencedUntil: null,
+      nextFollowUpDueAt: null,
       contextVars: { currentStepIndex: 0, memoryResetAt: new Date().toISOString() },
     },
   });
+
+  let deletedOpenDeals = 0;
+  if (options?.clearOrder) {
+    await prisma.contactTags.deleteMany({
+      where: {
+        contactId: conversation.contactId,
+        tag: { name: { in: ["Pedido confirmado", "Atender humano"] } },
+      },
+    });
+    await prisma.contact.update({
+      where: { id: conversation.contactId },
+      data: {
+        latitude: null,
+        longitude: null,
+        locationName: null,
+        address: null,
+        locationUpdatedAt: null,
+      },
+    });
+    const deleted = await prisma.deal.deleteMany({
+      where: { contactId: conversation.contactId, status: "OPEN" },
+    });
+    deletedOpenDeals = deleted.count;
+  }
+
+  return { conversation, deletedOpenDeals };
 }
 
 export async function updateStatus(conversationId: string, status: string) {

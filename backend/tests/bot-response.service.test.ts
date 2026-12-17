@@ -178,3 +178,26 @@ test("mandame ahora en una promo de filtro de agua no adjunta foto de Omega 3-6-
   );
   assert.equal(withoutPromoNumbersOnly.imageUrl, null);
 });
+
+test("elimina 😊 repetitivo sin romper espacios, saltos de línea ni otros emojis", () => {
+  const result = prepareBotResponse(
+    "¡Sí, se puede! 😊 Para 3 unidades serían 300.000 Gs. 😊\nDelivery gratis 🚚\n¿Me confirmás el pedido? 😊",
+    "y si quiero 3",
+    knowledge,
+  );
+  assert.doesNotMatch(result.text, /😊/);
+  assert.equal(
+    result.text,
+    "¡Sí, se puede! Para 3 unidades serían 300.000 Gs.\nDelivery gratis 🚚\n¿Me confirmás el pedido?",
+  );
+});
+
+test("elimina 😊 antes de signos de puntuación y con selector de variación", () => {
+  const result = prepareBotResponse(
+    "¡Perfecto 😊️! ¿De qué ciudad sos 😊?",
+    "quiero 2",
+    knowledge,
+  );
+  assert.doesNotMatch(result.text, /😊/);
+  assert.equal(result.text, "¡Perfecto! ¿De qué ciudad sos?");
+});

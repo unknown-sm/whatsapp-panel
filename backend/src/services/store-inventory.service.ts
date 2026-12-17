@@ -467,7 +467,7 @@ export function buildPromoDraftFromStoreProduct(
 
   const promoLine = promos.length > 0 ? `\n✨ ${promos[0]}` : "";
   const suggestedMessage =
-    `¡Hola! 😊 Te paso info de *${name}*.\n` +
+    `¡Hola! Te paso info de *${name}*.\n` +
     `💰 Precio: ${formatPriceGs(p.precio)}${promoLine}\n` +
     `¿Te gustaría saber más detalles o consultar por el envío?`;
 

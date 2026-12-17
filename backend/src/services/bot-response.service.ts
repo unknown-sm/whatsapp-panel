@@ -76,6 +76,15 @@ function productFromNumberedList(userMessage: string, history: ConversationMessa
   return null;
 }
 
+function stripOverusedSmiley(text: string): string {
+  return text
+    .replace(/([ \t]*)😊\uFE0F?([ \t]*)/g, (_m, before: string, after: string) =>
+      before && after ? " " : "",
+    )
+    .replace(/[ \t]+([.,!?;:])/g, "$1")
+    .replace(/[ \t]+\n/g, "\n");
+}
+
 /**
  * Convierte la respuesta de IA en texto + una imagen como máximo.
  * Solo acepta imágenes presentes en el conocimiento importado: la IA no puede
@@ -113,10 +122,12 @@ export function prepareBotResponse(
       confirmedOrder = { summary, value, ...(city ? { city } : {}) };
     }
   }
-  let text = response
-    .replace(IMAGE_DIRECTIVE, "")
-    .replace(HANDOFF_DIRECTIVE, "")
-    .replace(ORDER_DIRECTIVE, "")
+  let text = stripOverusedSmiley(
+    response
+      .replace(IMAGE_DIRECTIVE, "")
+      .replace(HANDOFF_DIRECTIVE, "")
+      .replace(ORDER_DIRECTIVE, ""),
+  )
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   if (catalogRequested && catalogUrl && !text.includes(catalogUrl)) {

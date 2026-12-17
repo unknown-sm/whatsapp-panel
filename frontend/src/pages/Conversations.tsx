@@ -201,7 +201,11 @@ export default function Conversations() {
   const [outcomeNotice, setOutcomeNotice] = useState<string | null>(null);
   const [, setClock] = useState(Date.now());
   const [showContactPanel, setShowContactPanel] = useState(() => {
-    try { return localStorage.getItem(STORAGE_KEY) !== "false"; } catch { return true; }
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved !== null) return saved !== "false";
+    } catch {}
+    return typeof window !== "undefined" ? window.innerWidth >= 1024 : false;
   });
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const socketRef = useRef<any>(null);
@@ -551,9 +555,11 @@ export default function Conversations() {
               <button onClick={() => setShowContacts(!showContacts)} className="btn-icon" title="Contactos">
                 <Users size={14} />
               </button>
-              <button onClick={exportContacts} className="btn-icon" title="Exportar CSV">
-                <Download size={14} />
-              </button>
+              {isAdmin && (
+                <button onClick={exportContacts} className="btn-icon" title="Exportar CSV">
+                  <Download size={14} />
+                </button>
+              )}
             </div>
           </div>
           <div className="relative mb-2">
@@ -623,9 +629,11 @@ export default function Conversations() {
                     <p className="text-[13px] font-medium truncate text-ink">{contact.name || contact.phone}</p>
                     <p className="text-[11px] truncate text-ink-3">{contact.phone}</p>
                   </div>
-                  <button onClick={(e) => { e.stopPropagation(); deleteContact(contact.id); }} className="p-1 rounded hover:bg-red-50" title="Eliminar contacto">
-                    <Trash2 size={14} className="text-ink-3 hover:text-danger" />
-                  </button>
+                  {isAdmin && (
+                    <button onClick={(e) => { e.stopPropagation(); deleteContact(contact.id); }} className="p-1 rounded hover:bg-red-50" title="Eliminar contacto">
+                      <Trash2 size={14} className="text-ink-3 hover:text-danger" />
+                    </button>
+                  )}
                   <span className="text-[11px] text-ink-3">{contact._count.conversations}</span>
                 </div>
                 {contact.tags.length > 0 && (
@@ -1147,6 +1155,7 @@ export default function Conversations() {
             contact={selectedContact || selectedConv?.contact}
             customValues={selectedConv ? contactCustomValues : []}
             messages={messages}
+            isAdmin={isAdmin}
             statusSaving={statusSaving}
             resettingBot={resettingBot}
             actionError={actionError}
@@ -1197,11 +1206,12 @@ function ContactEmptyState({ contact, customValues, onClose }: { contact: Contac
   );
 }
 
-function ContactPanel({ conversation, contact, customValues, messages, statusSaving, resettingBot, actionError, onStatusChange, onResetBot, onConversationRefresh, onNoteAdded, onClose, onTagsChanged }: {
+function ContactPanel({ conversation, contact, customValues, messages, isAdmin, statusSaving, resettingBot, actionError, onStatusChange, onResetBot, onConversationRefresh, onNoteAdded, onClose, onTagsChanged }: {
   conversation: Conversation | null;
   contact: ConversationContact | undefined;
   customValues: any[];
   messages: any[];
+  isAdmin: boolean;
   statusSaving: boolean;
   resettingBot: boolean;
   actionError: string | null;
@@ -1380,7 +1390,7 @@ function ContactPanel({ conversation, contact, customValues, messages, statusSav
           </div>
         )}
 
-        {conversation && (
+        {isAdmin && conversation && (
           <section className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2">
             <h4 className="text-[12.5px] font-semibold text-ink">Pruebas y reinicio</h4>
             <p className="text-[11.5px] text-ink-2 leading-relaxed">

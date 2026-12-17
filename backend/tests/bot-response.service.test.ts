@@ -214,3 +214,32 @@ test("normaliza negritas Markdown **texto** a formato WhatsApp *texto* preservan
     "¡Hola! Con el *Filtro Purificador* ahorrás:\n\n• *1 unidad:* 120.000 Gs.\n• *2 unidades:* 200.000 Gs.\n\n¿Cuántas llevás?",
   );
 });
+
+test("reconstruye confirmedOrder como respaldo cuando el bot confirma entrega tras GPS pero omite [[PEDIDO_CONFIRMADO]]", () => {
+  const realLuqueHistory = [
+    {
+      role: "assistant",
+      content:
+        "📋 *Resumen de tu pedido:*\n\n• *Nombre:* Luis\n• *Ciudad:* Luque\n• *Producto:* 2x Filtro Purificador de Agua\n• *Precio:* 200.000 Gs. (delivery gratis, pagás al recibir · entrega hoy por la tarde)\n\n¿Me confirmás el pedido para agendarlo?",
+    },
+    { role: "user", content: "Si" },
+    {
+      role: "assistant",
+      content: "¡Perfecto, pedido confirmado! Para enviarlo con el delivery, ¿me compartís tu *ubicación por WhatsApp*?",
+    },
+  ];
+
+  const result = prepareBotResponse(
+    "¡Listo, ubicación recibida! Tu pedido sale con el delivery de *hoy por la tarde* hacia Luque. 🚚\n\nPagás al recibir (efectivo o transferencia).\n\n¡Gracias por tu compra, Luis!",
+    "[Ubicación GPS de WhatsApp recibida: Ubicación compartida (-25.3259444, -57.4798416)]",
+    knowledge,
+    realLuqueHistory,
+  );
+
+  assert.deepEqual(result.confirmedOrder, {
+    summary: "2x Filtro Purificador de Agua",
+    value: 200000,
+    city: "Luque",
+  });
+  assert.equal(result.escalateToHuman, false);
+});

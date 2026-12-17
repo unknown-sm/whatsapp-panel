@@ -4,7 +4,7 @@ import {
   updateStatus, addNote, addTag, removeTag, listContacts, exportContacts,
   sendMedia, upload, importContacts, deleteContact, resetBot,
 } from "../controllers/conversation.controller";
-import { authMiddleware } from "../middleware/auth";
+import { authMiddleware, requireAdmin } from "../middleware/auth";
 
 const router = Router();
 router.use(authMiddleware);
@@ -12,9 +12,9 @@ router.use(authMiddleware);
 // Static routes FIRST (before /:id)
 router.get("/", listConversations);
 router.get("/contacts", listContacts);
-router.get("/contacts/export", exportContacts);
-router.post("/contacts/import", importContacts);
-router.delete("/contacts/:id", deleteContact);
+router.get("/contacts/export", requireAdmin, exportContacts);
+router.post("/contacts/import", requireAdmin, importContacts);
+router.delete("/contacts/:id", requireAdmin, deleteContact);
 
 // Dynamic routes AFTER static routes
 router.get("/:id", getConversation);
@@ -28,7 +28,7 @@ router.post("/:id/media", (req, res, next) => {
 }, sendMedia);
 router.put("/:id/agent", assignAgent);
 router.put("/:id/status", updateStatus);
-router.post("/:id/reset-bot", resetBot);
+router.post("/:id/reset-bot", requireAdmin, resetBot);
 router.post("/:contactId/notes", addNote);
 router.post("/:contactId/tags", addTag);
 router.delete("/:contactId/tags/:tagId", removeTag);

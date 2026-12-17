@@ -260,8 +260,10 @@ export async function createOrUpdateOrderDealForContact(params: {
   const pipeline = await ensureDefaultPipelineWithStages(params.orgId);
   const openStages = pipeline.stages.filter((s) => inferStageKind(s) === "open");
   const targetStage =
-    openStages.find((s) => /pedido|entreg|negociac|propuesta/i.test(s.name)) ||
-    openStages[openStages.length - 1] ||
+    openStages.find((s) => /pedido\s*nuevo|pedido|entreg/i.test(s.name)) ||
+    openStages.find((s) => /\bnuevo\b/i.test(s.name)) ||
+    openStages.find((s) => /negociac|propuesta/i.test(s.name)) ||
+    openStages[0] ||
     pipeline.stages[0];
 
   const dealTitle = params.summary.trim() || `Pedido WhatsApp — ${params.contactName || params.contactPhone || "Cliente"}`;
@@ -492,7 +494,11 @@ export async function resolveContactSaleOutcome(params: {
   const desiredKind = params.outcome === "WON" ? "won" : "lost";
   const targetStage =
     pipeline.stages.find((s) => inferStageKind(s) === desiredKind) ||
-    pipeline.stages[pipeline.stages.length - 1];
+    (params.outcome === "WON"
+      ? pipeline.stages.find((s) => /\bcliente\b/i.test(s.name)) ||
+        [...pipeline.stages].reverse().find((s) => inferStageKind(s) !== "lost") ||
+        pipeline.stages[0]
+      : pipeline.stages[pipeline.stages.length - 1]);
 
   const validValue =
     params.value !== undefined && Number.isFinite(params.value) ? params.value : undefined;

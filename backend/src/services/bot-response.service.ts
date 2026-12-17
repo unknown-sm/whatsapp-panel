@@ -1,6 +1,10 @@
 const IMAGE_DIRECTIVE = /\[\[IMAGEN:\s*(https?:\/\/[^\s\]]+)\s*\]\]/gi;
 const HANDOFF_DIRECTIVE = /\[\[DERIVAR_HUMANO\]\]/gi;
 const ORDER_DIRECTIVE = /\[\[PEDIDO_CONFIRMADO:\s*([^\]]+)\]\]/gi;
+const ORDER_SUMMARY_BLOCK_RE = /resumen\s+de\s+tu\s+pedido/i;
+const GPS_MARKER_RE = /\[Ubicación GPS de WhatsApp recibida:/i;
+const ASKING_LOCATION_RE = /compart[ií]s\s+tu\s+\*?ubicaci[oó]n|necesito\s+tu\s+\*?ubicaci[oó]n|pas[aá](?:me|nos)\s+tu\s+\*?ubicaci[oó]n|mand(?:a|á|ame)\s+tu\s+\*?ubicaci[oó]n/i;
+const FINAL_ORDER_ACK_RE = /ubicaci[oó]n\s+recibida|tu\s+pedido\s+(?:sale|queda\s+(?:confirmado|agendado))|gracias\s+por\s+tu\s+compra|pedido\s+agendado/i;
 const CATALOG_REQUEST = /\b(cat[aá]logo|varios|varias|muchos|muchas|todos|todas|comparar|compara|opciones|ver m[aá]s|otros productos|otras opciones)\b/i;
 const VISUAL_REQUEST = /\b(foto|fotos|imagen|im[aá]genes|ver|mostr[aá]|mostrame)\b/i;
 const GENERIC_PRODUCT_TOKENS = new Set([
@@ -85,6 +89,67 @@ function stripOverusedSmiley(text: string): string {
     .replace(/[ \t]+\n/g, "\n");
 }
 
+function cleanMarkdownField(raw: string): string {
+  return raw.replace(/\*/g, "").trim();
+}
+
+function parseOrderSummaryFields(text: string): ConfirmedOrderData | null {
+  const productMatch = text.match(/^[•*\-\s]*\*?\s*Producto\s*:?\s*\*?\s*(.+)$/im);
+  if (!productMatch?.[1]) return null;
+  const summary = cleanMarkdownField(productMatch[1]);
+  if (!summary) return null;
+
+  const cityMatch = text.match(/^[•*\-\s]*\*?\s*Ciudad\s*:?\s*\*?\s*(.+)$/im);
+  const city = cityMatch?.[1] ? cleanMarkdownField(cityMatch[1]).replace(/[.)]+$/, "").trim() : undefined;
+
+  const priceMatch = text.match(/^[•*\-\s]*\*?\s*Precio\s*:?\s*\*?\s*(.+)$/im);
+  let value = 0;
+  if (priceMatch?.[1]) {
+    const numMatch = priceMatch[1].match(/(\d[\d.]*)/);
+    if (numMatch?.[1]) {
+      value = Number(numMatch[1].replace(/\./g, "")) || 0;
+    }
+  }
+
+  return { summary, value, ...(city ? { city } : {}) };
+}
+
+/**
+ * Respaldo determinista: si el LLM confirma el cierre tras recibir la ubicación GPS
+ * pero olvida emitir [[PEDIDO_CONFIRMADO:...]], reconstruye el pedido desde el
+ * último "Resumen de tu pedido" confirmado en el historial.
+ */
+function inferConfirmedOrderFromHistory(
+  response: string,
+  userMessage: string,
+  history: ConversationMessage[],
+  escalateToHuman: boolean,
+): ConfirmedOrderData | null {
+  if (escalateToHuman || ASKING_LOCATION_RE.test(response) || !FINAL_ORDER_ACK_RE.test(response)) {
+    return null;
+  }
+
+  let summaryIdx = -1;
+  let parsedSummary: ConfirmedOrderData | null = null;
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const msg = history[i];
+    if (msg.role !== "assistant" || !ORDER_SUMMARY_BLOCK_RE.test(msg.content || "")) continue;
+    const parsed = parseOrderSummaryFields(msg.content || "");
+    if (parsed) {
+      summaryIdx = i;
+      parsedSummary = parsed;
+      break;
+    }
+  }
+  if (!parsedSummary || summaryIdx === -1) return null;
+
+  const hasGpsInCurrentOrPostSummary =
+    GPS_MARKER_RE.test(userMessage) ||
+    history.slice(summaryIdx + 1).some((m) => m.role === "user" && GPS_MARKER_RE.test(m.content || ""));
+
+  return hasGpsInCurrentOrPostSummary ? parsedSummary : null;
+}
+
 /**
  * Convierte la respuesta de IA en texto + una imagen como máximo.
  * Solo acepta imágenes presentes en el conocimiento importado: la IA no puede
@@ -121,6 +186,9 @@ export function prepareBotResponse(
     if (summary) {
       confirmedOrder = { summary, value, ...(city ? { city } : {}) };
     }
+  }
+  if (!confirmedOrder) {
+    confirmedOrder = inferConfirmedOrderFromHistory(response, userMessage, history, escalateToHuman);
   }
   let text = stripOverusedSmiley(
     response

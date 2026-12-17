@@ -242,19 +242,31 @@ const CANCEL_OR_COLD_RE =
 export function buildConversationStateGuard(messages: { role: string; content: string }[]): string {
   const relevant = messages.filter((m) => m.role === "user" || m.role === "assistant");
   let hasGpsPin = false;
+  let lastGpsIndex = -1;
   let locationAskCount = 0;
   let firstLocationAskIndex = -1;
   let firstOrderSummaryIndex = -1;
+  let hasOrderConfirmationAfterGps = false;
   let lastUserText = "";
 
   relevant.forEach((m, idx) => {
     const text = m.content || "";
     if (m.role === "user") {
       lastUserText = text;
-      if (GPS_PIN_RECEIVED_RE.test(text)) hasGpsPin = true;
+      if (GPS_PIN_RECEIVED_RE.test(text)) {
+        hasGpsPin = true;
+        lastGpsIndex = idx;
+      }
     } else {
       if (firstOrderSummaryIndex === -1 && ORDER_SUMMARY_RE.test(text)) {
         firstOrderSummaryIndex = idx;
+      }
+      if (
+        lastGpsIndex >= 0 &&
+        idx > lastGpsIndex &&
+        /ubicación\s+recibida|pedido\s+(?:queda\s+)?confirmado|pedido\s+agendado|\[\[PEDIDO_CONFIRMADO:/i.test(text)
+      ) {
+        hasOrderConfirmationAfterGps = true;
       }
       if (BOT_LOCATION_ASK_RE.test(text)) {
         locationAskCount += 1;
@@ -280,6 +292,13 @@ export function buildConversationStateGuard(messages: { role: string; content: s
   const hasTimeWindowQuestion = TIME_WINDOW_QUESTION_RE.test(lastUserText);
 
   const rules: string[] = [];
+
+  if (firstOrderSummaryIndex >= 0 && hasGpsPin && !hasOrderConfirmationAfterGps && !CANCEL_OR_COLD_RE.test(lastUserText)) {
+    rules.push(
+      "- El cliente YA confirmó su resumen de pedido y acaba de enviar su ubicación GPS por WhatsApp.",
+      "- Confirmale que recibiste la ubicación y cuándo sale su delivery, e incluye OBLIGATORIAMENTE en la última línea (sin omitirlo): [[PEDIDO_CONFIRMADO: <producto y cantidad> | <monto total en PYG solo dígitos sin puntos ni Gs.> | <ciudad>]].",
+    );
+  }
 
   if (!hasGpsPin && locationAskCount >= 1) {
     rules.push(

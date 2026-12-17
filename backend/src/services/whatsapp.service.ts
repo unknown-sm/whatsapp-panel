@@ -757,7 +757,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
 
           if (prepared.confirmedOrder) {
             ensureContactTag(contact.id, "Pedido confirmado", "#10B981").catch(() => {});
-            notifyTelegramOrder(conversation.orgId || "", {
+            notifyTelegramOrder(conversation.orgId || contact.orgId || "", {
               contactName: contact.name,
               contactPhone: contact.phone,
               summary: prepared.confirmedOrder.summary,
@@ -797,7 +797,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
               status: "waiting_agent",
               humanTakeover: true,
             });
-            notifyTelegramEscalation(conversation.orgId || "", {
+            notifyTelegramEscalation(conversation.orgId || contact.orgId || "", {
               contactName: contact.name,
               contactPhone: contact.phone,
               lastUserMessage: userMessage,

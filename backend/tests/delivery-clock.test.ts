@@ -137,4 +137,18 @@ describe("buildConversationStateGuard", () => {
     ]);
     assert.doesNotMatch(canceledOut, /\[\[DERIVAR_HUMANO\]\]/);
   });
+
+  it("exige [[PEDIDO_CONFIRMADO:...]] cuando llega el pin GPS tras confirmar el resumen", () => {
+    const out = buildConversationStateGuard([
+      {
+        role: "assistant",
+        content: "📋 *Resumen de tu pedido:*\n• *Nombre:* Luis\n• *Ciudad:* Luque\n• *Producto:* 2x Filtro Purificador de Agua\n• *Precio:* 200.000 Gs.\n\n¿Me confirmás el pedido?",
+      },
+      { role: "user", content: "Si" },
+      { role: "assistant", content: "¡Perfecto! ¿Me compartís tu *ubicación por WhatsApp*?" },
+      { role: "user", content: "[Ubicación GPS de WhatsApp recibida: (-25.3259, -57.4798)]" },
+    ]);
+    assert.match(out, /\[\[PEDIDO_CONFIRMADO:/);
+    assert.match(out, /acaba de enviar su ubicación GPS/);
+  });
 });

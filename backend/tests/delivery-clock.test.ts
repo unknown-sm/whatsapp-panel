@@ -112,4 +112,29 @@ describe("buildConversationStateGuard", () => {
     assert.match(out, /clip 📎 → Ubicación/);
     assert.doesNotMatch(out, /El cliente YA escribió una dirección/);
   });
+
+  it("tras confirmar resumen y pedir ubicacion, deriva a vendedora si el cliente responde sin mandar pin GPS salvo si cancela", () => {
+    const out = buildConversationStateGuard([
+      {
+        role: "assistant",
+        content: "📋 *Resumen de tu pedido:*\n• *Nombre:* Luis\n• *Ciudad:* Luque\n¿Me confirmás el pedido?",
+      },
+      { role: "user", content: "Sí, confirmo" },
+      {
+        role: "assistant",
+        content: "¡Perfecto, pedido confirmado! ¿Me compartís tu *ubicación por WhatsApp*?",
+      },
+      { role: "user", content: "estoy trabajando ahora" },
+    ]);
+    assert.match(out, /NO insistas ni vuelvas a pedir la ubicación/);
+    assert.match(out, /\[\[DERIVAR_HUMANO\]\]/);
+
+    const canceledOut = buildConversationStateGuard([
+      { role: "assistant", content: "📋 *Resumen de tu pedido:*\n¿Me confirmás el pedido?" },
+      { role: "user", content: "Sí" },
+      { role: "assistant", content: "¿Me compartís tu *ubicación por WhatsApp*?" },
+      { role: "user", content: "mejor cancelá" },
+    ]);
+    assert.doesNotMatch(canceledOut, /\[\[DERIVAR_HUMANO\]\]/);
+  });
 });

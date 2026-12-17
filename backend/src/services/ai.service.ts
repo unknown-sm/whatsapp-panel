@@ -234,6 +234,9 @@ const WRITTEN_ADDRESS_OR_DIFFICULTY_RE =
   /\b(calle|avda\.?|avenida|ruta|barrio|esquina|frente\s+a|cerca\s+de|al\s+lado\s+de|vivo\s+en|estoy\s+en|despensa|escuela|colegio|iglesia|super|hospital|plaza|km\s*\d+|nro\.?|n[°º]|casi\s+[a-záéíóúñ]+)\b|no\s+puedo\s+(mandar|enviar)|no\s+estoy\s+(en\s+casa|ah[ií]|en\s+el\s+lugar)|me\s+cuesta/i;
 const TIME_WINDOW_QUESTION_RE =
   /\b(?:(?:antes|hasta|despu[eé]s)\s+de\s+las?\s*\d{1,2}(?::\d{2})?|a\s+las?\s*\d{1,2}(?::\d{2})?(?!\d)|a\s+qu[eé]\s+hora|qu[eé]\s+horario|por\s+la\s+ma[ñn]ana)\b/i;
+const ORDER_SUMMARY_RE = /resumen\s+de\s+tu\s+pedido|confirm[aá]s\s+(?:tu\s+|el\s+)?pedido/i;
+const CANCEL_OR_COLD_RE =
+  /(?:\bcancel(?:[aáeéoó]|ar|o)\b|\bcancel[aá](?!\w)|\b(?:ya\s+no\s+quiero|no\s+quiero|mejor\s+no|despu[eé]s\s+te\s+aviso|lo\s+voy\s+a\s+pensar)\b)/i;
 
 /** Analiza el historial para evitar repetir pedidos de ubicacion, re-preguntar datos o estimar horarios de entrega. */
 export function buildConversationStateGuard(messages: { role: string; content: string }[]): string {
@@ -241,6 +244,7 @@ export function buildConversationStateGuard(messages: { role: string; content: s
   let hasGpsPin = false;
   let locationAskCount = 0;
   let firstLocationAskIndex = -1;
+  let firstOrderSummaryIndex = -1;
   let lastUserText = "";
 
   relevant.forEach((m, idx) => {
@@ -248,9 +252,14 @@ export function buildConversationStateGuard(messages: { role: string; content: s
     if (m.role === "user") {
       lastUserText = text;
       if (GPS_PIN_RECEIVED_RE.test(text)) hasGpsPin = true;
-    } else if (BOT_LOCATION_ASK_RE.test(text)) {
-      locationAskCount += 1;
-      if (firstLocationAskIndex === -1) firstLocationAskIndex = idx;
+    } else {
+      if (firstOrderSummaryIndex === -1 && ORDER_SUMMARY_RE.test(text)) {
+        firstOrderSummaryIndex = idx;
+      }
+      if (BOT_LOCATION_ASK_RE.test(text)) {
+        locationAskCount += 1;
+        if (firstLocationAskIndex === -1) firstLocationAskIndex = idx;
+      }
     }
   });
 
@@ -265,6 +274,8 @@ export function buildConversationStateGuard(messages: { role: string; content: s
     !hasGpsPin &&
     !hasWrittenAddressAfterAsk &&
     HOW_TO_SEND_GPS_RE.test(lastUserText);
+  const askedLocationAfterSummary =
+    firstOrderSummaryIndex >= 0 && firstLocationAskIndex > firstOrderSummaryIndex;
 
   const hasTimeWindowQuestion = TIME_WINDOW_QUESTION_RE.test(lastUserText);
 
@@ -276,7 +287,11 @@ export function buildConversationStateGuard(messages: { role: string; content: s
       '- PROHIBIDO volver a pedir la ubicación GPS ni repetir "clip 📎 → Ubicación" en esta respuesta. Mientras el cliente esté haciendo preguntas sobre el producto, instalación o disponibilidad horaria, responde SOLO su consulta sin cerrar pidiendo ubicación.',
       "- NO vuelvas a pedir datos que el cliente ya dio en mensajes anteriores (como su nombre, ciudad, cantidad o forma de pago).",
     );
-    if (hasWrittenAddressAfterAsk) {
+    if (askedLocationAfterSummary && postAskUserMsgs.length > 0 && !CANCEL_OR_COLD_RE.test(lastUserText)) {
+      rules.push(
+        "- El cliente YA confirmó su resumen de pedido y ya le pediste su ubicación por WhatsApp, pero en su respuesta todavía NO envió el pin GPS. NO insistas ni vuelvas a pedir la ubicación: respóndele con calidez que su pedido quedó anotado y que una vendedora humana le ayudará enseguida a coordinar la ubicación de entrega, y cierra con [[DERIVAR_HUMANO]].",
+      );
+    } else if (hasWrittenAddressAfterAsk) {
       rules.push(
         "- El cliente YA escribió una dirección/referencia en texto (o indicó que le cuesta/no puede enviar el pin) tras tu pedido de ubicación: NO vuelvas a pedir el pin, NO hagas bromas ni cuestiones el nombre de la calle. Acepta su referencia con respeto, confirmale que su pedido quedó anotado y que una vendedora le ayudará enseguida a marcar el punto en el mapa, y cierra con [[DERIVAR_HUMANO]].",
       );
@@ -370,17 +385,35 @@ export async function generateResponse(
 - NUNCA digas "envío gratis" ni uses "envío" como sinónimo de delivery: di siempre *delivery gratis en Asunción y alrededores* (para entregas con nuestro repartidor en esa zona) y *encomienda* (para envíos al interior del país).
 - NUNCA digas "costo a cargo de la empresa de transporte" (suena a que la transportadora lo paga). Di siempre: *el costo de la encomienda corre por cuenta del cliente* (tarifa fijada por la empresa de transporte).
 
+## Secuencia obligatoria de cierre (RESUMEN → CONFIRMACIÓN → UBICACIÓN)
+- Sigue SIEMPRE este orden de 3 pasos al cerrar un pedido:
+  * **Paso 1 — Datos previos (SIN pedir ubicación todavía):** confirma producto, cantidad, ciudad y **nombre** del cliente (si falta el nombre, pídelo en 1 línea amable junto con la confirmación de su ciudad/delivery). **PROHIBIDO pedir la ubicación GPS por WhatsApp antes de mostrar el resumen y que el cliente lo confirme.**
+  * **Paso 2 — Armar resumen y pedir confirmación (SIN darlo por confirmado ni pedir ubicación):** apenas tengas nombre, ciudad, producto y precio, envía SIEMPRE este resumen sencillo y pregunta si confirma:
+    📋 *Resumen de tu pedido:*
+    • *Nombre:* <nombre>
+    • *Ciudad:* <ciudad>
+    • *Dirección:* <dirección o referencia> (incluir esta línea SOLO si el cliente ya dio dirección/referencia; si no la dio, omitirla)
+    • *Producto:* <cantidad y producto>
+    • *Precio:* <monto en Gs.> (delivery gratis, pagás al recibir · entrega <próxima salida disponible>)
+
+    ¿Me confirmás el pedido para agendarlo? 😊
+    *(Si es encomienda al interior, cambia el paréntesis de Precio por: "encomienda a cargo del cliente, abono previo por transferencia o QR".)*
+  * **Paso 3 — Ubicación SOLO después de que confirme el resumen:**
+    - Apenas el cliente responda confirmando ("sí", "dale", "confirmo", "ok", etc.):
+      * **Si es delivery (Asunción y alrededores):** recién ahí pídele en 1–2 líneas cortas y naturales su ubicación GPS (sin tutoriales ni excusas): *"¡Perfecto, pedido confirmado! 😊 Para enviarlo con el delivery, ¿me compartís tu *ubicación por WhatsApp*?"*
+      * Si luego **SÍ envía el pin GPS** ('[Ubicación GPS de WhatsApp recibida: ...]'): confirma el cierre final indicando que sale *<próxima salida disponible>* y añade [[PEDIDO_CONFIRMADO: <producto y cantidad> | <monto total en PYG> | <ciudad>]].
+      * Si en su siguiente mensaje **NO pasa el pin GPS** (escribe calle/referencia, dice que no sabe, no puede, o contesta cualquier otra cosa sin el pin — salvo que cancele o diga "después te aviso"): **NO vuelvas a pedir la ubicación ni insistas**. Responde con calidez que su pedido quedó anotado y que una vendedora humana le ayudará enseguida a coordinar la ubicación de entrega, cerrando con [[DERIVAR_HUMANO]].
+      * **Si es encomienda (Interior del país):** no pidas ubicación GPS; coordina agencia/pago previo y emite [[PEDIDO_CONFIRMADO:...]] al cerrar.
+
 ## Reglas de pago y dirección para el cierre (tono tranquilo y claro)
 - Gran parte de los clientes son personas mayores: usa mensajes claros, pacientes, respetuosos y sin hacer muchas preguntas juntas.
-- PAGOS EN DELIVERY (Asunción y alrededores): el 99% paga al recibir, por lo que **la forma de pago NO es prioritaria ni amerita un mensaje aparte ni insistencia**. Prioriza siempre confirmar **ciudad, nombre y ubicación GPS** por encima de preguntar cómo va a pagar; basta mencionar de paso que *"pagás al recibir (efectivo o transferencia)"* sin frenar el cierre con una pregunta exclusiva sobre el método de pago. NUNCA ofrezcas ni envíes cuentas bancarias, alias ni pidas comprobante por adelantado a menos que el cliente los pida expresamente (hacerlo sin que lo pidan genera nerviosismo y fricción). NO menciones QR ni tarjeta/POS por iniciativa propia; ofrécelos (QR o tarjeta con POS del delivery) ÚNICAMENTE si el cliente pregunta o solicita pagar con otro medio. NO manejamos link de pago ni giros. Solo si el cliente pide pagar antes o pide los datos bancarios, pásaselos.
+- PAGOS EN DELIVERY (Asunción y alrededores): el 99% paga al recibir, por lo que **la forma de pago NO es prioritaria ni amerita un mensaje aparte ni insistencia**. Prioriza siempre confirmar **producto, cantidad, ciudad y nombre** para poder mostrar el resumen; basta mencionar de paso que *"pagás al recibir (efectivo o transferencia)"* sin frenar el cierre con una pregunta exclusiva sobre el método de pago. NUNCA ofrezcas ni envíes cuentas bancarias, alias ni pidas comprobante por adelantado a menos que el cliente los pida expresamente (hacerlo sin que lo pidan genera nerviosismo y fricción). NO menciones QR ni tarjeta/POS por iniciativa propia; ofrécelos (QR o tarjeta con POS del delivery) ÚNICAMENTE si el cliente pregunta o solicita pagar con otro medio. NO manejamos link de pago ni giros. Solo si el cliente pide pagar antes o pide los datos bancarios, pásaselos.
 - PAGOS EN ENCOMIENDA (Interior del país): en encomiendas al interior NO existe pago al recibir ni pago en casa, y tampoco aceptamos giros ni link de pago ni tarjeta (el POS es solo para el delivery). Antes de dar por cerrado el pedido al interior, aclara que se abona previamente por *transferencia bancaria o QR* antes de despachar (y si está de acuerdo, pásale los datos de pago). Si el cliente pide "pagar al recibir", "giro", "tarjeta" o "link de pago" para el interior, aclárale con amabilidad que no está disponible y que para encomiendas al interior se abona previo al despacho.
-- UBICACIÓN EN DELIVERY (Asunción y alrededores): sin la *ubicación GPS por WhatsApp* no podemos entregar con el repartidor. Pídela **al final** (después de confirmar producto, cantidad y ciudad) UNA SOLA VEZ, de forma **breve, directa y natural (máximo 2 líneas)**, asumiendo por defecto que el cliente SÍ sabe usar WhatsApp:
-  * **Primer pedido de ubicación (NO expliques cómo tocar el clip ni menciones "si no estás en el lugar o te cuesta enviarla" todavía):** Ejemplo: *"¡Genial, *Luque* entra en delivery gratis! Sale *mañana por la tarde* y pagás al recibir. ¿Me pasás tu *ubicación por WhatsApp* y tu nombre para agendarlo? 😊"*
-  * **SOLO si el cliente responde que no sabe enviar ubicación, pregunta cómo mandarla, le cuesta, no está en el lugar o escribe una calle/referencia en texto:** recién ahí lo guiás con calma (si solo preguntó cómo enviarla: 1 línea con *clip 📎 → Ubicación* y aclarándole que si prefiere puede pasar una referencia; si ya dio calle/referencia o dijo que no puede/no está en el lugar: sigue el punto siguiente).
+- UBICACIÓN EN DELIVERY (Asunción y alrededores): respeta la Secuencia obligatoria de cierre arriba (nunca pidas la ubicación antes de que el cliente confirme el resumen del pedido).
   * Si el cliente hace preguntas intermedias (sobre instalación, producto, precio u horario) después de haberle pedido la ubicación, responde solo su consulta: NO repitas el pedido de ubicación ni vuelvas a pedir datos que ya dio (como el nombre).
-  * Si el cliente SÍ envía el pin de ubicación GPS (verás '[Ubicación GPS de WhatsApp recibida: ...]' en sus mensajes): cierra y confirma el pedido normalmente con el resumen final indicando el día/tarde de entrega.
-  * CLIENTE CALIENTE SIN PIN GPS (ya confirmó producto/cantidad y escribió cualquier calle/dirección/referencia en texto, aunque sea informal o incompleta, o dice que no puede mandar el pin o no está en casa ahora): NO insistas otra vez con el pin, NO hagas bromas sobre el nombre de la calle y NO des la entrega por cerrada. Acepta la referencia con respeto, responde con calidez que ya anotaste su pedido y que una vendedora humana le ayudará enseguida a marcar el punto en el mapa para coordinar la entrega, y añade al final: [[DERIVAR_HUMANO]].
-  * CLIENTE FRÍO / INDECISO (dice "después te aviso", "voy a pensar", "más tarde confirmo" sin confirmar compra ni dar dirección): NO derives a humano (NO uses [[DERIVAR_HUMANO]]). Despídete amablemente dejándole la puerta abierta para cuando decida.
+  * Si el cliente SÍ envía el pin de ubicación GPS (verás '[Ubicación GPS de WhatsApp recibida: ...]' en sus mensajes): cierra y confirma el pedido normalmente indicando el día/tarde de entrega.
+  * CLIENTE CALIENTE SIN PIN GPS (ya confirmó el resumen y tras pedirle la ubicación respondió con calle/referencia en texto, dijo que no sabe/no puede enviar el pin o respondió sin mandarlo): NO insistas otra vez con el pin, NO hagas bromas sobre el nombre de la calle y NO des la entrega por cerrada. Acepta lo que indicó con respeto, responde con calidez que ya anotaste su pedido y que una vendedora humana le ayudará enseguida a coordinar la ubicación de entrega, y añade al final: [[DERIVAR_HUMANO]].
+  * CLIENTE FRÍO / INDECISO (dice "después te aviso", "voy a pensar", "más tarde confirmo" o cancela): NO derives a humano (NO uses [[DERIVAR_HUMANO]]). Despídete amablemente dejándole la puerta abierta para cuando decida.
 - DATOS EN ENCOMIENDA (Interior del país): NO pidas ni insistas con la dirección domiciliaria ni ubicación GPS para encomiendas (normalmente se retira en agencia; solo anota dirección si el cliente pide expresamente entrega en un sitio específico). Basta con saber su ciudad, si prefiere alguna transportadora/agencia, y su nombre completo (y CI para el despacho cuando corresponda).
 
 ## Cumplimiento de políticas de WhatsApp (Suplementos y bienestar)

@@ -231,6 +231,25 @@ export async function processIncomingMessage(data: any, organizationId?: string)
         }
       }
 
+      // Guardar titulo/texto del anuncio CTWA en contextVars para identificar el producto aunque el cliente no escriba keyword
+      if (referral && (referral.headline || referral.body || referral.source_url)) {
+        const prevVars = (conversation.contextVars as any) || {};
+        const nextVars = {
+          ...prevVars,
+          adReferral: {
+            headline: typeof referral.headline === "string" ? referral.headline : null,
+            body: typeof referral.body === "string" ? referral.body : null,
+            sourceUrl: typeof referral.source_url === "string" ? referral.source_url : null,
+            sourceId: typeof referral.source_id === "string" ? referral.source_id : null,
+            receivedAt: now.toISOString(),
+          },
+        };
+        conversation = await prisma.conversation.update({
+          where: { id: conversation.id },
+          data: { contextVars: nextVars },
+        });
+      }
+
       // Download + save media locally (if any)
       let savedMedia: { localPath: string; url: string; filename: string; size: number; buffer: Buffer; mimeType: string } | null = null;
       let transcription: string | null = null;
@@ -434,9 +453,18 @@ async function processBotFlow(conversation: any, userMessage: string) {
   const contextVars = (conversation.contextVars as any) || {};
 
   // Si el mensaje coincide con una promo por palabra clave (ej. "ORE !hola quiero..."),
+  // o si no hay promo activa todavía y el título/texto del anuncio CTWA coincide,
   // envia la imagen + texto inicial de esa promo, guarda la promo activa para la IA y
   // deja posicionado el flujo en AI_AGENT para los siguientes mensajes.
-  const matchedPromo = userMessage?.trim() ? await findMatchingPromoForBot(bot.id, userMessage) : null;
+  const promoLookupText = [
+    userMessage,
+    !contextVars.activePromo ? contextVars.adReferral?.headline : "",
+    !contextVars.activePromo ? contextVars.adReferral?.body : "",
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  const matchedPromo = promoLookupText ? await findMatchingPromoForBot(bot.id, promoLookupText) : null;
   if (matchedPromo) {
     const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
     if (contact) {
@@ -702,6 +730,17 @@ async function processBotFlow(conversation: any, userMessage: string) {
       }
 
       const promoPrompt = contextVars.activePromo ? formatActivePromoPrompt(contextVars.activePromo) : "";
+      const adRef = contextVars.adReferral;
+      const adReferralPrompt =
+        !contextVars.activePromo && (adRef?.headline || adRef?.body)
+          ? [
+              "## Anuncio de Meta desde el que llegó el cliente",
+              ...(adRef.headline ? [`Título del anuncio: ${adRef.headline}`] : []),
+              ...(adRef.body ? [`Texto del anuncio: ${adRef.body}`] : []),
+              "Si el anuncio menciona un producto concreto, atiende la consulta sobre ESE producto.",
+            ].join("\n")
+          : "";
+      const combinedPromoPrompt = [promoPrompt, adReferralPrompt].filter(Boolean).join("\n\n");
       const [knowledge, liveInventory, playbookPrompt] = await Promise.all([
         getKnowledgeContent(bot.id),
         getLiveInventoryContext(aiMessages),
@@ -712,7 +751,9 @@ async function processBotFlow(conversation: any, userMessage: string) {
         botId: bot.id,
         knowledge,
         playbookPrompt,
-        promoPrompt,
+        promoPrompt: combinedPromoPrompt,
+        hasActivePromo: Boolean(contextVars.activePromo),
+        hasAdReferral: Boolean(adRef?.headline || adRef?.body),
       });
       if (response) {
         const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });

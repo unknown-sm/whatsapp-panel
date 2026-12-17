@@ -151,4 +151,25 @@ describe("buildConversationStateGuard", () => {
     assert.match(out, /\[\[PEDIDO_CONFIRMADO:/);
     assert.match(out, /acaba de enviar su ubicación GPS/);
   });
+
+  it("prohibe adivinar o ofrecer productos cuando el cliente entra sin palabra clave con consulta generica", () => {
+    const out = buildConversationStateGuard(
+      [{ role: "user", content: "Quiero más información sobre el producto" }],
+      { hasActivePromo: false, hasAdReferral: false },
+    );
+    assert.match(out, /PROHIBIDO adivinar, asumir ni ofrecer productos específicos/);
+    assert.match(out, /preguntale qué producto está buscando/);
+
+    const withPromo = buildConversationStateGuard(
+      [{ role: "user", content: "Quiero más información sobre el producto" }],
+      { hasActivePromo: true, hasAdReferral: false },
+    );
+    assert.equal(withPromo, "");
+
+    const withNamedProduct = buildConversationStateGuard(
+      [{ role: "user", content: "Quiero información sobre el filtro de agua" }],
+      { hasActivePromo: false, hasAdReferral: false },
+    );
+    assert.equal(withNamedProduct, "");
+  });
 });

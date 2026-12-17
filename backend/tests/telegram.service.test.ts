@@ -11,6 +11,7 @@ import {
   findStartCodeChatInUpdates,
   maskTelegramToken,
   parseChatIds,
+  parseTelegramDealCallback,
   parseTelegramIncomingCommand,
   resolveOrdersDeliveryTarget,
   sendTelegramHtml,
@@ -337,5 +338,35 @@ describe("telegram.service", () => {
       }),
       { botToken: "alerts-tok", chatIds: ["111"], dedicatedOrdersBot: false },
     );
+  });
+
+  it("agrega botones Entregado / No entregado con callback_data <= 64 bytes y nota de auto-cierre", () => {
+    const dealId = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
+    const msg = buildTelegramOrderMessage({
+      contactName: "Juan Perez",
+      contactPhone: "595981222333",
+      summary: "2x Filtro Purificador",
+      value: 200000,
+      city: "San Lorenzo",
+      hasGps: true,
+      dealId,
+      autoWinHours: 48,
+      conversationId: "conv-555",
+      appUrl: "https://crm.seiva.com.py",
+    });
+
+    assert.match(msg.html, /Se marca ganada automáticamente en 48h/);
+    assert.equal(msg.buttons[0].length, 2);
+    assert.equal(msg.buttons[0][0].text, "✅ Entregado");
+    assert.equal(msg.buttons[0][0].callback_data, `deal:won:${dealId}`);
+    assert.equal(msg.buttons[0][1].text, "❌ No entregado");
+    assert.equal(msg.buttons[0][1].callback_data, `deal:lost:${dealId}`);
+    assert.ok((msg.buttons[0][0].callback_data || "").length <= 64);
+    assert.ok((msg.buttons[0][1].callback_data || "").length <= 64);
+    assert.equal(msg.buttons[1][0].url, "https://crm.seiva.com.py/conversations?chat=conv-555");
+
+    assert.deepEqual(parseTelegramDealCallback(`deal:won:${dealId}`), { outcome: "WON", dealId });
+    assert.deepEqual(parseTelegramDealCallback(`deal:lost:${dealId}`), { outcome: "LOST", dealId });
+    assert.equal(parseTelegramDealCallback("otra:cosa"), null);
   });
 });

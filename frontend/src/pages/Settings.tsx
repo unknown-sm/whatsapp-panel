@@ -1390,12 +1390,37 @@ function AISettings() {
   const [confirmCitiesText, setConfirmCitiesText] = useState("Limpio");
   const [zonesSaving, setZonesSaving] = useState(false);
   const [zonesNotice, setZonesNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [autoWinConfig, setAutoWinConfig] = useState({ enabled: true, delayHours: 48, skipSundays: true });
+  const [autoWinSaving, setAutoWinSaving] = useState(false);
+  const [autoWinNotice, setAutoWinNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     fetchConfigs();
     fetchHandoffSettings();
     fetchDeliveryZones();
+    fetchOrderAutoWin();
   }, []);
+
+  async function fetchOrderAutoWin() {
+    try {
+      const { data }: any = await api.get("/api/ai/order-auto-win");
+      if (data?.config) setAutoWinConfig(data.config);
+    } catch {}
+  }
+
+  async function handleSaveOrderAutoWin() {
+    setAutoWinSaving(true);
+    setAutoWinNotice(null);
+    try {
+      const { data }: any = await api.put("/api/ai/order-auto-win", autoWinConfig);
+      if (data?.config) setAutoWinConfig(data.config);
+      setAutoWinNotice({ ok: true, text: "Auto-cierre de ventas guardado." });
+    } catch (e: any) {
+      setAutoWinNotice({ ok: false, text: "Error: " + (e.response?.data?.error || e.message) });
+    } finally {
+      setAutoWinSaving(false);
+    }
+  }
 
   async function fetchDeliveryZones() {
     try {
@@ -1806,6 +1831,84 @@ function AISettings() {
           >
             <Save size={15} />
             {zonesSaving ? "Guardando..." : "Guardar zonas"}
+          </button>
+        )}
+      </div>
+
+      {/* Cierre automático de ventas (Meta Purchase) */}
+      <div className="card mb-6 space-y-4">
+        <div>
+          <h3 className="text-lg font-semibold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
+            <Clock size={18} className="text-emerald-500" />
+            Cierre automático de ventas (Meta Purchase)
+          </h3>
+          <p className="text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>
+            Si un pedido confirmado (con GPS o encomienda) no se marca como perdido antes del plazo, pasa solo a Ganada y reporta Purchase a Meta. Los que quedan en Falta GPS no se autocerran.
+          </p>
+        </div>
+
+        <label className="flex items-center gap-2 text-sm cursor-pointer" style={{ color: "var(--text-primary)" }}>
+          <input
+            type="checkbox"
+            checked={autoWinConfig.enabled}
+            onChange={(e) => setAutoWinConfig({ ...autoWinConfig, enabled: e.target.checked })}
+            disabled={!isAdmin}
+            className="rounded"
+          />
+          Activar cierre automático de pedidos confirmados
+        </label>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1" style={{ color: "var(--text-secondary)" }}>
+              Esperar antes de marcar como Ganada
+            </label>
+            <select
+              value={autoWinConfig.delayHours}
+              onChange={(e) => setAutoWinConfig({ ...autoWinConfig, delayHours: Number(e.target.value) })}
+              disabled={!isAdmin || !autoWinConfig.enabled}
+              className="input w-full rounded-xl text-sm"
+            >
+              <option value={24}>24 horas</option>
+              <option value={48}>48 horas (recomendado)</option>
+              <option value={72}>72 horas</option>
+            </select>
+          </div>
+          <div className="flex items-end pb-2">
+            <label className="flex items-center gap-2 text-xs cursor-pointer" style={{ color: "var(--text-secondary)" }}>
+              <input
+                type="checkbox"
+                checked={autoWinConfig.skipSundays}
+                onChange={(e) => setAutoWinConfig({ ...autoWinConfig, skipSundays: e.target.checked })}
+                disabled={!isAdmin || !autoWinConfig.enabled}
+                className="rounded"
+              />
+              Saltar domingos (+24h si el plazo cruza domingo)
+            </label>
+          </div>
+        </div>
+
+        {autoWinNotice && (
+          <div
+            className={`rounded-xl px-3 py-2 text-xs ${
+              autoWinNotice.ok
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+            }`}
+          >
+            {autoWinNotice.text}
+          </div>
+        )}
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={handleSaveOrderAutoWin}
+            disabled={autoWinSaving}
+            className="btn-primary rounded-xl text-sm disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            <Save size={15} />
+            {autoWinSaving ? "Guardando..." : "Guardar auto-cierre"}
           </button>
         )}
       </div>

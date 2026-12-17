@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import * as aiService from "../services/ai.service";
 import * as deliveryZonesService from "../services/delivery-zones.service";
+import * as orderAutoWinService from "../services/order-auto-win.service";
 import { decrypt, isEncrypted } from "../services/crypto.service";
 import { z } from "zod";
 import { AuthRequest } from "../middleware/auth";
@@ -123,5 +124,23 @@ export async function updateDeliveryZones(req: AuthRequest, res: Response) {
     res.json({ zones });
   } catch (error: any) {
     res.status(400).json({ error: error.message || "Error guardando zonas de delivery" });
+  }
+}
+
+export async function getOrderAutoWin(req: AuthRequest, res: Response) {
+  try {
+    const config = await orderAutoWinService.getOrderAutoWinConfig(req.user?.orgId);
+    res.json({ config });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message || "Error obteniendo auto-cierre de ventas" });
+  }
+}
+
+export async function updateOrderAutoWin(req: AuthRequest, res: Response) {
+  try {
+    const config = await orderAutoWinService.saveOrderAutoWinConfig(req.user?.orgId, req.body || {});
+    res.json({ config });
+  } catch (error: any) {
+    res.status(400).json({ error: error.message || "Error guardando auto-cierre de ventas" });
   }
 }

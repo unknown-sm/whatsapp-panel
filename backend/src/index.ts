@@ -41,6 +41,7 @@ import { runPendingWebhookEvents } from "./services/webhook-event.service";
 import { checkHumanSlaAlerts, recoverUnansweredConversations } from "./services/whatsapp.service";
 import { checkScheduledDailyDispatches, getParaguayClockNow } from "./services/dispatch.service";
 import { checkScheduledPostSaleMessages } from "./services/post-sale.service";
+import { checkAutoWinConfirmedOrders } from "./services/order-auto-win.service";
 import { checkFollowUps } from "./services/followup.service";
 import * as reportsService from "./services/reports.service";
 import { checkWeeklySalesLearningDigest } from "./services/sales-learning.service";
@@ -649,6 +650,11 @@ const postSaleInterval = setInterval(() => {
   checkScheduledPostSaleMessages().catch(() => {});
 }, 15 * 60 * 1000);
 
+// Auto-cierre de pedidos confirmados a las 48h -> Meta Purchase (cada 15 min)
+const autoWinInterval = setInterval(() => {
+  checkAutoWinConfirmedOrders().catch((err) => console.error("[AUTO_WIN] Error:", err));
+}, 15 * 60 * 1000);
+
 function gracefulShutdown(signal: string) {
   console.log(`[SHUTDOWN] Señal ${signal} recibida. Cerrando recursos ordenadamente...`);
   clearInterval(webhookInterval);
@@ -662,6 +668,7 @@ function gracefulShutdown(signal: string) {
   clearInterval(dispatchInterval);
   clearInterval(humanSlaInterval);
   clearInterval(postSaleInterval);
+  clearInterval(autoWinInterval);
 
   server.close(async () => {
     console.log("[SHUTDOWN] Servidor HTTP cerrado.");

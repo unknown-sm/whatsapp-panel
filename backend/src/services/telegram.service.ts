@@ -1,6 +1,9 @@
 import crypto from "crypto";
 import prisma from "../lib/prisma";
+import { getIo } from "../lib/socket";
 import { encrypt, decrypt } from "./crypto.service";
+import { resolveContactSaleOutcome } from "./pipeline.service";
+import { DEFAULT_ORDER_AUTO_WIN_CONFIG, getOrderAutoWinConfig } from "./order-auto-win.service";
 
 export interface TelegramStoredConfig {
   botTokenEncrypted?: string;
@@ -77,7 +80,20 @@ export function parseTelegramIncomingCommand(text: string): TelegramIncomingComm
 
 export interface TelegramInlineButton {
   text: string;
-  url: string;
+  url?: string;
+  callback_data?: string;
+}
+
+export function parseTelegramDealCallback(
+  data: string | undefined | null,
+): { outcome: "WON" | "LOST"; dealId: string } | null {
+  const clean = String(data || "").trim();
+  const m = clean.match(/^deal:(won|lost):([a-zA-Z0-9_-]{8,50})$/i);
+  if (!m) return null;
+  return {
+    outcome: m[1].toLowerCase() === "won" ? "WON" : "LOST",
+    dealId: m[2],
+  };
 }
 
 const SETTING_PREFIX = "telegram_config_";
@@ -183,6 +199,8 @@ export function buildTelegramOrderMessage(params: {
   city?: string | null;
   hasGps?: boolean;
   deliveryNote?: string | null;
+  dealId?: string | null;
+  autoWinHours?: number | null;
   conversationId: string;
   appUrl: string;
 }): { html: string; buttons: TelegramInlineButton[][] } {
@@ -208,10 +226,22 @@ export function buildTelegramOrderMessage(params: {
   if (params.deliveryNote?.trim()) {
     lines.push(`🗓️ <b>Ruta:</b> ${escapeTelegramHtml(params.deliveryNote.trim())}`);
   }
+  if (params.autoWinHours && params.autoWinHours > 0) {
+    lines.push(`⏱️ <i>Se marca ganada automáticamente en ${params.autoWinHours}h si no se cancela.</i>`);
+  }
+
+  const buttons = buildActionButtons(params.conversationId, digits, params.appUrl);
+  if (params.dealId?.trim()) {
+    const cleanDealId = params.dealId.trim();
+    buttons.unshift([
+      { text: "✅ Entregado", callback_data: `deal:won:${cleanDealId}` },
+      { text: "❌ No entregado", callback_data: `deal:lost:${cleanDealId}` },
+    ]);
+  }
 
   return {
     html: lines.join("\n"),
-    buttons: buildActionButtons(params.conversationId, digits, params.appUrl),
+    buttons,
   };
 }
 
@@ -508,6 +538,49 @@ export async function sendTelegramHtml(
       parse_mode: "HTML",
       disable_web_page_preview: true,
       ...(buttons?.length ? { reply_markup: { inline_keyboard: buttons } } : {}),
+    }),
+  });
+  const data = (await res.json().catch(() => null)) as any;
+  if (!res.ok || !data?.ok) {
+    return { ok: false, error: data?.description || `HTTP ${res.status}` };
+  }
+  return { ok: true };
+}
+
+export async function answerTelegramCallbackQuery(
+  botToken: string,
+  callbackQueryId: string,
+  text?: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+  await fetchImpl(`https://api.telegram.org/bot${botToken.trim()}/answerCallbackQuery`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      callback_query_id: callbackQueryId,
+      ...(text ? { text } : {}),
+    }),
+  }).catch(() => {});
+}
+
+export async function editTelegramMessage(
+  botToken: string,
+  chatId: string,
+  messageId: number,
+  html: string,
+  buttons?: TelegramInlineButton[][],
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: boolean; error?: string }> {
+  const res = await fetchImpl(`https://api.telegram.org/bot${botToken.trim()}/editMessageText`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chat_id: chatId,
+      message_id: messageId,
+      text: html,
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+      reply_markup: { inline_keyboard: buttons || [] },
     }),
   });
   const data = (await res.json().catch(() => null)) as any;
@@ -842,6 +915,7 @@ export async function notifyTelegramOrder(
     city?: string | null;
     hasGps?: boolean;
     deliveryNote?: string | null;
+    dealId?: string | null;
     conversationId: string;
     appUrl?: string;
   },
@@ -858,8 +932,10 @@ export async function notifyTelegramOrder(
       return;
     }
 
+    const autoWinCfg = await getOrderAutoWinConfig(orgId).catch(() => DEFAULT_ORDER_AUTO_WIN_CONFIG);
     const payload = buildTelegramOrderMessage({
       ...params,
+      autoWinHours: autoWinCfg.enabled ? autoWinCfg.delayHours : null,
       appUrl: params.appUrl || resolveAppUrl(),
     });
     const { errors } = await broadcastToChats(target.botToken, target.chatIds, payload.html, payload.buttons);
@@ -1380,6 +1456,110 @@ export async function pollTelegramUpdates(
           for (const upd of updates) {
             const updateId = Number(upd?.update_id || 0);
             if (updateId > maxUpdateId) maxUpdateId = updateId;
+
+            if (upd?.callback_query) {
+              const cb = upd.callback_query;
+              const cbChatId = cb.message?.chat?.id ? String(cb.message.chat.id) : "";
+              const cbData = typeof cb.data === "string" ? cb.data : "";
+              const isAuthorized =
+                Boolean(cbChatId) &&
+                (subscribedOrderChatIds.has(cbChatId) || subscribedChatIds.has(cbChatId));
+
+              if (!isAuthorized) {
+                await answerTelegramCallbackQuery(token, cb.id, "Chat no autorizado", fetchImpl);
+                processed += 1;
+                continue;
+              }
+
+              const parsed = parseTelegramDealCallback(cbData);
+              if (!parsed) {
+                await answerTelegramCallbackQuery(token, cb.id, undefined, fetchImpl);
+                continue;
+              }
+
+              try {
+                const deal = await prisma.deal.findUnique({ where: { id: parsed.dealId } });
+                if (!deal || !deal.contactId) {
+                  await answerTelegramCallbackQuery(token, cb.id, "Pedido no encontrado", fetchImpl);
+                  processed += 1;
+                  continue;
+                }
+                if (deal.status === parsed.outcome) {
+                  await answerTelegramCallbackQuery(
+                    token,
+                    cb.id,
+                    "Este pedido ya estaba actualizado",
+                    fetchImpl,
+                  );
+                  processed += 1;
+                  continue;
+                }
+
+                const { meta } = await resolveContactSaleOutcome({
+                  contactId: deal.contactId,
+                  outcome: parsed.outcome,
+                  value: deal.value,
+                  dealName: deal.name,
+                  orgId: deal.orgId,
+                });
+                try {
+                  getIo().emit("deal:updated", { contactId: deal.contactId, dealId: deal.id });
+                } catch {}
+
+                const actorName =
+                  [cb.from?.first_name, cb.from?.last_name].filter(Boolean).join(" ") ||
+                  cb.from?.username ||
+                  "Vendedora";
+
+                await answerTelegramCallbackQuery(
+                  token,
+                  cb.id,
+                  parsed.outcome === "WON" ? "✅ Marcado como Entregado" : "❌ Marcado como No entregado",
+                  fetchImpl,
+                );
+
+                if (cbChatId && cb.message?.message_id) {
+                  const baseText = escapeTelegramHtml(cb.message?.text || `Pedido: ${deal.name}`);
+                  const statusTag =
+                    parsed.outcome === "WON"
+                      ? "✅ <b>ENTREGADO (Ganada)</b>"
+                      : "❌ <b>NO ENTREGADO (Perdida)</b>";
+                  const metaNote = meta?.sent
+                    ? ` · Meta ${escapeTelegramHtml(meta.eventName || "")} enviado`
+                    : "";
+                  const updatedHtml = `${baseText}\n\n${statusTag} · por ${escapeTelegramHtml(actorName)}${metaNote}`;
+
+                  const existingRows: any[][] = Array.isArray(cb.message?.reply_markup?.inline_keyboard)
+                    ? cb.message.reply_markup.inline_keyboard
+                    : [];
+                  const preservedUrlButtons: TelegramInlineButton[][] = existingRows
+                    .map((row) =>
+                      Array.isArray(row)
+                        ? row
+                            .filter((btn) => btn && typeof btn.url === "string" && btn.url.trim())
+                            .map((btn) => ({ text: String(btn.text || "Abrir"), url: String(btn.url) }))
+                        : [],
+                    )
+                    .filter((row) => row.length > 0);
+
+                  await editTelegramMessage(
+                    token,
+                    cbChatId,
+                    cb.message.message_id,
+                    updatedHtml,
+                    preservedUrlButtons,
+                    fetchImpl,
+                  ).catch(() => {});
+                }
+
+                processed += 1;
+                replied += 1;
+              } catch (cbErr) {
+                console.warn("[TELEGRAM] Error procesando callback de pedido:", (cbErr as Error).message);
+                await answerTelegramCallbackQuery(token, cb.id, "Error actualizando el pedido", fetchImpl);
+              }
+              continue;
+            }
 
             const msg = upd?.message || upd?.edited_message || upd?.channel_post;
             const chat = msg?.chat || upd?.my_chat_member?.chat;

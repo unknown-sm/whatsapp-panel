@@ -1417,6 +1417,26 @@ async function processBotFlow(conversation: any, userMessage: string) {
             if (isGroupedZone) {
               ensureContactTag(contact.id, "Zona alejada", "#F59E0B").catch(() => {});
             }
+            let createdDealId: string | undefined;
+            try {
+              const { deal } = await createOrUpdateOrderDealForContact({
+                contactId: contact.id,
+                contactName: contact.name,
+                contactPhone: contact.phone,
+                orgId: conversation.orgId,
+                summary: prepared.confirmedOrder.summary,
+                value: prepared.confirmedOrder.value,
+                city: prepared.confirmedOrder.city,
+                ...(isGroupedZone ? { extraTags: ["zona-alejada"] } : {}),
+              });
+              createdDealId = deal.id;
+              if (!deal.metaOrderEventSentAt) {
+                dispatchOrderCreatedToMeta(deal).catch(() => {});
+              }
+              getIo().emit("deal:updated", { contactId: contact.id, dealId: deal.id });
+            } catch (orderErr) {
+              console.error("[PIPELINE] Error creando deal automatico desde IA:", orderErr);
+            }
             notifyTelegramOrder(conversation.orgId || contact.orgId || "", {
               contactName: contact.name,
               contactPhone: contact.phone,
@@ -1429,27 +1449,10 @@ async function processBotFlow(conversation: any, userMessage: string) {
                     deliveryNote: `Zona alejada (${orderZone.matchedCity || prepared.confirmedOrder.city}) · agrupar ruta (${deliveryZones.groupedDefaultDay})`,
                   }
                 : {}),
+              dealId: createdDealId,
               conversationId: conversation.id,
               appUrl: resolveAppUrl(),
             }).catch(() => {});
-            try {
-              const { deal } = await createOrUpdateOrderDealForContact({
-                contactId: contact.id,
-                contactName: contact.name,
-                contactPhone: contact.phone,
-                orgId: conversation.orgId,
-                summary: prepared.confirmedOrder.summary,
-                value: prepared.confirmedOrder.value,
-                city: prepared.confirmedOrder.city,
-                ...(isGroupedZone ? { extraTags: ["zona-alejada"] } : {}),
-              });
-              if (!deal.metaOrderEventSentAt) {
-                dispatchOrderCreatedToMeta(deal).catch(() => {});
-              }
-              getIo().emit("deal:updated", { contactId: contact.id, dealId: deal.id });
-            } catch (orderErr) {
-              console.error("[PIPELINE] Error creando deal automatico desde IA:", orderErr);
-            }
           }
 
           if (prepared.pendingOrder && !prepared.confirmedOrder) {

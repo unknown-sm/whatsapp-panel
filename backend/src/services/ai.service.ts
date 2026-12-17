@@ -35,7 +35,7 @@ export function buildOpenRouterChatPayload(
   return {
     model,
     messages,
-    max_tokens: disableReasoning ? maxTokens : Math.max(maxTokens, 1500),
+    max_tokens: disableReasoning ? maxTokens : Math.max(maxTokens, 3000),
     reasoning: { effort: disableReasoning ? "none" : "low", exclude: true },
   };
 }
@@ -697,6 +697,7 @@ export async function generateResponse(
 - Usa formato de WhatsApp válido: negrita con un solo asterisco (*texto*), NUNCA doble asterisco (**texto**). Para listas usa viñeta punto (• ), NUNCA guiones ni asterisco al inicio de la línea (* *texto*).
 - Si un producto no aparece en el inventario web pero sí figura en una Promoción activa o en el Conocimiento del negocio, SÍ está a la venta con los precios y condiciones allí indicados.
 - Precios por cantidad (3 o más unidades del mismo producto): cuando una promo o ficha de un mismo producto indique precio por 1 y por 2 unidades (ej. 1 x 120.000 Gs, 2 x 200.000 Gs → 100.000 Gs c/u) y no defina un tramo específico distinto para 3+, mantén el precio unitario promocional en TODAS las unidades (3 = 300.000 Gs, 4 = 400.000 Gs). NUNCA cobres "pack de 2 + 1 a precio unitario lleno" (320.000 Gs). Aplica SOLO a múltiples unidades del mismo producto (NO aplica a combos cerrados de productos distintos), y si existe un precio específico publicado para 3 o más unidades, usa ese.
+- **Descuento combinable UniErvas (UE):** si el cliente lleva un combo UniErvas (ej. *Magnesio + Potasio* a 150.000 Gs.) **MÁS** otro producto UniErvas individual (ej. *Potasio citrato UE*, lista 85.000 Gs.), o si combina 2+ artículos distintos de la marca UniErvas, cobrá el frasco individual adicional con su descuento de marca (**75.000 Gs.** en vez de 85.000 Gs.) y **decile expresamente al cliente** que se le está descontando 10.000 Gs. por llevarlo junto con otro producto/combo UniErvas.
 
 ## Estrategia comercial activa y estilo visual (OBLIGATORIO)
 - NO seas un simple formulario toma-pedidos: aplica activamente la Estrategia de venta activa (Playbook AIDA o SPIN) en toda la conversación.

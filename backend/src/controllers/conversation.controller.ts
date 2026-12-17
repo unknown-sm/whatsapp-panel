@@ -10,6 +10,8 @@ import * as templateService from "../services/template.service";
 import { addScoreByCondition } from "../services/leadscore.service";
 import { resolveEngine } from "../services/whatsapp-engine";
 import { clearConversationTelegramAlerts } from "../services/telegram.service";
+import { isGenericOrEmojiContactName } from "../services/bot-response.service";
+import { normalizeParaguayPhone, parseContactsText } from "../services/contact-import.service";
 import prisma from "../lib/prisma";
 import { getIo } from "../lib/socket";
 import { z } from "zod";
@@ -471,37 +473,63 @@ export async function sendMedia(req: Request, res: Response) {
   }
 }
 
-/* Bulk contacts import (CSV) */
+/* Bulk contacts import (.vcf vCard / CSV) */
 export async function importContacts(req: Request, res: Response) {
   try {
     const orgId = requireOrgId(req, res);
     if (!orgId) return;
-    const { contacts } = req.body as { contacts: { phone: string; name?: string }[] };
-    if (!contacts || !Array.isArray(contacts) || contacts.length === 0) {
-      return res.status(400).json({ error: "contacts[] requerido (array de {phone, name?})" });
+    const { contacts: rawContacts, rawText, overwriteExisting } = req.body as {
+      contacts?: { phone: string; name?: string }[];
+      rawText?: string;
+      overwriteExisting?: boolean;
+    };
+
+    const parsedFromText = typeof rawText === "string" && rawText.trim() ? parseContactsText(rawText) : [];
+    const contacts = Array.isArray(rawContacts) && rawContacts.length > 0 ? rawContacts : parsedFromText;
+
+    if (!contacts || contacts.length === 0) {
+      return res.status(400).json({ error: "No se encontraron contactos válidos (.vcf o .csv con nombre y teléfono)" });
     }
-    if (contacts.length > 1000) {
-      return res.status(400).json({ error: "Maximo 1000 contactos por carga" });
+    if (contacts.length > 5000) {
+      return res.status(400).json({ error: "Maximo 5000 contactos por carga" });
     }
 
     let created = 0;
+    let updated = 0;
     let skipped = 0;
     const errors: string[] = [];
 
     for (const item of contacts) {
       try {
-        if (!item.phone || !/^\d{7,15}$/.test(item.phone)) {
+        const phone = normalizeParaguayPhone(item.phone);
+        if (!phone) {
           errors.push(`Telefono invalido: ${item.phone}`);
           skipped++;
           continue;
         }
-        const existing = await prisma.contact.findUnique({ where: { phone: item.phone } });
+        const cleanName = typeof item.name === "string" ? item.name.trim().slice(0, 100) : "";
+        const existing = await prisma.contact.findUnique({ where: { phone } });
         if (existing) {
-          // No reasignar contactos de otra organización
-          skipped++;
+          if (existing.orgId && existing.orgId !== orgId) {
+            skipped++;
+            continue;
+          }
+          const canUpdateName =
+            Boolean(cleanName) &&
+            !isGenericOrEmojiContactName(cleanName) &&
+            (Boolean(overwriteExisting) || isGenericOrEmojiContactName(existing.name));
+          if (canUpdateName && existing.name !== cleanName) {
+            await prisma.contact.update({
+              where: { id: existing.id },
+              data: { name: cleanName, ...(!existing.orgId ? { orgId } : {}) },
+            });
+            updated++;
+          } else {
+            skipped++;
+          }
           continue;
         }
-        await prisma.contact.create({ data: { phone: item.phone, name: item.name || null, orgId } });
+        await prisma.contact.create({ data: { phone, name: cleanName || null, orgId } });
         created++;
       } catch (err: any) {
         errors.push(`${item.phone}: ${err.message}`);
@@ -509,7 +537,35 @@ export async function importContacts(req: Request, res: Response) {
       }
     }
 
-    res.json({ created, skipped, errors: errors.slice(0, 10), total: contacts.length });
+    if (created > 0 || updated > 0) {
+      getIo().emit("conversation:updated", { contactsImported: true });
+    }
+
+    res.json({ created, updated, skipped, errors: errors.slice(0, 10), total: contacts.length });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+export async function updateContactName(req: Request, res: Response) {
+  try {
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const rawName = typeof req.body?.name === "string" ? req.body.name.trim().slice(0, 100) : "";
+    if (!rawName) {
+      return res.status(400).json({ error: "El nombre no puede estar vacío" });
+    }
+    const existing = await prisma.contact.findFirst({
+      where: { id: req.params.id, orgId },
+      select: { id: true },
+    });
+    if (!existing) return res.status(404).json({ error: "Contacto no encontrado" });
+    const contact = await prisma.contact.update({
+      where: { id: existing.id },
+      data: { name: rawName },
+    });
+    getIo().emit("conversation:updated", { contactId: contact.id, name: rawName });
+    res.json({ contact });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }

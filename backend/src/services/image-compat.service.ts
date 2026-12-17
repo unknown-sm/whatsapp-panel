@@ -188,3 +188,41 @@ export async function fetchAndPrepareImageForWhatsApp(
     convertFn: options?.convertFn,
   });
 }
+
+/**
+ * Descarga (y convierte a JPEG/PNG) una imagen externa del catálogo y la guarda en
+ * `/uploads/prod-<hash>.<ext>` para que el navegador del CRM pueda mostrarla en
+ * same-origin aunque el servidor de la tienda envíe `Cross-Origin-Resource-Policy: same-origin`.
+ */
+export async function cacheExternalProductImageLocally(
+  imageUrl: string,
+  uploadsDir = path.resolve(process.cwd(), "uploads"),
+  options?: {
+    prepareFn?: (
+      url: string,
+    ) => Promise<{ buffer: Buffer; mimeType: "image/jpeg" | "image/png"; filename: string }>;
+  },
+): Promise<string | null> {
+  if (!/^https?:\/\//i.test(imageUrl || "")) return null;
+  try {
+    const hash = crypto.createHash("sha1").update(imageUrl.trim()).digest("hex").slice(0, 16);
+    await fs.mkdir(uploadsDir, { recursive: true });
+    for (const ext of [".jpg", ".png"]) {
+      const candidate = `prod-${hash}${ext}`;
+      try {
+        await fs.access(path.join(uploadsDir, candidate));
+        return `/uploads/${candidate}`;
+      } catch {}
+    }
+
+    const prepared = await (options?.prepareFn
+      ? options.prepareFn(imageUrl)
+      : fetchAndPrepareImageForWhatsApp(imageUrl));
+    const ext = prepared.mimeType === "image/png" ? ".png" : ".jpg";
+    const filename = `prod-${hash}${ext}`;
+    await fs.writeFile(path.join(uploadsDir, filename), prepared.buffer);
+    return `/uploads/${filename}`;
+  } catch {
+    return null;
+  }
+}

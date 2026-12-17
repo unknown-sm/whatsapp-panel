@@ -2,7 +2,7 @@ import { Router } from "express";
 import {
   listConversations, getConversation, sendMessage, sendTemplate, assignAgent,
   updateStatus, addNote, addTag, removeTag, listContacts, exportContacts,
-  sendMedia, upload, importContacts, deleteContact, resetBot,
+  sendMedia, upload, importContacts, updateContactName, deleteContact, resetBot,
 } from "../controllers/conversation.controller";
 import { authMiddleware, requireAdmin } from "../middleware/auth";
 
@@ -14,6 +14,7 @@ router.get("/", listConversations);
 router.get("/contacts", listContacts);
 router.get("/contacts/export", requireAdmin, exportContacts);
 router.post("/contacts/import", requireAdmin, importContacts);
+router.patch("/contacts/:id", updateContactName);
 router.delete("/contacts/:id", requireAdmin, deleteContact);
 
 // Dynamic routes AFTER static routes

@@ -469,3 +469,28 @@ test("solicitud de varios productos o catalogo sigue suprimiendo todas las fotos
   assert.equal(result.imageUrl, null);
   assert.deepEqual(result.extraImageUrls, []);
 });
+
+test("no confunde 'varias vitaminas' con catalogo y normaliza PAGINA_ORIGEN de producto hacia el dominio raiz", () => {
+  const multiVitaminKnowledge = `PAGINA_ORIGEN: https://seiva.com.py/producto/omega-3-6-9-magnesio-citrato-120caps-combo
+PRODUCTO: Vitamina A hasta la Z 60 capsulas MX
+FICHA_PRODUCTO: https://seiva.com.py/producto/vitamina-a-hasta-la-z-60-capsulas-mx
+IMAGEN_PRODUCTO: https://seiva.com.py/img/productos/vitamina-a-hasta-la-z-60-capsulas-mx.jpg`;
+
+  const res = prepareBotResponse(
+    "¡Sí! Tenemos *Vitamina A hasta la Z 60 capsulas MX* a *75.000 Gs.* [[IMAGEN:https://seiva.com.py/img/productos/vitamina-a-hasta-la-z-60-capsulas-mx.jpg]]",
+    "quiero una vitamina que tenga varias vitaminas",
+    multiVitaminKnowledge,
+  );
+  assert.equal(res.catalogRequested, false);
+  assert.equal(res.imageUrl, "https://seiva.com.py/img/productos/vitamina-a-hasta-la-z-60-capsulas-mx.jpg");
+  assert.doesNotMatch(res.text, /omega-3-6-9-magnesio-citrato/i);
+
+  const realCatalog = prepareBotResponse(
+    "Tenemos muchas opciones para vos.",
+    "Quiero ver varios productos",
+    multiVitaminKnowledge,
+  );
+  assert.equal(realCatalog.catalogRequested, true);
+  assert.match(realCatalog.text, /https:\/\/seiva\.com\.py$/);
+  assert.doesNotMatch(realCatalog.text, /\/producto\/omega-3-6-9/);
+});

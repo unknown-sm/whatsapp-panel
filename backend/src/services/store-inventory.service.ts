@@ -231,17 +231,19 @@ function formatPromotions(p: StoreProduct): string[] {
       return `${range}: ${formatPriceGs(unitPrice)} c/u (${t.min_cantidad} unidades = ${formatPriceGs(totalAtMin)})`;
     }).join("; ");
     promos.push(`Promociones por cantidad: ${tierText}`);
-  } else if (p.marca_descuento && Number(p.marca_descuento.min_cantidad) > 0 && Number(p.marca_descuento.valor) > 0) {
+  }
+  if (p.marca_descuento && Number(p.marca_descuento.min_cantidad) > 0 && Number(p.marca_descuento.valor) > 0) {
     const md = p.marca_descuento;
-    const range = formatQuantityRange(md.min_cantidad, md.max_cantidad);
+    const brandName = (md.marca_nombre || p.marca || "UniErvas").trim();
     const unitPrice = md.tipo_descuento === "porcentaje"
       ? Math.max(0, Math.round(basePrice * (1 - Number(md.valor) / 100)))
       : Math.max(0, basePrice - Number(md.valor));
-    const totalAtMin = unitPrice * md.min_cantidad;
-    const brandLabel = md.marca_nombre ? ` de ${md.marca_nombre}` : "";
-    promos.push(
-      `Promo por cantidad${brandLabel} (${range}): ${formatPriceGs(unitPrice)} c/u (${md.min_cantidad} unidades = ${formatPriceGs(totalAtMin)})`,
-    );
+    const savings = Math.max(0, basePrice - unitPrice);
+    if (savings > 0) {
+      promos.push(
+        `Descuento combinable marca ${brandName} (aplica llevando ${md.min_cantidad}+ artículos de ${brandName}, incluso combinando productos distintos o sumando un frasco individual ${brandName} a un combo ${brandName}): queda en ${formatPriceGs(unitPrice)} c/u en vez de ${formatPriceGs(basePrice)} (ahorro de ${formatPriceGs(savings)} por unidad; mencioná explícitamente este descuento al cliente)`,
+      );
+    }
   }
 
   if (p.delivery_gratis) {
@@ -402,6 +404,7 @@ export function formatMatchingInventory(
     "Usa EXCLUSIVAMENTE estos datos de stock, precios y promociones por cantidad para los productos listados aquí. Si un producto figura aquí como Estado: DISPONIBLE, ESTÁ EN STOCK aunque cualquier documento o PDF anterior del conocimiento diga 'agotado'.",
     "Indica si está disponible o agotado, pero NO menciones al cliente la cantidad exacta de unidades en stock.",
     "Si el producto tiene 'Promociones por cantidad', menciónala proactivamente incluso si consulta por 1 unidad mostrando SIEMPRE el precio total de la promo (ej: '*2 unidades por 150.000 Gs.*' y opcionalmente el precio unitario).",
+    "Regla de descuento combinable marca UniErvas (UE): si el cliente lleva 2 o más artículos UniErvas (por ejemplo un combo UniErvas + otro frasco UniErvas adicional, o 2 productos UniErvas distintos como Citrato de Magnesio UE + Potasio Citrato UE), aplicá el 'Descuento combinable marca UniErvas' a cada frasco individual elegible (ej: el Potasio Citrato UE adicional queda en *75.000 Gs.* en vez de 85.000 Gs.) y decile expresamente al cliente que le estás aplicando ese descuento combinable.",
     "Si el producto tiene 'Complementos/alternativas disponibles', sugiere uno de forma natural cuando ayude al objetivo del cliente o si el producto consultado está agotado.",
     "Regla de delivery: NUNCA digas 'envío gratis' ni prometas delivery gratis sin saber primero su ciudad. Si aún no dijo su ciudad, menciona siempre 'delivery gratis en Asunción y alrededores' (en pedidos desde 150.000 Gs. o productos con promo incluida) y pregúntale de qué ciudad es. Recién cuando confirme su ciudad: si está en Asunción o alrededores confirma si califica; si es del interior del país, aclara que se envía por encomienda (costo a cargo del cliente según la transportadora, y el pedido se abona previo al despacho).",
     "Si un producto figura como AGOTADO, di claramente que está agotado o sin stock; nunca lo ofrezcas como disponible.",

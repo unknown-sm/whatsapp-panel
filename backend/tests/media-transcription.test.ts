@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mimeToAudioFormat, transcribeViaOpenRouter } from "../src/services/media.service";
+import { describeImageViaOpenRouter, mimeToAudioFormat, transcribeViaOpenRouter } from "../src/services/media.service";
 import { formatInboundContentForAI } from "../src/services/whatsapp.service";
 import { normalizeUploadedMime, shouldConvertAudioToOgg } from "../src/controllers/conversation.controller";
 
@@ -67,5 +67,47 @@ describe("media transcription & AI voice wiring", () => {
     assert.equal(shouldConvertAudioToOgg("audio/ogg;codecs=opus", true), false);
     assert.equal(shouldConvertAudioToOgg("audio/mp4", true), true);
     assert.equal(shouldConvertAudioToOgg("audio/mpeg", false), false);
+  });
+
+  it("analiza capturas de clientes via OpenRouter Vision y las formatea para la IA", async () => {
+    let seenUrl = "";
+    let seenBody: any = null;
+    const fakeFetch: typeof fetch = async (input, init) => {
+      seenUrl = String(input);
+      seenBody = JSON.parse(String(init?.body || "{}"));
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: "Captura web de Seiva: Magnesio citrato 120caps + Potacio 120caps combo — 150.000 Gs.",
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const desc = await describeImageViaOpenRouter(
+      Buffer.from("img-bytes"),
+      "image/jpeg",
+      "sk-or-test",
+      "google/gemini-2.5-flash",
+      fakeFetch,
+    );
+    assert.equal(seenUrl, "https://openrouter.ai/api/v1/chat/completions");
+    assert.equal(seenBody.model, "google/gemini-2.5-flash");
+    assert.match(seenBody.messages[0].content[1].image_url.url, /^data:image\/jpeg;base64,/);
+    assert.match(desc || "", /Magnesio citrato 120caps/);
+
+    assert.equal(
+      formatInboundContentForAI("[image]", desc, { type: "image" }),
+      `[Imagen enviada por el cliente]: ${desc}`,
+    );
+    assert.equal(
+      formatInboundContentForAI("quiero dos de este", desc, { type: "image" }),
+      `quiero dos de este\n[Imagen enviada por el cliente]: ${desc}`,
+    );
   });
 });

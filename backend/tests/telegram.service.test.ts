@@ -139,7 +139,7 @@ describe("telegram.service", () => {
     assert.equal(isOpenRouterReasoningModel("openai/gpt-4o-mini"), false);
 
     const reasoningPayload: any = buildOpenRouterChatPayload("deepseek/deepseek-v4.1-flash-1017", [{ role: "user", content: "hola" }], 512);
-    assert.equal(reasoningPayload.max_tokens, 1500);
+    assert.equal(reasoningPayload.max_tokens, 3000);
     assert.deepEqual(reasoningPayload.reasoning, { effort: "low", exclude: true });
 
     const fallbackPayload: any = buildOpenRouterChatPayload("xiaomi/mimo-v2.6-flash", [{ role: "user", content: "hola" }], 120, true);

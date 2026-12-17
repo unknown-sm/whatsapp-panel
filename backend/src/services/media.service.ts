@@ -210,6 +210,117 @@ export async function transcribeAudioIfPossible(
   }
 }
 
+/* ── Describe customer image / screenshot via Vision ────── */
+
+const DEFAULT_OPENROUTER_VISION_MODEL = "google/gemini-2.5-flash";
+const FALLBACK_OPENROUTER_VISION_MODEL = "openai/gpt-4o-mini";
+const MAX_VISION_IMAGE_BYTES = 8 * 1024 * 1024;
+const VISION_PROMPT =
+  "Describe en 1-2 líneas breves qué producto, combo, presentación (cápsulas/mg/marca) o comprobante se ve en esta imagen enviada por un cliente de una tienda de suplementos y artículos del hogar. Si es captura de pantalla, transcribe exactamente el nombre del producto y precio visible.";
+
+export async function describeImageViaOpenRouter(
+  buffer: Buffer,
+  mimeType: string,
+  apiKey: string,
+  model = process.env.OPENROUTER_VISION_MODEL?.trim() || DEFAULT_OPENROUTER_VISION_MODEL,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string | null> {
+  const cleanMime = (mimeType || "image/jpeg").split(";")[0].trim().toLowerCase();
+  const dataUrl = `data:${cleanMime};base64,${buffer.toString("base64")}`;
+  const res = await fetchImpl("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: 180,
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: VISION_PROMPT },
+            { type: "image_url", image_url: { url: dataUrl } },
+          ],
+        },
+      ],
+    }),
+    signal: AbortSignal.timeout(25_000),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => String(res.status));
+    throw new Error(`OpenRouter Vision ${res.status}: ${errText.slice(0, 200)}`);
+  }
+  const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  return data?.choices?.[0]?.message?.content?.trim() || null;
+}
+
+export async function describeInboundImageIfPossible(
+  mediaId: string,
+  predownloaded?: { buffer: Buffer; mimeType: string },
+): Promise<string | null> {
+  const image = predownloaded || (await downloadMetaMedia(mediaId));
+  if (!image || !image.buffer?.length || image.buffer.length > MAX_VISION_IMAGE_BYTES) {
+    return null;
+  }
+
+  const openrouterCfg = await prisma.aIConfig.findFirst({
+    where: { provider: "openrouter", isActive: true },
+    orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }],
+  });
+  const openrouterKey = openrouterCfg?.apiKey
+    ? (isEncrypted(openrouterCfg.apiKey) ? decrypt(openrouterCfg.apiKey) : openrouterCfg.apiKey)
+    : process.env.OPENROUTER_API_KEY?.trim();
+
+  if (openrouterKey) {
+    const primaryModel = process.env.OPENROUTER_VISION_MODEL?.trim() || DEFAULT_OPENROUTER_VISION_MODEL;
+    const models = primaryModel === FALLBACK_OPENROUTER_VISION_MODEL
+      ? [primaryModel]
+      : [primaryModel, FALLBACK_OPENROUTER_VISION_MODEL];
+    for (const model of models) {
+      try {
+        const desc = await describeImageViaOpenRouter(image.buffer, image.mimeType, openrouterKey, model);
+        if (desc) return desc;
+      } catch (err: any) {
+        console.error(`OpenRouter Vision (${model}) error:`, err.message);
+      }
+    }
+  }
+
+  const openaiCfg = await prisma.aIConfig.findFirst({
+    where: { provider: "openai", isActive: true },
+    orderBy: [{ isDefault: "desc" }, { createdAt: "desc" }],
+  });
+  const openaiKey = openaiCfg?.apiKey
+    ? (isEncrypted(openaiCfg.apiKey) ? decrypt(openaiCfg.apiKey) : openaiCfg.apiKey)
+    : process.env.OPENAI_API_KEY?.trim();
+  if (!openaiKey) return null;
+
+  try {
+    const OpenAI = (await import("openai")).default;
+    const openai = new OpenAI({ apiKey: openaiKey });
+    const cleanMime = (image.mimeType || "image/jpeg").split(";")[0].trim().toLowerCase();
+    const completion = await openai.chat.completions.create({
+      model: "gpt-4o-mini",
+      max_tokens: 180,
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: VISION_PROMPT },
+            { type: "image_url", image_url: { url: `data:${cleanMime};base64,${image.buffer.toString("base64")}` } },
+          ],
+        },
+      ],
+    });
+    return completion.choices?.[0]?.message?.content?.trim() || null;
+  } catch (err: any) {
+    console.error("OpenAI Vision error:", err.message);
+    return null;
+  }
+}
+
 /* ── Extract media info from Meta webhook payload ──────── */
 
 export function extractMediaFromPayload(msg: any) {

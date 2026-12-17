@@ -18,10 +18,12 @@ import { getLiveInventoryContext } from "./store-inventory.service";
 import { getPlaybookPromptForContact } from "./playbook.service";
 import { findMatchingPromoForBot, formatActivePromoPrompt } from "./promo.service";
 import { prepareBotResponse, isGenericOrEmojiContactName } from "./bot-response.service";
+import { normalizeParaguayPhone } from "./contact-import.service";
 import { MessageBatcher } from "./message-batcher.service";
 import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
 import { getParaguayClockNow } from "./dispatch.service";
 import { detectInteriorTrustNeed, getEncomiendaProofConfig, selectEncomiendaProofPhotos } from "./encomienda-proof.service";
+import { cacheExternalProductImageLocally } from "./image-compat.service";
 import {
   DEFAULT_DELIVERY_ZONES_CONFIG,
   detectConversationDeliveryZone,
@@ -123,6 +125,12 @@ export function formatInboundContentForAI(
   const cleanTranscript = transcription?.trim();
   if (!cleanTranscript) return content;
   const cleanContent = (content || "").trim();
+  if (location?.type === "image") {
+    if (!cleanContent || cleanContent === "[image]") {
+      return `[Imagen enviada por el cliente]: ${cleanTranscript}`;
+    }
+    return `${cleanContent}\n[Imagen enviada por el cliente]: ${cleanTranscript}`;
+  }
   if (!cleanContent || cleanContent === "[audio]" || cleanContent === "[voice]") {
     return `[Nota de voz]: ${cleanTranscript}`;
   }
@@ -136,6 +144,34 @@ export async function processIncomingMessage(data: any, organizationId?: string)
   const changes = entry.changes || [];
   for (const change of changes) {
     const value = change.value;
+    if (change.field === "smb_app_state_sync" && Array.isArray(value?.state_sync)) {
+      const orgId = organizationId || null;
+      if (orgId) {
+        for (const syncItem of value.state_sync) {
+          if (syncItem?.type !== "contact" || syncItem?.action === "remove") continue;
+          const rawPhone = syncItem?.contact?.phone_number || syncItem?.metadata?.phone_number;
+          const rawFullName =
+            syncItem?.contact?.full_name ||
+            [syncItem?.contact?.first_name, syncItem?.contact?.last_name].filter(Boolean).join(" ").trim();
+          const phone = normalizeParaguayPhone(rawPhone);
+          const cleanName = typeof rawFullName === "string" ? rawFullName.trim() : "";
+          if (!phone || !cleanName || isGenericOrEmojiContactName(cleanName)) continue;
+          try {
+            const existing = await prisma.contact.findUnique({ where: { phone } });
+            if (!existing) {
+              await prisma.contact.create({ data: { phone, name: cleanName, orgId } });
+            } else if ((!existing.orgId || existing.orgId === orgId) && existing.name !== cleanName) {
+              const updatedContact = await prisma.contact.update({
+                where: { id: existing.id },
+                data: { name: cleanName, ...(!existing.orgId ? { orgId } : {}) },
+              });
+              getIo().emit("conversation:updated", { contactId: updatedContact.id, phone });
+            }
+          } catch {}
+        }
+      }
+      continue;
+    }
     const statuses = value.statuses || [];
     for (const st of statuses) {
       if (st?.status === "failed") {
@@ -297,6 +333,11 @@ export async function processIncomingMessage(data: any, organizationId?: string)
               media.mediaId,
               savedMedia ? { buffer: savedMedia.buffer, mimeType: savedMedia.mimeType } : undefined,
             );
+          } else if (media.type === "image") {
+            transcription = await mediaService.describeInboundImageIfPossible(
+              media.mediaId,
+              savedMedia ? { buffer: savedMedia.buffer, mimeType: savedMedia.mimeType } : undefined,
+            ).catch(() => null);
           }
         } catch (mediaErr) {
           console.error(`[MEDIA] No se pudo descargar archivo ${media.mediaId}:`, mediaErr);
@@ -1004,6 +1045,11 @@ async function processBotFlow(conversation: any, userMessage: string) {
           let sentMediaUrl: string | null = prepared.imageUrl;
           let splitLongCaptionText = false;
           if (prepared.imageUrl) {
+            const localDisplayUrl =
+              (prepared.imageUrl.startsWith("http")
+                ? await cacheExternalProductImageLocally(prepared.imageUrl).catch(() => null)
+                : null) || prepared.imageUrl;
+            sentMediaUrl = localDisplayUrl;
             const captionTooLong = Boolean(prepared.text && prepared.text.length > 1000);
             if (captionTooLong) {
               const imgOk = await engine.sendImageByUrl(contact.phone, prepared.imageUrl);
@@ -1016,7 +1062,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
                     direction: "outbound",
                     type: "image",
                     content: "[image]",
-                    mediaUrl: prepared.imageUrl,
+                    mediaUrl: localDisplayUrl,
                   },
                 });
                 getIo().emit("message:new", { ...imgMsg, timestamp: imgMsg.timestamp.toISOString() });
@@ -1054,6 +1100,10 @@ async function processBotFlow(conversation: any, userMessage: string) {
               await sleep(700);
               const extraSent = await engine.sendImageByUrl(contact.phone, extraUrl);
               if (extraSent) {
+                const localExtraUrl =
+                  (extraUrl.startsWith("http")
+                    ? await cacheExternalProductImageLocally(extraUrl).catch(() => null)
+                    : null) || extraUrl;
                 sessionService.trackOutbound(contact.id).catch(() => {});
                 const extraImgMsg = await prisma.message.create({
                   data: {
@@ -1061,7 +1111,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
                     direction: "outbound",
                     type: "image",
                     content: "[image]",
-                    mediaUrl: extraUrl,
+                    mediaUrl: localExtraUrl,
                   },
                 });
                 getIo().emit("message:new", { ...extraImgMsg, timestamp: extraImgMsg.timestamp.toISOString() });

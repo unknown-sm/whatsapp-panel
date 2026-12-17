@@ -8,7 +8,8 @@ const ORDER_SUMMARY_BLOCK_RE = /resumen\s+de\s+tu\s+pedido/i;
 const GPS_MARKER_RE = /\[Ubicación GPS de WhatsApp recibida:/i;
 const ASKING_LOCATION_RE = /compart[ií]s\s+tu\s+\*?ubicaci[oó]n|necesito\s+tu\s+\*?ubicaci[oó]n|pas[aá](?:me|nos)\s+tu\s+\*?ubicaci[oó]n|mand(?:a|á|ame)\s+tu\s+\*?ubicaci[oó]n/i;
 const FINAL_ORDER_ACK_RE = /ubicaci[oó]n\s+recibida|tu\s+pedido\s+(?:sale|queda\s+(?:confirmado|agendado))|gracias\s+por\s+tu\s+compra|pedido\s+agendado/i;
-const CATALOG_REQUEST = /\b(cat[aá]logo|varios|varias|muchos|muchas|todos|todas|comparar|compara|opciones|ver m[aá]s|otros productos|otras opciones)\b/i;
+const CATALOG_REQUEST =
+  /\b(?:cat[aá]logo|ver\s+m[aá]s|ver\s+todos|ver\s+todas|todos\s+los\s+productos|todas\s+las\s+opciones|varios\s+productos|varias\s+opciones|muchos\s+productos|muchas\s+opciones|otros\s+productos|otras\s+opciones|comparar\s+(?:productos|opciones|todos)|qu[eé]\s+(?:productos|m[aá]s)\s+tienen)\b/i;
 const VISUAL_REQUEST = /\b(foto|fotos|imagen|im[aá]genes|ver|mostr[aá]|mostrame)\b/i;
 const GENERIC_PRODUCT_TOKENS = new Set([
   "de", "del", "el", "la", "y", "con", "combo", "producto",
@@ -317,6 +318,20 @@ function inferPendingOrderOnEscalation(
   return null;
 }
 
+function resolveCatalogUrl(knowledge: string): string | null {
+  const raw = knowledge.match(/^PAGINA_ORIGEN:\s*(https?:\/\/\S+)\s*$/m)?.[1] || null;
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    if (/^\/product(?:o|os)?\//i.test(parsed.pathname)) {
+      return parsed.origin;
+    }
+    return raw;
+  } catch {
+    return raw;
+  }
+}
+
 /**
  * Convierte la respuesta de IA en texto + hasta 2 imágenes de productos como máximo.
  * Solo acepta imágenes presentes en el conocimiento importado: la IA no puede
@@ -348,7 +363,7 @@ export function prepareBotResponse(
       ? (bestProductMatch(userMessage, products)
         || (!options?.activePromoName && lastAssistant ? bestProductMatch(lastAssistant.content, products) : null))
       : null);
-  const catalogUrl = knowledge.match(/^PAGINA_ORIGEN:\s*(https?:\/\/\S+)\s*$/m)?.[1] || null;
+  const catalogUrl = resolveCatalogUrl(knowledge);
 
   const escalateToHuman = HANDOFF_DIRECTIVE.test(response);
   const sendEncomiendaProofs = ENCOMIENDA_PROOFS_DIRECTIVE.test(response);

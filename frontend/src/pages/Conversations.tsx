@@ -9,7 +9,7 @@ import {
   Check, CheckCheck, X, Clock, ChevronRight,
   AlertCircle, AlertTriangle, UserCheck, ArrowRight, ArrowLeft, Hash, Plus, Loader2,
   FileText, Mic, Bot, Pause, Play,
-  Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info, Copy,
+  Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info, Copy, Pencil, Upload,
 } from "lucide-react";
 import { Avatar } from "../components/ui/Avatar";
 import { Badge } from "../components/ui/Badge";
@@ -212,6 +212,11 @@ export default function Conversations() {
   const [latestDeal, setLatestDeal] = useState<ConversationDeal | null>(null);
   const [outcomeSaving, setOutcomeSaving] = useState(false);
   const [outcomeNotice, setOutcomeNotice] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+  const [savingName, setSavingName] = useState(false);
+  const [importingContacts, setImportingContacts] = useState(false);
+  const contactsFileInputRef = useRef<HTMLInputElement>(null);
   const [, setClock] = useState(Date.now());
   const [showContactPanel, setShowContactPanel] = useState(() => {
     try {
@@ -228,6 +233,8 @@ export default function Conversations() {
 
   useEffect(() => {
     selectedConvRef.current = selectedConv;
+    setEditingName(false);
+    setNameDraft(selectedConv?.contact?.name || "");
   }, [selectedConv]);
 
   useEffect(() => {
@@ -562,6 +569,52 @@ export default function Conversations() {
     a.click();
   }
 
+  async function handleImportContactsFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || importingContacts) return;
+    setImportingContacts(true);
+    try {
+      const rawText = await file.text();
+      const { data } = await api.post("/api/conversations/contacts/import", { rawText });
+      await fetchData();
+      window.alert(
+        `Contactos procesados (${data.total || 0}): ${data.updated || 0} nombres actualizados, ${data.created || 0} nuevos creados, ${data.skipped || 0} omitidos.`,
+      );
+    } catch (err: any) {
+      window.alert(apiError(err, "No se pudo importar el archivo de contactos (.vcf o .csv)."));
+    } finally {
+      setImportingContacts(false);
+    }
+  }
+
+  async function handleSaveContactName(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    if (!selectedConv || savingName) return;
+    const trimmed = nameDraft.trim();
+    if (!trimmed) return;
+    setSavingName(true);
+    setActionError(null);
+    try {
+      await api.patch(`/api/conversations/contacts/${selectedConv.contact.id}`, { name: trimmed });
+      setSelectedConv((prev) =>
+        prev ? { ...prev, contact: { ...prev.contact, name: trimmed } } : prev,
+      );
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.contact.id === selectedConv.contact.id
+            ? { ...c, contact: { ...c.contact, name: trimmed } }
+            : c,
+        ),
+      );
+      setEditingName(false);
+    } catch (err: any) {
+      setActionError(apiError(err, "No se pudo actualizar el nombre del contacto."));
+    } finally {
+      setSavingName(false);
+    }
+  }
+
   async function deleteContact(contactId: string) {
     if (!confirm("Eliminar contacto y todas sus conversaciones?")) return;
     await api.delete(`/api/conversations/contacts/${contactId}`);
@@ -589,9 +642,27 @@ export default function Conversations() {
                 <Users size={14} />
               </button>
               {isAdmin && (
-                <button onClick={exportContacts} className="btn-icon" title="Exportar CSV">
-                  <Download size={14} />
-                </button>
+                <>
+                  <input
+                    ref={contactsFileInputRef}
+                    type="file"
+                    accept=".vcf,.csv,.txt"
+                    onChange={handleImportContactsFile}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => contactsFileInputRef.current?.click()}
+                    disabled={importingContacts}
+                    className="btn-icon disabled:opacity-50"
+                    title="Importar agenda (.vcf o .csv) para sincronizar nombres"
+                  >
+                    {importingContacts ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+                  </button>
+                  <button onClick={exportContacts} className="btn-icon" title="Exportar CSV">
+                    <Download size={14} />
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -768,11 +839,58 @@ export default function Conversations() {
                   <Avatar id={selectedConv.contact.id} name={selectedConv.contact.name || selectedConv.contact.phone} size="md" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <p className="text-[15px] font-[650] text-ink tracking-tight truncate">
-                        {selectedConv.contact.name || selectedConv.contact.phone}
-                      </p>
-                      {getWindowState(selectedConv).open && (
-                        <span className="w-2 h-2 rounded-full bg-success flex-shrink-0" title="Ventana de atención abierta" />
+                      {editingName ? (
+                        <form onSubmit={handleSaveContactName} className="flex items-center gap-1 min-w-0 flex-1 max-w-xs">
+                          <input
+                            type="text"
+                            value={nameDraft}
+                            onChange={(e) => setNameDraft(e.target.value)}
+                            autoFocus
+                            maxLength={100}
+                            placeholder="Nombre del cliente"
+                            className="h-7 px-2 rounded-lg border border-border bg-[var(--bg-surface)] text-[13px] text-ink min-w-0 flex-1 focus:outline-none focus:border-violet-500"
+                          />
+                          <button
+                            type="submit"
+                            disabled={savingName || !nameDraft.trim()}
+                            className="w-7 h-7 rounded-lg bg-violet-600 text-white flex items-center justify-center flex-shrink-0 disabled:opacity-50"
+                            title="Guardar nombre"
+                          >
+                            {savingName ? <Loader2 size={12} className="animate-spin" /> : <Check size={13} />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingName(false);
+                              setNameDraft(selectedConv.contact.name || "");
+                            }}
+                            className="w-7 h-7 rounded-lg border border-border text-ink-3 hover:text-ink flex items-center justify-center flex-shrink-0"
+                            title="Cancelar"
+                          >
+                            <X size={13} />
+                          </button>
+                        </form>
+                      ) : (
+                        <>
+                          <p className="text-[15px] font-[650] text-ink tracking-tight truncate">
+                            {selectedConv.contact.name || selectedConv.contact.phone}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNameDraft(selectedConv.contact.name || "");
+                              setEditingName(true);
+                            }}
+                            className="p-1 rounded-md text-ink-3 hover:text-ink hover:bg-[var(--bg-hover)] flex-shrink-0 transition-colors"
+                            title="Editar nombre del contacto"
+                            aria-label="Editar nombre del contacto"
+                          >
+                            <Pencil size={12} />
+                          </button>
+                          {getWindowState(selectedConv).open && (
+                            <span className="w-2 h-2 rounded-full bg-success flex-shrink-0" title="Ventana de atención abierta" />
+                          )}
+                        </>
                       )}
                     </div>
                     <div className="flex items-center gap-2 min-w-0">

@@ -290,4 +290,32 @@ describe("store-inventory.service", () => {
     const cIdx = d3Out.indexOf("- Vitamina C & Zinci 650mg MX");
     assert.ok(d3Idx >= 0 && cIdx >= 0 && d3Idx < cIdx, "d3 debe priorizar Vitamina D3 sobre Vitamina C");
   });
+
+  it("emite el descuento combinable marca UniErvas aunque el producto ya tenga price_tiers (75.000 Gs. en vez de 85.000 Gs.)", () => {
+    const uervasProduct: StoreProduct = {
+      id: 158,
+      nombre: "Potasio citrato 120 capsulas 500mg UE",
+      precio: 85000,
+      stock: 4,
+      activo: true,
+      marca: "UniErvas",
+      price_tiers: [{ min_cantidad: 2, max_cantidad: null, descuento: 10000 }],
+      marca_descuento: {
+        marca_nombre: "UniErvas",
+        min_cantidad: 2,
+        max_cantidad: null,
+        tipo_descuento: "monto_fijo",
+        valor: 10000,
+      },
+    };
+
+    const out = formatMatchingInventory(
+      [uervasProduct],
+      [{ role: "user", content: "potasio citrato" }],
+      "https://seiva.com.py",
+    );
+    assert.match(out, /Promociones por cantidad: 2 o más unidades: 75\.000 Gs\. c\/u/);
+    assert.match(out, /Descuento combinable marca UniErvas.*75\.000 Gs\. c\/u en vez de 85\.000 Gs\./);
+    assert.match(out, /ahorro de 10\.000 Gs\. por unidad/);
+  });
 });

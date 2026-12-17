@@ -115,7 +115,10 @@ export async function sendMessage(conversationId: string, content: string, direc
   });
   if (!conv) throw new Error("Conversación no encontrada");
 
+  let sentWamid: string | undefined;
   if (direction === "outbound") {
+    // Detener inmediatamente cualquier tanda de respuesta que el bot tuviera en cola.
+    import("./whatsapp.service").then((m) => m.cancelPendingBotReply(conversationId)).catch(() => {});
     // Gate de la ventana de 24h de Meta: texto libre solo con ventana abierta
     const { canSendFreeForm, trackOutbound } = await import("./session.service");
     const window = await canSendFreeForm(conv.contact.id);
@@ -125,13 +128,20 @@ export async function sendMessage(conversationId: string, content: string, direc
       throw err;
     }
     const { resolveEngine } = await import("./whatsapp-engine");
-    const sent = await resolveEngine().sendText(conv.contact.phone, content);
-    if (!sent) throw new Error("Meta rechazó el envío del mensaje");
+    const sendRes = await resolveEngine().sendTextWithId(conv.contact.phone, content);
+    if (!sendRes.ok) throw new Error("Meta rechazó el envío del mensaje");
+    sentWamid = sendRes.wamid;
     trackOutbound(conv.contact.id).catch(() => {});
   }
 
   const message = await prisma.message.create({
-    data: { conversationId, direction, type: "text", content },
+    data: {
+      conversationId,
+      direction,
+      type: "text",
+      content,
+      ...(sentWamid ? { externalId: sentWamid } : {}),
+    },
   });
 
   const cleanVars = clearConversationTelegramAlerts(conv.contextVars);

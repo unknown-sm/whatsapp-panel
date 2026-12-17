@@ -102,6 +102,7 @@ export async function sendMessage(req: Request, res: Response) {
     const { content } = z.object({ content: z.string().min(1) }).parse(req.body);
     const message = await convService.sendMessage(req.params.id, content, "outbound", (req as any).user?.id);
     getIo().to(req.params.id).emit("message:new", message);
+    getIo().emit("conversation:updated", { id: req.params.id, humanTakeover: true, updatedAt: new Date() });
     // Lead scoring: MESSAGE_SENT
     try {
       const conv = await prisma.conversation.findUnique({ where: { id: req.params.id }, select: { contactId: true } });
@@ -169,6 +170,8 @@ export async function sendTemplate(req: Request, res: Response) {
     });
 
     const { trackOutbound } = await import("../services/session.service");
+    const { cancelPendingBotReply } = await import("../services/whatsapp.service");
+    cancelPendingBotReply(conversation.id);
     await trackOutbound(conversation.contact.id).catch(() => {});
     const { refreshFollowUpSchedule } = await import("../services/followup.service");
     await refreshFollowUpSchedule(conversation.id).catch(() => {});
@@ -376,6 +379,8 @@ export async function sendMedia(req: Request, res: Response) {
 
     // Gate de la ventana de 24h: media también requiere ventana abierta
     const { canSendFreeForm, trackOutbound } = await import("../services/session.service");
+    const { cancelPendingBotReply } = await import("../services/whatsapp.service");
+    cancelPendingBotReply(conversation.id);
     const window = await canSendFreeForm(conversation.contact.id);
     if (!window.allowed) {
       try { fs.unlinkSync(file.path); } catch {}
@@ -464,7 +469,7 @@ export async function sendMedia(req: Request, res: Response) {
       ...message,
       timestamp: message.timestamp.toISOString(),
     });
-    getIo().emit("conversation:updated", { id: conversation.id, updatedAt: new Date() });
+    getIo().emit("conversation:updated", { id: conversation.id, humanTakeover: true, updatedAt: new Date() });
 
     res.json({ success: true, message });
   } catch (err: any) {

@@ -96,6 +96,49 @@ const botMessageBatcher = new MessageBatcher<{ text: string; inboundMessageId?: 
   },
 );
 
+export function cancelPendingBotReply(conversationId: string): boolean {
+  return botMessageBatcher.cancel(conversationId);
+}
+
+export interface ParsedSmbMessageEcho {
+  externalId?: string;
+  customerPhone: string;
+  type: string;
+  text: string;
+  timestampMs?: number;
+}
+
+export function extractSmbMessageEchoes(change: any): ParsedSmbMessageEcho[] {
+  const value = change?.value;
+  const echoes = value?.message_echoes;
+  if (change?.field !== "smb_message_echoes" && !Array.isArray(echoes)) return [];
+  if (!Array.isArray(echoes)) return [];
+
+  const out: ParsedSmbMessageEcho[] = [];
+  for (const echo of echoes) {
+    if (!echo || typeof echo !== "object") continue;
+    const customerPhone = normalizeParaguayPhone(echo.to || echo.recipient_id);
+    if (!customerPhone) continue;
+    const rawType = typeof echo.type === "string" ? echo.type.toLowerCase() : "text";
+    const type = rawType || "text";
+    const bodyText =
+      (typeof echo.text?.body === "string" ? echo.text.body : "") ||
+      (typeof echo[type]?.caption === "string" ? echo[type].caption : "") ||
+      (typeof echo.interactive?.body?.text === "string" ? echo.interactive.body.text : "");
+    const text = (bodyText || `[${type}]`).trim();
+    const externalId = typeof echo.id === "string" && echo.id.trim() ? echo.id.trim() : undefined;
+    const tsSec = Number(echo.timestamp || 0);
+    out.push({
+      ...(externalId ? { externalId } : {}),
+      customerPhone,
+      type,
+      text,
+      ...(Number.isFinite(tsSec) && tsSec > 0 ? { timestampMs: tsSec * 1000 } : {}),
+    });
+  }
+  return out;
+}
+
 export async function sendWhatsAppMessage(phoneNumber: string, message: string): Promise<boolean> {
   return engine.sendText(phoneNumber, message);
 }
@@ -185,6 +228,66 @@ export async function processIncomingMessage(data: any, organizationId?: string)
             }
           } catch {}
         }
+      }
+      continue;
+    }
+    const smbEchoes = extractSmbMessageEchoes(change);
+    if (smbEchoes.length > 0) {
+      const orgId = organizationId || null;
+      for (const echo of smbEchoes) {
+        if (echo.externalId) {
+          const alreadySaved = await prisma.message.findFirst({
+            where: { externalId: echo.externalId },
+            select: { id: true },
+          });
+          if (alreadySaved) continue;
+        }
+        const contact = await prisma.contact.findFirst({
+          where: {
+            phone: echo.customerPhone,
+            ...(orgId ? { orgId } : {}),
+          },
+        });
+        if (!contact) continue;
+        const conv = await prisma.conversation.findFirst({
+          where: {
+            contactId: contact.id,
+            status: { in: ["active", "waiting_agent"] },
+          },
+          orderBy: { updatedAt: "desc" },
+        });
+        if (!conv) continue;
+
+        cancelPendingBotReply(conv.id);
+        const now = new Date();
+        const echoMsg = await prisma.message.create({
+          data: {
+            conversationId: conv.id,
+            direction: "outbound",
+            externalId: echo.externalId || null,
+            type: echo.type,
+            content: echo.text,
+          },
+        });
+        const cleanVars = clearConversationTelegramAlerts(conv.contextVars);
+        await prisma.conversation.update({
+          where: { id: conv.id },
+          data: {
+            updatedAt: now,
+            humanTakeover: true,
+            contextVars: { ...cleanVars, humanTakeoverAt: now.toISOString() },
+          },
+        });
+        sessionService.trackOutbound(contact.id).catch(() => {});
+        import("./followup.service").then((m) => m.refreshFollowUpSchedule(conv.id)).catch(() => {});
+        getIo().emit("message:new", { ...echoMsg, timestamp: echoMsg.timestamp.toISOString() });
+        getIo().emit("conversation:updated", {
+          id: conv.id,
+          contactId: contact.id,
+          humanTakeover: true,
+          updatedAt: now.toISOString(),
+        });
+        console.log(`[HUMAN_TAKEOVER] Intervención humana desde WhatsApp App en ${conv.id} (${echo.customerPhone}); bot pausado`);
       }
       continue;
     }
@@ -733,6 +836,14 @@ async function processBotFlow(conversation: any, userMessage: string) {
   const matchedPromo =
     candidatePromo && candidatePromo.id !== contextVars.activePromo?.id ? candidatePromo : null;
   if (matchedPromo) {
+    const prePromoCheck = await prisma.conversation.findUnique({
+      where: { id: conversation.id },
+      select: { status: true, humanTakeover: true },
+    });
+    if (!prePromoCheck || prePromoCheck.status !== "active" || prePromoCheck.humanTakeover) {
+      console.log(`[BOT] Promo cancelada porque un humano intervino en ${conversation.id}`);
+      return;
+    }
     const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
     if (contact) {
       const engine = resolveEngine();
@@ -910,6 +1021,14 @@ async function processBotFlow(conversation: any, userMessage: string) {
   switch (step.stepType) {
     case "TEXT":
       if (step.message) {
+        const preTextCheck = await prisma.conversation.findUnique({
+          where: { id: conversation.id },
+          select: { status: true, humanTakeover: true },
+        });
+        if (!preTextCheck || preTextCheck.status !== "active" || preTextCheck.humanTakeover) {
+          console.log(`[BOT] Mensaje fijo cancelado porque un humano intervino en ${conversation.id}`);
+          return;
+        }
         const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
         if (contact) {
           const sent = await sendWhatsAppMessage(contact.phone, step.message);
@@ -1051,6 +1170,14 @@ async function processBotFlow(conversation: any, userMessage: string) {
         encomiendaProofsAlreadySent: proofsAlreadySent,
       });
       if (response) {
+        const preSendCheck = await prisma.conversation.findUnique({
+          where: { id: conversation.id },
+          select: { status: true, humanTakeover: true },
+        });
+        if (!preSendCheck || preSendCheck.status !== "active" || preSendCheck.humanTakeover) {
+          console.log(`[BOT] Respuesta IA cancelada porque un humano intervino durante la generación en ${conversation.id}`);
+          return;
+        }
         let contact = contactRecord;
         if (contact) {
           const prepared = prepareBotResponse(response, userMessage, combinedKnowledge, aiMessages, {

@@ -811,6 +811,11 @@ export default function Conversations() {
                     </span>
                   ))}
                   {conv.bot && <span className="pill text-[10.5px] !py-0 !px-2">{conv.bot.name}</span>}
+                  {conv.humanTakeover && conv.status !== "closed" && (
+                    <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                      <Pause size={9} /> IA pausada
+                    </span>
+                  )}
                   {conv.assignedAgent && <span className="text-[10.5px] text-ink-3">{conv.assignedAgent.name}</span>}
                   {conv.status === "waiting_agent" && formatWaitingBadge(conv.messages[0]?.timestamp || conv.updatedAt) && (
                     <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-300">

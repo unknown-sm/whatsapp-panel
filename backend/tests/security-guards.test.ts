@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { sanitizeUserPromptContent } from "../src/services/ai.service";
-import { buildReturningCustomerPrompt, canUseChatReset, shouldAutoResumeAI } from "../src/services/whatsapp.service";
+import { buildReturningCustomerPrompt, canUseChatReset, extractSmbMessageEchoes, shouldAutoResumeAI } from "../src/services/whatsapp.service";
 
 describe("bot security guards", () => {
   it("recorta mensajes excesivamente largos y neutraliza marcadores de imagen inyectados", () => {
@@ -129,5 +129,42 @@ describe("bot security guards", () => {
     assert.match(prompt, /Nombre guardado: Paola Ríos/);
     assert.match(prompt, /GPS guardado: Sí/);
     assert.match(prompt, /250\.000 Gs\. · Ganado/);
+  });
+
+  it("extrae mensajes salientes humanos desde Coexistence (smb_message_echoes) para pausar el bot", () => {
+    const echoes = extractSmbMessageEchoes({
+      field: "smb_message_echoes",
+      value: {
+        message_echoes: [
+          {
+            id: "wamid.echo1",
+            to: "0985439076",
+            type: "text",
+            timestamp: "1797517960",
+            text: { body: "Hola Mirta, el delivery es gratis hoy!" },
+          },
+          {
+            id: "wamid.echo2",
+            to: "+595 983 916746",
+            type: "audio",
+          },
+        ],
+      },
+    });
+    assert.deepEqual(echoes, [
+      {
+        externalId: "wamid.echo1",
+        customerPhone: "595985439076",
+        type: "text",
+        text: "Hola Mirta, el delivery es gratis hoy!",
+        timestampMs: 1797517960 * 1000,
+      },
+      {
+        externalId: "wamid.echo2",
+        customerPhone: "595983916746",
+        type: "audio",
+        text: "[audio]",
+      },
+    ]);
   });
 });

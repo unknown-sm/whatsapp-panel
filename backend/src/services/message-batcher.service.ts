@@ -21,6 +21,16 @@ export class MessageBatcher<T> {
     return this.batches.has(key) || this.inFlight.has(key);
   }
 
+  cancel(key: string): boolean {
+    const pending = this.batches.get(key);
+    if (!pending) return false;
+    if (pending.timer) {
+      clearTimeout(pending.timer);
+    }
+    this.batches.delete(key);
+    return true;
+  }
+
   private runFlush(key: string, items: T[]): void {
     this.inFlight.add(key);
     this.flush(key, items)

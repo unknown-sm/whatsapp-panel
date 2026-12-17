@@ -80,3 +80,20 @@ test("serializa ejecuciones en vuelo para la misma conversacion y expone hasPend
   assert.deepEqual(batches, [["uno"], ["dos"]]);
   assert.equal(batcher.hasPending("conv-serial"), false);
 });
+
+test("cancel detiene cualquier tanda pendiente cuando interviene un humano", async () => {
+  const batches: string[][] = [];
+  const batcher = new MessageBatcher<string>(40, async (_key, items) => {
+    batches.push(items);
+  });
+
+  batcher.push("conv-cancel", "Hola");
+  batcher.push("conv-cancel", "¿Tienen potasio?");
+  assert.equal(batcher.hasPending("conv-cancel"), true);
+  assert.equal(batcher.cancel("conv-cancel"), true);
+  assert.equal(batcher.cancel("conv-cancel"), false);
+
+  await sleep(70);
+  assert.equal(batches.length, 0);
+  assert.equal(batcher.hasPending("conv-cancel"), false);
+});

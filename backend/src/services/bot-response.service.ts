@@ -128,6 +128,7 @@ export function prepareBotResponse(
       .replace(HANDOFF_DIRECTIVE, "")
       .replace(ORDER_DIRECTIVE, ""),
   )
+    .replace(/\*\*([^*\n]+)\*\*/g, "*$1*")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
   if (catalogRequested && catalogUrl && !text.includes(catalogUrl)) {

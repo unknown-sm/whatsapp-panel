@@ -201,3 +201,16 @@ test("elimina 😊 antes de signos de puntuación y con selector de variación",
   assert.doesNotMatch(result.text, /😊/);
   assert.equal(result.text, "¡Perfecto! ¿De qué ciudad sos?");
 });
+
+test("normaliza negritas Markdown **texto** a formato WhatsApp *texto* preservando saltos de línea", () => {
+  const result = prepareBotResponse(
+    "¡Hola! Con el **Filtro Purificador** ahorrás:\n\n• *1 unidad:* 120.000 Gs.\n• **2 unidades:** 200.000 Gs.\n\n¿Cuántas llevás?",
+    "precio",
+    knowledge,
+  );
+  assert.doesNotMatch(result.text, /\*\*/);
+  assert.equal(
+    result.text,
+    "¡Hola! Con el *Filtro Purificador* ahorrás:\n\n• *1 unidad:* 120.000 Gs.\n• *2 unidades:* 200.000 Gs.\n\n¿Cuántas llevás?",
+  );
+});

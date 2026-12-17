@@ -15,6 +15,8 @@ describe("playbook.service", () => {
     });
 
     assert.match(prompt, /Estrategia de venta activa \(AIDA — AIDA - Venta Suplementos\)/);
+    assert.match(prompt, /máximo 2–4 líneas/);
+    assert.match(prompt, /proactiva beneficios concretos/);
     assert.ok(prompt.indexOf("1. Atencion:") < prompt.indexOf("2. Interes:"));
   });
 });

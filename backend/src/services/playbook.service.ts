@@ -285,7 +285,7 @@ export function formatPlaybookPrompt(playbook: {
   return [
     `## Estrategia de venta activa (${playbook.methodology} — ${playbook.name})`,
     ...(playbook.description ? [playbook.description] : []),
-    "Aplica esta guía de forma natural y breve en WhatsApp (sin sonar robótico ni hacer muchas preguntas juntas):",
+    "Aplica esta guía de forma natural y breve en WhatsApp (máximo 2–4 líneas, sin sonar robótico ni hacer muchas preguntas juntas), destacando de forma proactiva beneficios concretos del producto y el ahorro por cantidad (sin esperar a que el cliente lo pregunte):",
     ...stageLines,
   ].join("\n");
 }

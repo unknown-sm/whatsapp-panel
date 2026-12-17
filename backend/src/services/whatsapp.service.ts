@@ -537,11 +537,11 @@ async function processBotFlow(conversation: any, userMessage: string) {
             const openerInstruction = [
               formatActivePromoPrompt(activePromo),
               sentLead,
-              "NO repitas la descripcion, precios ni medidas que ya estan en la imagen/texto.",
-              "Envia SOLO 1 o 2 lineas amables para iniciar la venta siguiendo la ETAPA 1 de la Estrategia de venta activa (Playbook) y el enfoque del nicho arriba indicado:",
-              "- Si el Playbook activo es AIDA (directo): pregunta cuantas unidades/frascos desea llevar y de que ciudad nos escribe (si el texto inicial no incluyo precio, indicalo brevemente desde las reglas o inventario).",
-              "- Si el Playbook activo es SPIN (consultivo): haz primero 1 pregunta consultiva corta segun el nicho (en Suplementos: objetivo de bienestar o si ya lo probo; en Hogar: para cuantas puertas/ambientes o que problema busca resolver) ANTES de empujar cantidad.",
-              "- Si el cliente ya hizo una pregunta concreta en su primer mensaje, respondela primero brevemente.",
+              "NO repitas la lista larga de características ni precios que ya están en la imagen/texto.",
+              "Envia SOLO 2 líneas amables aplicando activamente la Estrategia de venta activa (Playbook) y el enfoque del nicho:",
+              "- Si el Playbook activo es AIDA (directo): destaca en 1 frase corta un beneficio clave del producto o el ahorro de llevar 2+ unidades, y pregunta cuántas unidades desea llevar y de qué ciudad escribe (si el texto inicial no incluyó precio, indícalo brevemente).",
+              "- Si el Playbook activo es SPIN (consultivo): conecta con 1 frase breve de valor del producto y haz 1 pregunta consultiva corta según el nicho (en Suplementos: objetivo de bienestar o si ya lo probó; en Hogar: qué busca resolver o cuántas puertas/ambientes) ANTES de empujar cantidad.",
+              "- Si el cliente ya hizo una pregunta concreta en su primer mensaje, respóndela primero brevemente con el beneficio principal.",
             ].join("\n");
             const openerMessages: { role: string; content: string }[] = [];
             const sys = bot.systemPrompt || cfg.systemPrompt;

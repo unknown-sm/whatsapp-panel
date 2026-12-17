@@ -99,4 +99,17 @@ describe("buildConversationStateGuard", () => {
     assert.match(out, /únicamente al delivery o a una vendedora/);
     assert.match(out, /\[\[DERIVAR_HUMANO\]\]/);
   });
+
+  it("detecta pedido natural corto de ubicacion y solo explica el clip cuando el cliente dice que no sabe enviarla", () => {
+    const out = buildConversationStateGuard([
+      {
+        role: "assistant",
+        content: "¡Genial, *Luque* entra en delivery gratis! ¿Me pasás tu *ubicación por WhatsApp* y tu nombre para agendarlo?",
+      },
+      { role: "user", content: "No sé cómo mandar la ubicación" },
+    ]);
+    assert.match(out, /PROHIBIDO volver a pedir la ubicación GPS/);
+    assert.match(out, /clip 📎 → Ubicación/);
+    assert.doesNotMatch(out, /El cliente YA escribió una dirección/);
+  });
 });

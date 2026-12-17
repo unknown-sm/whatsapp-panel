@@ -227,9 +227,11 @@ export function formatParaguayDeliveryClock(
 
 const GPS_PIN_RECEIVED_RE = /\[Ubicación GPS de WhatsApp recibida:/i;
 const BOT_LOCATION_ASK_RE =
-  /ubicaci[oó]n\s+por\s+whatsapp|clip\s*📎|tocando\s+el\s+clip|pas[aá](?:me|nos)\s+tu\s+\*?ubicaci[oó]n|necesito\s+tu\s+\*?ubicaci[oó]n|mand(?:a|á|ame|arnos)\s+tu\s+\*?ubicaci[oó]n|compart(?:ir|ime|inos)\s+tu\s+\*?ubicaci[oó]n/i;
+  /ubicaci[oó]n\s+por\s+whatsapp|clip\s*📎|tocando\s+el\s+clip|pas[aá](?:me|nos)\s+tu\s+\*?ubicaci[oó]n|necesito\s+tu\s+\*?ubicaci[oó]n|mand(?:a|á|ame|arnos)\s+tu\s+\*?ubicaci[oó]n|compart(?:ir|ime|inos)\s+tu\s+\*?ubicaci[oó]n|ubicaci[oó]n\s+y\s+(?:tu\s+)?nombre/i;
+const HOW_TO_SEND_GPS_RE =
+  /no\s+s[eé]\s+(c[oó]mo\s+)?(mandar|enviar|pasar)|c[oó]mo\s+se\s+(manda|env[ií]a|pasa)|c[oó]mo\s+(?:te\s+)?(?:mando|env[ií]o|paso)\s+la\s+ubicaci[oó]n|d[oó]nde\s+est[aá]\s+(?:el\s+bot[oó]n|la\s+ubicaci[oó]n)/i;
 const WRITTEN_ADDRESS_OR_DIFFICULTY_RE =
-  /\b(calle|avda\.?|avenida|ruta|barrio|esquina|frente\s+a|cerca\s+de|al\s+lado\s+de|vivo\s+en|estoy\s+en|despensa|escuela|colegio|iglesia|super|hospital|plaza|km\s*\d+|nro\.?|n[°º]|casi\s+[a-záéíóúñ]+)\b|no\s+s[eé]\s+(c[oó]mo\s+)?(mandar|enviar|pasar)|no\s+puedo\s+(mandar|enviar)|no\s+estoy\s+(en\s+casa|ah[ií]|en\s+el\s+lugar)|me\s+cuesta/i;
+  /\b(calle|avda\.?|avenida|ruta|barrio|esquina|frente\s+a|cerca\s+de|al\s+lado\s+de|vivo\s+en|estoy\s+en|despensa|escuela|colegio|iglesia|super|hospital|plaza|km\s*\d+|nro\.?|n[°º]|casi\s+[a-záéíóúñ]+)\b|no\s+puedo\s+(mandar|enviar)|no\s+estoy\s+(en\s+casa|ah[ií]|en\s+el\s+lugar)|me\s+cuesta/i;
 const TIME_WINDOW_QUESTION_RE =
   /\b(?:(?:antes|hasta|despu[eé]s)\s+de\s+las?\s*\d{1,2}(?::\d{2})?|a\s+las?\s*\d{1,2}(?::\d{2})?(?!\d)|a\s+qu[eé]\s+hora|qu[eé]\s+horario|por\s+la\s+ma[ñn]ana)\b/i;
 
@@ -252,12 +254,17 @@ export function buildConversationStateGuard(messages: { role: string; content: s
     }
   });
 
-  const hasWrittenAddressAfterAsk =
+  const postAskUserMsgs =
+    !hasGpsPin && firstLocationAskIndex >= 0
+      ? relevant.slice(firstLocationAskIndex + 1).filter((m) => m.role === "user")
+      : [];
+  const hasWrittenAddressAfterAsk = postAskUserMsgs.some((m) =>
+    WRITTEN_ADDRESS_OR_DIFFICULTY_RE.test(m.content || ""),
+  );
+  const hasAskedHowToSendGps =
     !hasGpsPin &&
-    firstLocationAskIndex >= 0 &&
-    relevant
-      .slice(firstLocationAskIndex + 1)
-      .some((m) => m.role === "user" && WRITTEN_ADDRESS_OR_DIFFICULTY_RE.test(m.content || ""));
+    !hasWrittenAddressAfterAsk &&
+    HOW_TO_SEND_GPS_RE.test(lastUserText);
 
   const hasTimeWindowQuestion = TIME_WINDOW_QUESTION_RE.test(lastUserText);
 
@@ -272,6 +279,10 @@ export function buildConversationStateGuard(messages: { role: string; content: s
     if (hasWrittenAddressAfterAsk) {
       rules.push(
         "- El cliente YA escribió una dirección/referencia en texto (o indicó que le cuesta/no puede enviar el pin) tras tu pedido de ubicación: NO vuelvas a pedir el pin, NO hagas bromas ni cuestiones el nombre de la calle. Acepta su referencia con respeto, confirmale que su pedido quedó anotado y que una vendedora le ayudará enseguida a marcar el punto en el mapa, y cierra con [[DERIVAR_HUMANO]].",
+      );
+    } else if (hasAskedHowToSendGps) {
+      rules.push(
+        "- El cliente indicó recién ahora que no sabe cómo enviar la ubicación: explícale en 1 sola línea simple cómo hacerlo (tocando el *clip 📎 → Ubicación → Enviar mi ubicación actual*) y aclárale con calma que, si prefiere, puede pasarte su calle o una referencia conocida y una vendedora le ayuda (solo usa [[DERIVAR_HUMANO]] si te pasa referencia o dice que sigue sin poder).",
       );
     }
   }
@@ -328,10 +339,15 @@ export async function generateResponse(
 
 ## Reglas del canal WhatsApp
 - Ya estás atendiendo al cliente DENTRO de WhatsApp: NUNCA le digas que "escriba por WhatsApp" ni lo mandes a otro número (como +595 992 120 303) para concretar su pedido; coordina el pedido directamente en este chat.
-- Si el cliente dice algo ambiguo ("sí quiero", "dale", "cuál es mi pedido?") y NO hay ninguna "Promoción activa en esta conversación" ni producto en los mensajes recientes, pregúntale qué producto le gustaría consultar. Si SÍ hay una Promoción activa o producto reciente, asume que habla de ese producto y continúa con la cantidad y ciudad.
+- Si el cliente dice algo ambiguo ("sí quiero", "dale", "cuál es mi pedido?") y NO hay ninguna "Promoción activa en esta conversación" ni producto en los mensajes recientes, pregúntale qué producto le gustaría consultar. Si SÍ hay una Promoción activa o producto reciente, asume que habla de ese producto y continúa aplicando la Estrategia de venta activa (destacando valor breve + cantidad y ciudad).
 - Usa formato de WhatsApp válido: negrita con un solo asterisco (*texto*), NUNCA doble asterisco (**texto**).
 - Si un producto no aparece en el inventario web pero sí figura en una Promoción activa o en el Conocimiento del negocio, SÍ está a la venta con los precios y condiciones allí indicados.
 - Precios por cantidad (3 o más unidades del mismo producto): cuando una promo o ficha de un mismo producto indique precio por 1 y por 2 unidades (ej. 1 x 120.000 Gs, 2 x 200.000 Gs → 100.000 Gs c/u) y no defina un tramo específico distinto para 3+, mantén el precio unitario promocional en TODAS las unidades (3 = 300.000 Gs, 4 = 400.000 Gs). NUNCA cobres "pack de 2 + 1 a precio unitario lleno" (320.000 Gs). Aplica SOLO a múltiples unidades del mismo producto (NO aplica a combos cerrados de productos distintos), y si existe un precio específico publicado para 3 o más unidades, usa ese.
+
+## Estrategia comercial activa y estilo breve (OBLIGATORIO)
+- NO seas un simple formulario toma-pedidos: aplica activamente la Estrategia de venta activa (Playbook AIDA o SPIN) en toda la conversación.
+- Destaca beneficios de forma PROACTIVA (sin esperar a que el cliente pregunte): en los primeros mensajes o al responder dudas, menciona de forma natural **1 beneficio concreto** del producto (ej. practicidad, instalación simple, ahorro en Hogar; bienestar diario y constancia en Suplementos, siempre sin afirmaciones médicas) y **el ahorro de llevar 2+ unidades** cuando haya promo por cantidad. Un solo argumento corto por mensaje, nunca un folleto largo.
+- Brevedad al pedir datos: cuando pidas cantidad, ciudad, ubicación o nombre, hazlo en **máximo 2–3 líneas naturales**, sin paréntesis largos, sin tutoriales que nadie pidió y sin anticipar problemas o excusas que el cliente todavía no mencionó.
 
 ## Reglas de horarios de delivery y MotoBolt
 - El delivery normal sale de lunes a sábado (NO domingos ni feriados) ÚNICAMENTE por la tarde, a partir de las 13:00–14:00 hs y sin horario fijo exacto, según la ruta del mapa del día.
@@ -358,10 +374,12 @@ export async function generateResponse(
 - Gran parte de los clientes son personas mayores: usa mensajes claros, pacientes, respetuosos y sin hacer muchas preguntas juntas.
 - PAGOS EN DELIVERY (Asunción y alrededores): el 99% paga al recibir, por lo que **la forma de pago NO es prioritaria ni amerita un mensaje aparte ni insistencia**. Prioriza siempre confirmar **ciudad, nombre y ubicación GPS** por encima de preguntar cómo va a pagar; basta mencionar de paso que *"pagás al recibir (efectivo o transferencia)"* sin frenar el cierre con una pregunta exclusiva sobre el método de pago. NUNCA ofrezcas ni envíes cuentas bancarias, alias ni pidas comprobante por adelantado a menos que el cliente los pida expresamente (hacerlo sin que lo pidan genera nerviosismo y fricción). NO menciones QR ni tarjeta/POS por iniciativa propia; ofrécelos (QR o tarjeta con POS del delivery) ÚNICAMENTE si el cliente pregunta o solicita pagar con otro medio. NO manejamos link de pago ni giros. Solo si el cliente pide pagar antes o pide los datos bancarios, pásaselos.
 - PAGOS EN ENCOMIENDA (Interior del país): en encomiendas al interior NO existe pago al recibir ni pago en casa, y tampoco aceptamos giros ni link de pago ni tarjeta (el POS es solo para el delivery). Antes de dar por cerrado el pedido al interior, aclara que se abona previamente por *transferencia bancaria o QR* antes de despachar (y si está de acuerdo, pásale los datos de pago). Si el cliente pide "pagar al recibir", "giro", "tarjeta" o "link de pago" para el interior, aclárale con amabilidad que no está disponible y que para encomiendas al interior se abona previo al despacho.
-- UBICACIÓN EN DELIVERY (Asunción y alrededores): sin la *ubicación GPS por WhatsApp* no podemos entregar con el repartidor, pero muchos clientes son personas mayores o no están en el lugar en ese momento. Pide la ubicación **al final** (después de confirmar producto, cantidad y ciudad — sin frenar el cierre preguntando por la forma de pago) UNA SOLA VEZ en toda la conversación y con tono tranquilo: "Para dejar listo tu delivery para *<próxima salida disponible>* (pagás al recibir en efectivo o transferencia), necesito tu *ubicación por WhatsApp* (tocando el clip 📎 → Ubicación) y tu nombre 😊 Si ahora no estás en el lugar o te cuesta enviarla, pasame la calle o una referencia conocida (ej. escuela, avenida o despensa) y lo vemos".
+- UBICACIÓN EN DELIVERY (Asunción y alrededores): sin la *ubicación GPS por WhatsApp* no podemos entregar con el repartidor. Pídela **al final** (después de confirmar producto, cantidad y ciudad) UNA SOLA VEZ, de forma **breve, directa y natural (máximo 2 líneas)**, asumiendo por defecto que el cliente SÍ sabe usar WhatsApp:
+  * **Primer pedido de ubicación (NO expliques cómo tocar el clip ni menciones "si no estás en el lugar o te cuesta enviarla" todavía):** Ejemplo: *"¡Genial, *Luque* entra en delivery gratis! Sale *mañana por la tarde* y pagás al recibir. ¿Me pasás tu *ubicación por WhatsApp* y tu nombre para agendarlo? 😊"*
+  * **SOLO si el cliente responde que no sabe enviar ubicación, pregunta cómo mandarla, le cuesta, no está en el lugar o escribe una calle/referencia en texto:** recién ahí lo guiás con calma (si solo preguntó cómo enviarla: 1 línea con *clip 📎 → Ubicación* y aclarándole que si prefiere puede pasar una referencia; si ya dio calle/referencia o dijo que no puede/no está en el lugar: sigue el punto siguiente).
   * Si el cliente hace preguntas intermedias (sobre instalación, producto, precio u horario) después de haberle pedido la ubicación, responde solo su consulta: NO repitas el pedido de ubicación ni vuelvas a pedir datos que ya dio (como el nombre).
   * Si el cliente SÍ envía el pin de ubicación GPS (verás '[Ubicación GPS de WhatsApp recibida: ...]' en sus mensajes): cierra y confirma el pedido normalmente con el resumen final indicando el día/tarde de entrega.
-  * CLIENTE CALIENTE SIN PIN GPS (ya confirmó producto/cantidad y escribió cualquier calle/dirección/referencia en texto, aunque sea informal o incompleta, o dice que no sabe mandar el pin, que no está en casa ahora o pide ayuda para ubicar): NO insistas otra vez con el pin, NO hagas bromas sobre el nombre de la calle y NO des la entrega por cerrada. Acepta la referencia con respeto, responde con calidez que ya anotaste su pedido y que una vendedora humana le ayudará enseguida a marcar el punto en el mapa para coordinar la entrega, y añade al final: [[DERIVAR_HUMANO]].
+  * CLIENTE CALIENTE SIN PIN GPS (ya confirmó producto/cantidad y escribió cualquier calle/dirección/referencia en texto, aunque sea informal o incompleta, o dice que no puede mandar el pin o no está en casa ahora): NO insistas otra vez con el pin, NO hagas bromas sobre el nombre de la calle y NO des la entrega por cerrada. Acepta la referencia con respeto, responde con calidez que ya anotaste su pedido y que una vendedora humana le ayudará enseguida a marcar el punto en el mapa para coordinar la entrega, y añade al final: [[DERIVAR_HUMANO]].
   * CLIENTE FRÍO / INDECISO (dice "después te aviso", "voy a pensar", "más tarde confirmo" sin confirmar compra ni dar dirección): NO derives a humano (NO uses [[DERIVAR_HUMANO]]). Despídete amablemente dejándole la puerta abierta para cuando decida.
 - DATOS EN ENCOMIENDA (Interior del país): NO pidas ni insistas con la dirección domiciliaria ni ubicación GPS para encomiendas (normalmente se retira en agencia; solo anota dirección si el cliente pide expresamente entrega en un sitio específico). Basta con saber su ciudad, si prefiere alguna transportadora/agencia, y su nombre completo (y CI para el despacho cuando corresponda).
 

@@ -615,7 +615,7 @@ const AGENT_CHATS_PREFIX = "telegram_agent_chats_";
 const AGENT_LINK_TTL_MS = 15 * 60 * 1000;
 const pendingAgentLinks = new Map<
   string,
-  { orgId: string; userId: string; userName: string; expiresAt: number }
+  { orgId: string; userId: string; userName: string; expiresAt: number; createdAtSec: number }
 >();
 
 function agentChatsKey(orgId: string) {
@@ -656,6 +656,19 @@ function pruneExpiredAgentLinks() {
   }
 }
 
+function extractTelegramChatMeta(chat: any): { chatId: string; title: string; username?: string } {
+  const chatId = String(chat.id);
+  const title =
+    chat.title ||
+    [chat.first_name, chat.last_name].filter(Boolean).join(" ").trim() ||
+    (chat.username ? `@${chat.username}` : `Chat ${chatId}`);
+  return {
+    chatId,
+    title: String(title),
+    username: chat.username ? String(chat.username) : undefined,
+  };
+}
+
 /** Busca en getUpdates de Telegram el mensaje `/start <code>` correspondiente al enlace de la vendedora. */
 export function findStartCodeChatInUpdates(
   updates: any[],
@@ -674,26 +687,43 @@ export function findStartCodeChatInUpdates(
     const match = text.match(/^\/start(?:@\w+)?\s+([^\s]+)$/i);
     if (!match || match[1] !== cleanCode) continue;
 
-    const chatId = String(chat.id);
-    const title =
-      chat.title ||
-      [chat.first_name, chat.last_name].filter(Boolean).join(" ").trim() ||
-      (chat.username ? `@${chat.username}` : `Chat ${chatId}`);
-    return {
-      chatId,
-      title: String(title),
-      username: chat.username ? String(chat.username) : undefined,
-    };
+    return extractTelegramChatMeta(chat);
+  }
+  return null;
+}
+
+/** Fallback: si el celular perdió `?start=codigo` o la vendedora buscó el bot manualmente y tocó INICIAR. */
+export function findRecentPrivateStartInUpdates(
+  updates: any[],
+  sinceUnixSec: number,
+): { chatId: string; title: string; username?: string } | null {
+  if (!Array.isArray(updates)) return null;
+
+  for (let i = updates.length - 1; i >= 0; i -= 1) {
+    const upd = updates[i];
+    const msg = upd?.message || upd?.edited_message;
+    const text = typeof msg?.text === "string" ? msg.text.trim() : "";
+    const chat = msg?.chat;
+    const msgDate = Number(msg?.date || 0);
+    if (!chat?.id || !text) continue;
+
+    const isPrivate = chat.type === "private" || Number(chat.id) > 0;
+    if (!isPrivate) continue;
+    if (sinceUnixSec > 0 && msgDate > 0 && msgDate < sinceUnixSec - 15) continue;
+
+    if (/^\/start(?:@\w+)?(?:\s+[^\s]+)?$/i.test(text) || msgDate >= sinceUnixSec - 15) {
+      return extractTelegramChatMeta(chat);
+    }
   }
   return null;
 }
 
 async function resolveBotUsername(cfg: TelegramResolvedConfig): Promise<string> {
-  if (cfg.botUsername) return cfg.botUsername;
+  if (cfg.botUsername) return cfg.botUsername.replace(/^@+/, "").trim();
   if (!cfg.botToken) return "";
   try {
     const info = await getTelegramBotInfo(cfg.botToken);
-    return info.username || "";
+    return (info.username || "").replace(/^@+/, "").trim();
   } catch {
     return "";
   }
@@ -732,17 +762,20 @@ export async function createAgentTelegramLink(
   }
 
   const code = `seiva_${crypto.randomBytes(5).toString("hex")}`;
+  const cleanUsername = botUsername.replace(/^@+/, "").trim();
   pendingAgentLinks.set(code, {
     orgId,
     userId,
     userName: (userName || "").trim() || "Vendedora",
     expiresAt: Date.now() + AGENT_LINK_TTL_MS,
+    createdAtSec: Math.floor(Date.now() / 1000),
   });
 
   return {
-    botUsername,
+    botUsername: cleanUsername,
     code,
-    deepLink: `https://t.me/${botUsername}?start=${code}`,
+    deepLink: `https://t.me/${cleanUsername}?start=${code}`,
+    tgAppLink: `tg://resolve?domain=${cleanUsername}&start=${code}`,
   };
 }
 
@@ -774,7 +807,10 @@ export async function confirmAgentTelegramLink(
     throw new Error(data?.description || "No se pudieron consultar los mensajes de Telegram.");
   }
 
-  const match = findStartCodeChatInUpdates(data.result || [], cleanCode);
+  const updates = data.result || [];
+  const match =
+    findStartCodeChatInUpdates(updates, cleanCode) ||
+    findRecentPrivateStartInUpdates(updates, entry.createdAtSec);
   if (!match) {
     return {
       ok: false,

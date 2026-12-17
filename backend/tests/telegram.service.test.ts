@@ -6,6 +6,7 @@ import {
   buildTelegramOrderMessage,
   detectTelegramChats,
   escapeTelegramHtml,
+  findRecentPrivateStartInUpdates,
   findStartCodeChatInUpdates,
   maskTelegramToken,
   parseChatIds,
@@ -171,5 +172,27 @@ describe("telegram.service", () => {
     });
 
     assert.equal(findStartCodeChatInUpdates(updates, "seiva_inexistente"), null);
+  });
+
+  it("findRecentPrivateStartInUpdates detecta un /start privado reciente aunque falte el codigo", () => {
+    const nowSec = 1_765_900_000;
+    const updates = [
+      { message: { date: nowSec - 120, text: "/start", chat: { id: 1001, type: "private", first_name: "Viejo" } } },
+      { message: { date: nowSec + 5, text: "/start", chat: { id: -100999, type: "supergroup", title: "Grupo" } } },
+      {
+        message: {
+          date: nowSec + 8,
+          text: "/start",
+          chat: { id: 3007, type: "private", first_name: "Camila", last_name: "Ríos", username: "cami_ventas" },
+        },
+      },
+    ];
+
+    const match = findRecentPrivateStartInUpdates(updates, nowSec);
+    assert.deepEqual(match, {
+      chatId: "3007",
+      title: "Camila Ríos",
+      username: "cami_ventas",
+    });
   });
 });

@@ -10,7 +10,7 @@ import {
   LayoutDashboard, Bot, MessageSquare, Clock, Settings, LogOut,
   KanbanSquare, Target, Megaphone, BarChart3, FileText,
   FlaskConical, Send, Star, ClipboardList, Globe, MessageCircle, Webhook, Tag, Plus,
-  Bell, Check, ExternalLink, Loader2, X, Users, Download,
+  Bell, Check, ExternalLink, Loader2, X, Users, Download, Copy,
 } from "lucide-react";
 
 const languages: Record<string, { label: string; flag: string }> = {
@@ -33,11 +33,19 @@ export default function AppLayout() {
     chatTitle: string | null;
   } | null>(null);
   const [tgModalOpen, setTgModalOpen] = useState(false);
-  const [tgLink, setTgLink] = useState<{ deepLink: string; code: string; botUsername: string } | null>(null);
+  const [tgLink, setTgLink] = useState<{
+    deepLink: string;
+    tgAppLink?: string;
+    code: string;
+    botUsername: string;
+  } | null>(null);
   const [tgLoading, setTgLoading] = useState(false);
   const [tgConfirming, setTgConfirming] = useState(false);
   const [tgNotice, setTgNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [tgCopiedBot, setTgCopiedBot] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
+  const isMobileDevice =
+    typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   useEffect(() => {
     const onBeforeInstall = (e: any) => {
@@ -550,17 +558,40 @@ export default function AppLayout() {
                 <div className="rounded-xl border border-border bg-[var(--bg-muted)] p-3 space-y-2">
                   <p className="text-xs font-medium text-ink">Paso 1 — Abrí el bot e iniciá el chat</p>
                   <p className="text-[11.5px] text-ink-3">
-                    Se va a abrir Telegram con <span className="font-mono text-ink">@{tgLink.botUsername}</span>. Apretá el botón <b>INICIAR</b> abajo y volvé acá.
+                    Se va a abrir directo el chat de <span className="font-mono text-ink">@{tgLink.botUsername}</span>. Apretá el botón <b>INICIAR</b> abajo y volvé acá.
                   </p>
                   <a
-                    href={tgLink.deepLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                    href={isMobileDevice ? (tgLink.tgAppLink || tgLink.deepLink) : tgLink.deepLink}
+                    target={isMobileDevice ? undefined : "_blank"}
+                    rel={isMobileDevice ? undefined : "noopener noreferrer"}
                     className="btn-primary w-full justify-center !py-2.5 text-xs rounded-xl inline-flex items-center gap-2"
                   >
                     <ExternalLink size={14} />
                     Abrir Telegram (@{tgLink.botUsername})
                   </a>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <a
+                      href={tgLink.deepLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[11px] text-brand-text hover:underline"
+                    >
+                      Abrir por enlace web (t.me/{tgLink.botUsername})
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(`@${tgLink.botUsername}`).then(() => {
+                          setTgCopiedBot(true);
+                          setTimeout(() => setTgCopiedBot(false), 2000);
+                        }).catch(() => {});
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] text-ink-2 hover:text-ink"
+                    >
+                      {tgCopiedBot ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                      {tgCopiedBot ? "Copiado" : `Copiar @${tgLink.botUsername}`}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="rounded-xl border border-border bg-[var(--bg-muted)] p-3 space-y-2">

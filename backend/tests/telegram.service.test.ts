@@ -10,6 +10,7 @@ import {
   findStartCodeChatInUpdates,
   maskTelegramToken,
   parseChatIds,
+  parseTelegramIncomingCommand,
   sendTelegramHtml,
 } from "../src/services/telegram.service";
 import { buildOpenRouterChatPayload, isOpenRouterReasoningModel } from "../src/services/ai.service";
@@ -194,5 +195,24 @@ describe("telegram.service", () => {
       title: "Camila Ríos",
       username: "cami_ventas",
     });
+  });
+
+  it("parseTelegramIncomingCommand distingue /start con codigo, /start o /star y texto libre", () => {
+    assert.deepEqual(parseTelegramIncomingCommand("/start seiva_abc123"), {
+      kind: "start_code",
+      code: "seiva_abc123",
+    });
+    assert.deepEqual(parseTelegramIncomingCommand("/start@studiopedidos_bot seiva_xyz"), {
+      kind: "start_code",
+      code: "seiva_xyz",
+    });
+    assert.deepEqual(parseTelegramIncomingCommand("/start"), { kind: "start_or_status" });
+    assert.deepEqual(parseTelegramIncomingCommand("/star"), { kind: "start_or_status" });
+    assert.deepEqual(parseTelegramIncomingCommand("/estado@studiopedidos_bot"), {
+      kind: "start_or_status",
+    });
+    assert.deepEqual(parseTelegramIncomingCommand("/ayuda"), { kind: "start_or_status" });
+    assert.deepEqual(parseTelegramIncomingCommand("hola"), { kind: "other_private" });
+    assert.deepEqual(parseTelegramIncomingCommand("   "), { kind: "none" });
   });
 });

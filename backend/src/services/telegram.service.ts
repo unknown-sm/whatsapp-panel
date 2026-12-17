@@ -27,6 +27,29 @@ export interface TelegramDetectedChat {
   title: string;
   username?: string;
   lastText?: string;
+  lastMessageAtSec?: number;
+}
+
+export type TelegramIncomingCommand =
+  | { kind: "start_code"; code: string }
+  | { kind: "start_or_status" }
+  | { kind: "other_private" }
+  | { kind: "none" };
+
+export function parseTelegramIncomingCommand(text: string): TelegramIncomingCommand {
+  const clean = String(text || "").trim();
+  if (!clean) return { kind: "none" };
+
+  const codeMatch = clean.match(/^\/start(?:@\w+)?\s+([^\s]+)$/i);
+  if (codeMatch?.[1]) {
+    return { kind: "start_code", code: codeMatch[1] };
+  }
+
+  if (/^\/(?:start|star|activar|estado|status|ayuda|help)(?:@\w+)?$/i.test(clean)) {
+    return { kind: "start_or_status" };
+  }
+
+  return { kind: "other_private" };
 }
 
 export interface TelegramInlineButton {
@@ -609,14 +632,110 @@ export async function notifyTelegramWeeklyLearning(
   }
 }
 
-/* ── Auto-vinculacion por vendedora (1 toque desde la PWA) ── */
+/* ── Auto-vinculacion por vendedora (1 toque desde la PWA) + Poller ── */
 
 const AGENT_CHATS_PREFIX = "telegram_agent_chats_";
-const AGENT_LINK_TTL_MS = 15 * 60 * 1000;
-const pendingAgentLinks = new Map<
-  string,
-  { orgId: string; userId: string; userName: string; expiresAt: number; createdAtSec: number }
->();
+const PENDING_LINKS_KEY = "telegram_pending_links";
+const POLL_OFFSET_PREFIX = "telegram_poll_offset_";
+const KNOWN_CHATS_PREFIX = "telegram_known_chats_";
+const AGENT_LINK_TTL_MS = 60 * 60 * 1000;
+const RECENT_COMMAND_WINDOW_SEC = 300;
+const MAX_KNOWN_CHATS = 50;
+
+interface PendingAgentLinkEntry {
+  orgId: string;
+  userId: string;
+  userName: string;
+  expiresAt: number;
+  createdAtSec: number;
+}
+
+function tokenHash(botToken: string): string {
+  return crypto.createHash("sha256").update(botToken.trim()).digest("hex").slice(0, 12);
+}
+
+function pollOffsetKey(botToken: string): string {
+  return `${POLL_OFFSET_PREFIX}${tokenHash(botToken)}`;
+}
+
+function knownChatsKey(botToken: string): string {
+  return `${KNOWN_CHATS_PREFIX}${tokenHash(botToken)}`;
+}
+
+async function readPendingAgentLinks(): Promise<Record<string, PendingAgentLinkEntry>> {
+  const row = await prisma.setting.findUnique({ where: { key: PENDING_LINKS_KEY } });
+  if (!row?.value) return {};
+  try {
+    const parsed = JSON.parse(row.value) as Record<string, PendingAgentLinkEntry>;
+    if (!parsed || typeof parsed !== "object") return {};
+    const now = Date.now();
+    const out: Record<string, PendingAgentLinkEntry> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v.expiresAt === "number" && v.expiresAt > now) {
+        out[k] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+async function writePendingAgentLinks(map: Record<string, PendingAgentLinkEntry>) {
+  const now = Date.now();
+  const clean: Record<string, PendingAgentLinkEntry> = {};
+  for (const [k, v] of Object.entries(map)) {
+    if (v && typeof v.expiresAt === "number" && v.expiresAt > now) {
+      clean[k] = v;
+    }
+  }
+  await prisma.setting.upsert({
+    where: { key: PENDING_LINKS_KEY },
+    create: { key: PENDING_LINKS_KEY, value: JSON.stringify(clean) },
+    update: { value: JSON.stringify(clean) },
+  });
+}
+
+async function readPollOffset(botToken: string): Promise<number> {
+  const row = await prisma.setting.findUnique({ where: { key: pollOffsetKey(botToken) } });
+  const n = Number(row?.value || 0);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+async function writePollOffset(botToken: string, offset: number): Promise<void> {
+  const key = pollOffsetKey(botToken);
+  await prisma.setting.upsert({
+    where: { key },
+    create: { key, value: String(offset) },
+    update: { value: String(offset) },
+  });
+}
+
+async function readKnownChats(botToken: string): Promise<TelegramDetectedChat[]> {
+  const row = await prisma.setting.findUnique({ where: { key: knownChatsKey(botToken) } });
+  if (!row?.value) return [];
+  try {
+    const parsed = JSON.parse(row.value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeKnownChats(botToken: string, chats: TelegramDetectedChat[]): Promise<void> {
+  const key = knownChatsKey(botToken);
+  const trimmed = chats.slice(0, MAX_KNOWN_CHATS);
+  await prisma.setting.upsert({
+    where: { key },
+    create: { key, value: JSON.stringify(trimmed) },
+    update: { value: JSON.stringify(trimmed) },
+  });
+}
+
+function upsertKnownChat(chats: TelegramDetectedChat[], entry: TelegramDetectedChat): TelegramDetectedChat[] {
+  const filtered = chats.filter((c) => c.chatId !== entry.chatId);
+  return [entry, ...filtered].slice(0, MAX_KNOWN_CHATS);
+}
 
 function agentChatsKey(orgId: string) {
   return `${AGENT_CHATS_PREFIX}${orgId || "default"}`;
@@ -647,13 +766,6 @@ async function writeAgentChatMapping(
     create: { key: agentChatsKey(orgId), value: JSON.stringify(current) },
     update: { value: JSON.stringify(current) },
   });
-}
-
-function pruneExpiredAgentLinks() {
-  const now = Date.now();
-  for (const [k, v] of pendingAgentLinks.entries()) {
-    if (v.expiresAt <= now) pendingAgentLinks.delete(k);
-  }
 }
 
 function extractTelegramChatMeta(chat: any): { chatId: string; title: string; username?: string } {
@@ -729,6 +841,257 @@ async function resolveBotUsername(cfg: TelegramResolvedConfig): Promise<string> 
   }
 }
 
+async function activateAgentChatLink(
+  entry: PendingAgentLinkEntry,
+  botToken: string,
+  meta: { chatId: string; title: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<void> {
+  const orgCfg = await getRawTelegramConfig(entry.orgId);
+  await saveTelegramConfig(entry.orgId, {
+    chatIds: [...orgCfg.chatIds, meta.chatId],
+    enabled: true,
+    notifyEscalations: true,
+    notifyOrders: true,
+  });
+  await writeAgentChatMapping(entry.orgId, entry.userId, { chatId: meta.chatId, title: meta.title });
+
+  const appUrl = resolveAppUrl();
+  const convUrl = `${appUrl}/conversations`;
+  const buttons = isPublicHttpUrl(convUrl)
+    ? [[{ text: "💬 Abrir Conversaciones en CRM", url: convUrl }]]
+    : undefined;
+  await sendTelegramHtml(
+    botToken,
+    meta.chatId,
+    `✅ <b>Alertas activadas para ${escapeTelegramHtml(entry.userName)}</b>\n` +
+      "A partir de ahora vas a recibir acá cada pedido confirmado y cada cliente que necesite atención humana.",
+    buttons,
+    fetchImpl,
+  ).catch(() => {});
+}
+
+let activePollPromise: Promise<{ processed: number; linked: number; replied: number }> | null = null;
+
+async function collectConfiguredBotTokens(): Promise<{ tokens: string[]; subscribedChatIds: Set<string> }> {
+  const rows = await prisma.setting.findMany({
+    where: { key: { startsWith: SETTING_PREFIX } },
+  });
+
+  const tokenSet = new Set<string>();
+  const subscribedChatIds = new Set<string>(parseChatIds(process.env.TELEGRAM_CHAT_ID));
+  const envToken = process.env.TELEGRAM_BOT_TOKEN?.trim() || "";
+  if (envToken) tokenSet.add(envToken);
+
+  for (const row of rows) {
+    if (!row?.value) continue;
+    try {
+      const parsed = JSON.parse(row.value) as TelegramStoredConfig;
+      if (parsed.enabled !== false) {
+        for (const id of parseChatIds(parsed.chatIds)) {
+          subscribedChatIds.add(id);
+        }
+      }
+      if (parsed.botTokenEncrypted) {
+        try {
+          const decrypted = decrypt(parsed.botTokenEncrypted).trim();
+          if (decrypted) tokenSet.add(decrypted);
+        } catch {}
+      }
+    } catch {}
+  }
+
+  return { tokens: Array.from(tokenSet), subscribedChatIds };
+}
+
+export async function pollTelegramUpdates(
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ processed: number; linked: number; replied: number }> {
+  if (activePollPromise) return activePollPromise;
+
+  activePollPromise = (async () => {
+    let processed = 0;
+    let linked = 0;
+    let replied = 0;
+
+    try {
+      const { tokens, subscribedChatIds } = await collectConfiguredBotTokens();
+      if (tokens.length === 0) {
+        return { processed: 0, linked: 0, replied: 0 };
+      }
+
+      const pendingLinks = await readPendingAgentLinks();
+      let pendingChanged = false;
+      const appUrl = resolveAppUrl();
+      const convUrl = `${appUrl}/conversations`;
+      const crmButtons = isPublicHttpUrl(convUrl)
+        ? [[{ text: "💬 Abrir Conversaciones en CRM", url: convUrl }]]
+        : undefined;
+      const startLinkButtons = isPublicHttpUrl(appUrl)
+        ? [[{ text: "🔔 Abrir Seiva CRM", url: appUrl }]]
+        : undefined;
+      const nowSec = Math.floor(Date.now() / 1000);
+
+      for (const token of tokens) {
+        try {
+          const offset = await readPollOffset(token);
+          const qs = offset > 0 ? `limit=50&timeout=0&offset=${offset}` : "limit=50&timeout=0";
+          const res = await fetchImpl(`https://api.telegram.org/bot${token}/getUpdates?${qs}`);
+          const data = (await res.json().catch(() => null)) as any;
+
+          if (!res.ok || !data?.ok) {
+            const desc = String(data?.description || `HTTP ${res.status}`);
+            if (res.status === 409 || /webhook|conflict|terminated/i.test(desc)) {
+              console.warn(`[TELEGRAM] Poller omitido temporalmente (${desc})`);
+            }
+            continue;
+          }
+
+          const updates: any[] = Array.isArray(data.result) ? data.result : [];
+          if (updates.length === 0) continue;
+
+          let knownChats = await readKnownChats(token);
+          let maxUpdateId = offset > 0 ? offset - 1 : 0;
+
+          for (const upd of updates) {
+            const updateId = Number(upd?.update_id || 0);
+            if (updateId > maxUpdateId) maxUpdateId = updateId;
+
+            const msg = upd?.message || upd?.edited_message || upd?.channel_post;
+            const chat = msg?.chat || upd?.my_chat_member?.chat;
+            if (!chat?.id) continue;
+
+            processed += 1;
+            const meta = extractTelegramChatMeta(chat);
+            const msgDate = Number(msg?.date || 0);
+            const rawText = typeof msg?.text === "string" ? msg.text.trim() : "";
+
+            knownChats = upsertKnownChat(knownChats, {
+              chatId: meta.chatId,
+              type: String(chat.type || "private"),
+              title: meta.title,
+              username: meta.username,
+              lastText: rawText ? truncateText(rawText, 80) : undefined,
+              lastMessageAtSec: msgDate || nowSec,
+            });
+
+            if (msg?.from?.is_bot === true) continue;
+
+            const isPrivate = chat.type === "private" || Number(chat.id) > 0;
+            const cmd = parseTelegramIncomingCommand(rawText);
+            const isRecent = !msgDate || nowSec - msgDate <= RECENT_COMMAND_WINDOW_SEC;
+
+            if (cmd.kind === "start_code") {
+              const entry = pendingLinks[cmd.code];
+              if (entry && entry.expiresAt > Date.now()) {
+                await activateAgentChatLink(entry, token, meta, fetchImpl);
+                delete pendingLinks[cmd.code];
+                pendingChanged = true;
+                subscribedChatIds.add(meta.chatId);
+                linked += 1;
+                replied += 1;
+                continue;
+              }
+            }
+
+            if (!isPrivate || !isRecent || cmd.kind === "none") continue;
+
+            if (subscribedChatIds.has(meta.chatId)) {
+              const sent = await sendTelegramHtml(
+                token,
+                meta.chatId,
+                `✅ <b>¡Hola ${escapeTelegramHtml(meta.title)}!</b>\n` +
+                  "Tus alertas de Seiva CRM ya están activas en este chat. Vas a recibir acá cada pedido confirmado y cada cliente que necesite atención.",
+                crmButtons,
+                fetchImpl,
+              ).catch(() => ({ ok: false }));
+              if (sent.ok) replied += 1;
+            } else if (cmd.kind === "start_code") {
+              const sent = await sendTelegramHtml(
+                token,
+                meta.chatId,
+                "⚠️ <b>Ese enlace venció.</b>\n" +
+                  "Para activar tus alertas en 2 toques:\n" +
+                  "1. Abrí Seiva CRM (botón abajo) y tocá 🔔 <b>Alertas</b>\n" +
+                  "2. Tocá <b>Abrir Telegram</b> y apretá <b>INICIAR</b>\n\n" +
+                  `<i>ID de este chat: <code>${meta.chatId}</code></i>`,
+                startLinkButtons,
+                fetchImpl,
+              ).catch(() => ({ ok: false }));
+              if (sent.ok) replied += 1;
+            } else {
+              const sent = await sendTelegramHtml(
+                token,
+                meta.chatId,
+                `👋 <b>¡Hola ${escapeTelegramHtml(meta.title)}!</b>\n` +
+                  "Este bot envía las alertas de pedidos y clientes de <b>Seiva CRM</b>.\n\n" +
+                  "Para activar las alertas en este celular:\n" +
+                  "1. Abrí Seiva CRM (botón abajo)\n" +
+                  "2. Tocá 🔔 <b>Alertas</b> arriba\n" +
+                  "3. Tocá <b>Abrir Telegram</b> y apretá <b>INICIAR</b>\n\n" +
+                  `<i>Si sos administrador, también podés agregar este chat desde Configuración → Telegram → Detectar chats (ID: <code>${meta.chatId}</code>).</i>`,
+                startLinkButtons,
+                fetchImpl,
+              ).catch(() => ({ ok: false }));
+              if (sent.ok) replied += 1;
+            }
+          }
+
+          await writeKnownChats(token, knownChats);
+          if (maxUpdateId >= offset) {
+            await writePollOffset(token, maxUpdateId + 1);
+          }
+        } catch (err) {
+          console.warn("[TELEGRAM] Error en ciclo de poller:", (err as Error).message);
+        }
+      }
+
+      if (pendingChanged) {
+        await writePendingAgentLinks(pendingLinks);
+      }
+    } finally {
+      activePollPromise = null;
+    }
+
+    return { processed, linked, replied };
+  })();
+
+  return activePollPromise;
+}
+
+export async function detectTelegramChatsWithHistory(
+  orgId: string,
+  botTokenOverride?: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<TelegramDetectedChat[]> {
+  const cfg = await getRawTelegramConfig(orgId);
+  const token = (botTokenOverride || cfg.botToken || "").trim();
+  if (!token) throw new Error("No hay token de Telegram configurado");
+
+  const isConfiguredToken = Boolean(cfg.botToken && token === cfg.botToken.trim());
+  if (isConfiguredToken) {
+    await pollTelegramUpdates(fetchImpl).catch(() => {});
+  }
+
+  const known = await readKnownChats(token);
+  let live: TelegramDetectedChat[] = [];
+  if (!isConfiguredToken || known.length === 0) {
+    try {
+      live = await detectTelegramChats(token, fetchImpl);
+    } catch (err) {
+      if (known.length === 0) throw err;
+    }
+  }
+
+  const byId = new Map<string, TelegramDetectedChat>();
+  for (const chat of [...live, ...known]) {
+    if (!byId.has(chat.chatId)) {
+      byId.set(chat.chatId, chat);
+    }
+  }
+  return Array.from(byId.values());
+}
+
 export async function getAgentTelegramStatus(orgId: string, userId: string) {
   const [cfg, map] = await Promise.all([
     getRawTelegramConfig(orgId),
@@ -751,7 +1114,6 @@ export async function createAgentTelegramLink(
   userId: string,
   userName?: string | null,
 ) {
-  pruneExpiredAgentLinks();
   const cfg = await getRawTelegramConfig(orgId);
   if (!cfg.botToken) {
     throw new Error("El administrador todavía no configuró el bot de Telegram.");
@@ -763,13 +1125,15 @@ export async function createAgentTelegramLink(
 
   const code = `seiva_${crypto.randomBytes(5).toString("hex")}`;
   const cleanUsername = botUsername.replace(/^@+/, "").trim();
-  pendingAgentLinks.set(code, {
+  const pendingLinks = await readPendingAgentLinks();
+  pendingLinks[code] = {
     orgId,
     userId,
     userName: (userName || "").trim() || "Vendedora",
     expiresAt: Date.now() + AGENT_LINK_TTL_MS,
     createdAtSec: Math.floor(Date.now() / 1000),
-  });
+  };
+  await writePendingAgentLinks(pendingLinks);
 
   return {
     botUsername: cleanUsername,
@@ -786,9 +1150,33 @@ export async function confirmAgentTelegramLink(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: boolean; subscribed: boolean; chatTitle?: string; message?: string }> {
   const cleanCode = String(code || "").trim();
-  const entry = cleanCode ? pendingAgentLinks.get(cleanCode) : undefined;
+
+  const initialStatus = await getAgentTelegramStatus(orgId, userId);
+  if (initialStatus.subscribed) {
+    if (cleanCode) {
+      const pending = await readPendingAgentLinks();
+      if (pending[cleanCode]) {
+        delete pending[cleanCode];
+        await writePendingAgentLinks(pending);
+      }
+    }
+    return { ok: true, subscribed: true, chatTitle: initialStatus.chatTitle || undefined };
+  }
+
+  await pollTelegramUpdates(fetchImpl).catch(() => {});
+
+  const afterPollStatus = await getAgentTelegramStatus(orgId, userId);
+  if (afterPollStatus.subscribed) {
+    return { ok: true, subscribed: true, chatTitle: afterPollStatus.chatTitle || undefined };
+  }
+
+  const pendingLinks = await readPendingAgentLinks();
+  const entry = cleanCode ? pendingLinks[cleanCode] : undefined;
   if (!entry || entry.expiresAt <= Date.now() || entry.orgId !== orgId || entry.userId !== userId) {
-    if (cleanCode) pendingAgentLinks.delete(cleanCode);
+    if (cleanCode && entry) {
+      delete pendingLinks[cleanCode];
+      await writePendingAgentLinks(pendingLinks);
+    }
     return {
       ok: false,
       subscribed: false,
@@ -801,48 +1189,28 @@ export async function confirmAgentTelegramLink(
     return { ok: false, subscribed: false, message: "Falta el token del bot de Telegram." };
   }
 
-  const res = await fetchImpl(`https://api.telegram.org/bot${cfg.botToken.trim()}/getUpdates?limit=50`);
-  const data = (await res.json().catch(() => null)) as any;
-  if (!res.ok || !data?.ok) {
-    throw new Error(data?.description || "No se pudieron consultar los mensajes de Telegram.");
-  }
-
-  const updates = data.result || [];
-  const match =
-    findStartCodeChatInUpdates(updates, cleanCode) ||
-    findRecentPrivateStartInUpdates(updates, entry.createdAtSec);
-  if (!match) {
+  const knownChats = await readKnownChats(cfg.botToken);
+  const recentPrivate = knownChats.find(
+    (c) =>
+      (c.type === "private" || Number(c.chatId) > 0) &&
+      (c.lastMessageAtSec || 0) >= entry.createdAtSec - 15,
+  );
+  if (!recentPrivate) {
     return {
       ok: false,
       subscribed: false,
-      message: "Todavía no vimos tu mensaje en Telegram. Tocá Abrir Telegram, apretá INICIAR y después tocá Confirmar.",
+      message: "Todavía no vimos tu mensaje en Telegram. Tocá Abrir Telegram, apretá INICIAR y después tocá Verificar.",
     };
   }
 
-  await saveTelegramConfig(orgId, {
-    chatIds: [...cfg.chatIds, match.chatId],
-    enabled: true,
-    notifyEscalations: true,
-    notifyOrders: true,
-  });
-  await writeAgentChatMapping(orgId, userId, { chatId: match.chatId, title: match.title });
-  pendingAgentLinks.delete(cleanCode);
+  await activateAgentChatLink(entry, cfg.botToken, {
+    chatId: recentPrivate.chatId,
+    title: recentPrivate.title,
+  }, fetchImpl);
+  delete pendingLinks[cleanCode];
+  await writePendingAgentLinks(pendingLinks);
 
-  const appUrl = resolveAppUrl();
-  const convUrl = `${appUrl}/conversations`;
-  const buttons = isPublicHttpUrl(convUrl)
-    ? [[{ text: "💬 Abrir Conversaciones en CRM", url: convUrl }]]
-    : undefined;
-  await sendTelegramHtml(
-    cfg.botToken,
-    match.chatId,
-    `✅ <b>Alertas activadas para ${escapeTelegramHtml(entry.userName)}</b>\n` +
-      "A partir de ahora vas a recibir acá cada pedido confirmado y cada cliente que necesite atención humana.",
-    buttons,
-    fetchImpl,
-  ).catch(() => {});
-
-  return { ok: true, subscribed: true, chatTitle: match.title };
+  return { ok: true, subscribed: true, chatTitle: recentPrivate.title };
 }
 
 export async function getAgentTelegramMap(

@@ -43,6 +43,7 @@ import { checkWeeklySalesLearningDigest } from "./services/sales-learning.servic
 import { checkScheduledBroadcasts } from "./services/broadcast.service";
 import { seedPlaybooks } from "./services/playbook.service";
 import { seedRoutingRules } from "./services/routing.service";
+import { pollTelegramUpdates } from "./services/telegram.service";
 import prisma from "./lib/prisma";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
@@ -616,6 +617,14 @@ const reportsInterval = setInterval(async () => {
   }
 }, 5 * 60 * 1000);
 
+// Telegram bot poller (cada 4 segundos para responder /start y auto-vincular vendedoras)
+const telegramPollInterval = setInterval(() => {
+  pollTelegramUpdates().catch(() => {});
+}, 4000);
+const initialTelegramPollTimer = setTimeout(() => {
+  pollTelegramUpdates().catch(() => {});
+}, 3000);
+
 function gracefulShutdown(signal: string) {
   console.log(`[SHUTDOWN] Señal ${signal} recibida. Cerrando recursos ordenadamente...`);
   clearInterval(webhookInterval);
@@ -624,6 +633,8 @@ function gracefulShutdown(signal: string) {
   clearInterval(followUpInterval);
   clearInterval(broadcastInterval);
   clearInterval(reportsInterval);
+  clearInterval(telegramPollInterval);
+  clearTimeout(initialTelegramPollTimer);
 
   server.close(async () => {
     console.log("[SHUTDOWN] Servidor HTTP cerrado.");

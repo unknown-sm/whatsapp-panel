@@ -3,7 +3,7 @@ import { authMiddleware, requireAdmin, AuthRequest } from "../middleware/auth";
 import {
   confirmAgentTelegramLink,
   createAgentTelegramLink,
-  detectTelegramChats,
+  detectTelegramChatsWithHistory,
   getAgentTelegramStatus,
   getPublicTelegramConfig,
   getRawTelegramConfig,
@@ -88,7 +88,7 @@ router.post("/detect-chats", async (req: AuthRequest, res: Response) => {
     }
     const [bot, chats] = await Promise.all([
       getTelegramBotInfo(token),
-      detectTelegramChats(token),
+      detectTelegramChatsWithHistory(orgId, bodyToken || undefined),
     ]);
     res.json({ bot, chats });
   } catch (err: any) {

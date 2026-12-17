@@ -84,6 +84,36 @@ export default function AppLayout() {
     return () => disconnectSocket();
   }, []);
 
+  useEffect(() => {
+    if (!tgModalOpen || !tgLink || tgStatus?.subscribed) return;
+    let cancelled = false;
+
+    const refreshStatus = () => {
+      api.get("/api/telegram/agent-status")
+        .then(({ data }) => {
+          if (cancelled || !data?.subscribed) return;
+          setTgStatus(data);
+          setTgNotice({
+            ok: true,
+            text: "¡Listo! Tus alertas en Telegram ya quedaron activas automáticamente.",
+          });
+        })
+        .catch(() => {});
+    };
+
+    const timer = window.setInterval(refreshStatus, 3000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") refreshStatus();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [tgModalOpen, tgLink, tgStatus?.subscribed]);
+
   async function openTelegramModal() {
     setTgModalOpen(true);
     setTgNotice(null);
@@ -558,7 +588,7 @@ export default function AppLayout() {
                 <div className="rounded-xl border border-border bg-[var(--bg-muted)] p-3 space-y-2">
                   <p className="text-xs font-medium text-ink">Paso 1 — Abrí el bot e iniciá el chat</p>
                   <p className="text-[11.5px] text-ink-3">
-                    Se va a abrir directo el chat de <span className="font-mono text-ink">@{tgLink.botUsername}</span>. Apretá el botón <b>INICIAR</b> abajo y volvé acá.
+                    Se va a abrir directo el chat de <span className="font-mono text-ink">@{tgLink.botUsername}</span>. Apretá <b>INICIAR</b> y el bot te responderá confirmando tus alertas automáticamente en segundos.
                   </p>
                   <a
                     href={isMobileDevice ? (tgLink.tgAppLink || tgLink.deepLink) : tgLink.deepLink}
@@ -595,7 +625,7 @@ export default function AppLayout() {
                 </div>
 
                 <div className="rounded-xl border border-border bg-[var(--bg-muted)] p-3 space-y-2">
-                  <p className="text-xs font-medium text-ink">Paso 2 — Confirmá acá para activar tu celular</p>
+                  <p className="text-xs font-medium text-ink">Paso 2 — ¿Ya apretaste INICIAR y todavía no aparece activo?</p>
                   <button
                     type="button"
                     onClick={confirmTelegramAlerts}
@@ -603,7 +633,7 @@ export default function AppLayout() {
                     className="w-full justify-center !py-2.5 text-xs font-medium rounded-xl border border-emerald-500/40 bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center gap-2 transition-colors"
                   >
                     {tgConfirming ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-                    {tgConfirming ? "Verificando en Telegram..." : "Ya inicié, activar mis alertas"}
+                    {tgConfirming ? "Verificando en Telegram..." : "Verificar ahora"}
                   </button>
                 </div>
               </div>

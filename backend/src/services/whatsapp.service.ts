@@ -108,6 +108,22 @@ export async function sendWhatsAppMedia(phoneNumber: string, buffer: Buffer, mim
   return engine.sendMedia(phoneNumber, buffer, mimeType, type, caption, filename);
 }
 
+/** Formatea el mensaje o foto citada por el cliente en WhatsApp ("responder a..."). */
+export function formatQuotedReplyPrefix(
+  quoted?: { type?: string | null; content?: string | null; transcription?: string | null } | null,
+): string {
+  if (!quoted) return "";
+  const transcript = quoted.transcription?.trim();
+  if (quoted.type === "image" && transcript) {
+    return `[Respondiendo a foto anterior: "${transcript.slice(0, 180)}"]`;
+  }
+  const cleanContent = quoted.content?.trim();
+  if (cleanContent && cleanContent !== "[image]") {
+    return `[Respondiendo al mensaje anterior: "${cleanContent.slice(0, 180)}"]`;
+  }
+  return "";
+}
+
 /** Combina el texto del mensaje con ubicacion GPS o transcripcion de voz para que la IA entienda todo. */
 export function formatInboundContentForAI(
   content: string,
@@ -205,7 +221,18 @@ export async function processIncomingMessage(data: any, organizationId?: string)
         locationService.extractLocationFromPayload(msg) ||
         locationService.extractLocationFromGoogleMapsText(rawText);
       const locationText = location ? locationService.formatLocationContent(location) : "";
-      const text = rawText || locationText || (media ? `[${media.type}]` : "");
+      const quotedExternalId = typeof msg.context?.id === "string" ? msg.context.id : null;
+      const quotedMsg = quotedExternalId
+        ? await prisma.message
+            .findFirst({
+              where: { externalId: quotedExternalId },
+              select: { type: true, content: true, transcription: true },
+            })
+            .catch(() => null)
+        : null;
+      const quotePrefix = formatQuotedReplyPrefix(quotedMsg);
+      const baseText = rawText || locationText || (media ? `[${media.type}]` : "");
+      const text = quotePrefix && baseText ? `${quotePrefix}\n${baseText}` : baseText;
       // Get contact name from Meta webhook
       const contactName = value.contacts?.[0]?.profile?.name || null;
 
@@ -1042,6 +1069,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
             getIo().emit("conversation:updated", { id: conversation.id, contactId: contact.id });
           }
           let sent = false;
+          let sentWamid: string | undefined;
           let sentMediaUrl: string | null = prepared.imageUrl;
           let splitLongCaptionText = false;
           if (prepared.imageUrl) {
@@ -1052,14 +1080,15 @@ async function processBotFlow(conversation: any, userMessage: string) {
             sentMediaUrl = localDisplayUrl;
             const captionTooLong = Boolean(prepared.text && prepared.text.length > 1000);
             if (captionTooLong) {
-              const imgOk = await engine.sendImageByUrl(contact.phone, prepared.imageUrl);
-              if (imgOk) {
+              const imgRes = await engine.sendImageByUrlWithId(contact.phone, prepared.imageUrl);
+              if (imgRes.ok) {
                 splitLongCaptionText = true;
                 sessionService.trackOutbound(contact.id).catch(() => {});
                 const imgMsg = await prisma.message.create({
                   data: {
                     conversationId: conversation.id,
                     direction: "outbound",
+                    externalId: imgRes.wamid || null,
                     type: "image",
                     content: "[image]",
                     mediaUrl: localDisplayUrl,
@@ -1068,17 +1097,25 @@ async function processBotFlow(conversation: any, userMessage: string) {
                 getIo().emit("message:new", { ...imgMsg, timestamp: imgMsg.timestamp.toISOString() });
                 await sleep(500);
               }
-              sent = await engine.sendText(contact.phone, prepared.text);
+              const textRes = await engine.sendTextWithId(contact.phone, prepared.text);
+              sent = textRes.ok;
+              sentWamid = textRes.wamid;
               if (sent) sentMediaUrl = null;
             } else {
-              sent = await engine.sendImageByUrl(contact.phone, prepared.imageUrl, prepared.text || undefined);
+              const imgRes = await engine.sendImageByUrlWithId(contact.phone, prepared.imageUrl, prepared.text || undefined);
+              sent = imgRes.ok;
+              sentWamid = imgRes.wamid;
               if (!sent && prepared.text) {
-                sent = await engine.sendText(contact.phone, prepared.text);
+                const textRes = await engine.sendTextWithId(contact.phone, prepared.text);
+                sent = textRes.ok;
+                sentWamid = textRes.wamid;
                 if (sent) sentMediaUrl = null;
               }
             }
           } else if (prepared.text) {
-            sent = await engine.sendText(contact.phone, prepared.text);
+            const textRes = await engine.sendTextWithId(contact.phone, prepared.text);
+            sent = textRes.ok;
+            sentWamid = textRes.wamid;
           }
           if (!sent) {
             console.error(`[BOT] Meta rechazó el envío; no se guardará como enviado ni se avanzará el flujo (conversación ${conversation.id})`);
@@ -1089,6 +1126,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
             data: {
               conversationId: conversation.id,
               direction: "outbound",
+              externalId: sentWamid || null,
               type: !splitLongCaptionText && sentMediaUrl ? "image" : "text",
               content: prepared.text || "[image]",
               mediaUrl: splitLongCaptionText ? null : sentMediaUrl,
@@ -1098,8 +1136,8 @@ async function processBotFlow(conversation: any, userMessage: string) {
           if (Array.isArray(prepared.extraImageUrls) && prepared.extraImageUrls.length > 0) {
             for (const extraUrl of prepared.extraImageUrls.slice(0, 1)) {
               await sleep(700);
-              const extraSent = await engine.sendImageByUrl(contact.phone, extraUrl);
-              if (extraSent) {
+              const extraRes = await engine.sendImageByUrlWithId(contact.phone, extraUrl);
+              if (extraRes.ok) {
                 const localExtraUrl =
                   (extraUrl.startsWith("http")
                     ? await cacheExternalProductImageLocally(extraUrl).catch(() => null)
@@ -1109,6 +1147,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
                   data: {
                     conversationId: conversation.id,
                     direction: "outbound",
+                    externalId: extraRes.wamid || null,
                     type: "image",
                     content: "[image]",
                     mediaUrl: localExtraUrl,

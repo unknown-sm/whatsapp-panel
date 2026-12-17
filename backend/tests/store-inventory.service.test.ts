@@ -318,4 +318,18 @@ describe("store-inventory.service", () => {
     assert.match(out, /Descuento combinable marca UniErvas.*75\.000 Gs\. c\/u en vez de 85\.000 Gs\./);
     assert.match(out, /ahorro de 10\.000 Gs\. por unidad/);
   });
+
+  it("si la ultima respuesta del cliente no tiene palabras clave (ej. 'Si ese es'), usa el turno previo del asistente para consultar stock en vivo", () => {
+    const out = formatMatchingInventory(
+      SAMPLE_PRODUCTS,
+      [
+        { role: "user", content: "el que era para azucar" },
+        { role: "assistant", content: "Puede ser la Berberina 60 cápsulas 500mg NT. ¿Te suena?" },
+        { role: "user", content: "Si ese es" },
+      ],
+      "https://seiva.com.py",
+    );
+    assert.match(out, /Berberina 60 capsulas 500mg NT.*AGOTADO/);
+    assert.match(out, /Berberina 120 capsulas 500mg UE.*DISPONIBLE/);
+  });
 });

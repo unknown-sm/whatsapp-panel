@@ -592,9 +592,11 @@ export default function AppLayout() {
             ) : tgLink ? (
               <div className="space-y-3">
                 <div className="rounded-xl border border-border bg-[var(--bg-muted)] p-3 space-y-2">
-                  <p className="text-xs font-medium text-ink">Paso 1 — Abrí el bot e iniciá el chat</p>
+                  <p className="text-xs font-medium text-ink">Paso 1 — Activá los chats que quieras recibir en Telegram</p>
                   <p className="text-[11.5px] text-ink-3">
-                    Se va a abrir directo el chat de <span className="font-mono text-ink">@{tgLink.botUsername}</span>. Apretá <b>INICIAR</b> y el bot te responderá confirmando tus alertas automáticamente en segundos.
+                    {tgLink.ordersBotUsername && tgLink.ordersDeepLink
+                      ? "Son dos chats separados en Telegram para no mezclar pedidos ya vendidos con consultas. Tocá cada botón y apretá INICIAR."
+                      : `Se va a abrir directo el chat de @${tgLink.botUsername}. Apretá INICIAR y el bot confirmará tus alertas automáticamente.`}
                   </p>
                   {tgLink.ordersBotUsername && tgLink.ordersDeepLink && (
                     <a
@@ -604,7 +606,7 @@ export default function AppLayout() {
                       className="w-full justify-center !py-2.5 text-xs font-semibold rounded-xl border border-emerald-500/40 bg-emerald-600 text-white hover:bg-emerald-700 inline-flex items-center gap-2 transition-colors"
                     >
                       <ExternalLink size={14} />
-                      Abrir Bot de Pedidos (@{tgLink.ordersBotUsername})
+                      Bot de Pedidos (@{tgLink.ordersBotUsername}) · Solo pedidos y planilla
                     </a>
                   )}
                   <a
@@ -614,7 +616,9 @@ export default function AppLayout() {
                     className="btn-primary w-full justify-center !py-2.5 text-xs rounded-xl inline-flex items-center gap-2"
                   >
                     <ExternalLink size={14} />
-                    Abrir Bot de Atención (@{tgLink.botUsername})
+                    {tgLink.ordersBotUsername
+                      ? `Bot de Atención (@${tgLink.botUsername}) · Solo clientes por atender`
+                      : `Abrir Bot (@${tgLink.botUsername})`}
                   </a>
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <a

@@ -427,6 +427,21 @@ function resolveCatalogUrl(knowledge: string): string | null {
   }
 }
 
+const DAILY_FREE_DELIVERY_CITY_RE =
+  /^(?:asunci[oó]n|san\s+lorenzo|luque|fernando\s+de\s+la\s+mora|lambar[eé]|capiat[aá]|mariano\s+roque\s+alonso|villa\s+elisa|[ñn]emby|san\s+antonio)\b/i;
+
+function enforceFreeDeliveryInOrderSummary(text: string): string {
+  if (!ORDER_SUMMARY_BLOCK_RE.test(text)) return text;
+  const parsed = parseOrderSummaryFields(text);
+  if (!parsed || parsed.value < 150_000 || !parsed.city) return text;
+  const normCity = parsed.city.trim();
+  if (!DAILY_FREE_DELIVERY_CITY_RE.test(normCity)) return text;
+  return text.replace(
+    /delivery\s+(?:de\s+)?(?:gs\.?\s*)?15[.,]?000(?:\s*gs\.?)?/gi,
+    "delivery gratis",
+  );
+}
+
 /**
  * Convierte la respuesta de IA en texto + hasta 2 imágenes de productos como máximo.
  * Solo acepta imágenes presentes en el conocimiento importado: la IA no puede
@@ -440,14 +455,17 @@ export function prepareBotResponse(
   options?: { activePromoName?: string; now?: Date; humanOpenHour?: number; humanCloseHour?: number },
 ): PreparedBotResponse {
   const catalogRequested = CATALOG_REQUEST.test(userMessage);
+  const isSummaryOrFinalAck = ORDER_SUMMARY_BLOCK_RE.test(response) || FINAL_ORDER_ACK_RE.test(response);
   const directives = [...response.matchAll(IMAGE_DIRECTIVE)];
-  const validDirectiveUrls = Array.from(
-    new Set(
-      directives
-        .map((d) => d[1])
-        .filter((url): url is string => Boolean(url && knowledge.includes(url))),
-    ),
-  ).slice(0, 2);
+  const validDirectiveUrls = isSummaryOrFinalAck
+    ? []
+    : Array.from(
+        new Set(
+          directives
+            .map((d) => d[1])
+            .filter((url): url is string => Boolean(url && knowledge.includes(url))),
+        ),
+      ).slice(0, 2);
   const knownImage = validDirectiveUrls[0] || null;
   const directiveExtras = validDirectiveUrls.slice(1);
 
@@ -480,37 +498,39 @@ export function prepareBotResponse(
     confirmedOrder = inferConfirmedOrderFromHistory(response, userMessage, history, escalateToHuman);
   }
   const pendingOrder = inferPendingOrderOnEscalation(history, escalateToHuman, confirmedOrder);
-  let text = normalizeMarkdownBullets(
-    normalizeOffHoursHandoffTiming(
-      normalizeVendedoraWording(
-        stripOverusedSmiley(
-          response
-            .replace(IMAGE_DIRECTIVE, "")
-            .replace(HANDOFF_DIRECTIVE, "")
-            .replace(ORDER_DIRECTIVE, "")
-            .replace(ENCOMIENDA_PROOFS_DIRECTIVE, ""),
+  let text = enforceFreeDeliveryInOrderSummary(
+    normalizeMarkdownBullets(
+      normalizeOffHoursHandoffTiming(
+        normalizeVendedoraWording(
+          stripOverusedSmiley(
+            response
+              .replace(IMAGE_DIRECTIVE, "")
+              .replace(HANDOFF_DIRECTIVE, "")
+              .replace(ORDER_DIRECTIVE, "")
+              .replace(ENCOMIENDA_PROOFS_DIRECTIVE, ""),
+          ),
         ),
+        escalateToHuman,
+        options,
       ),
-      escalateToHuman,
-      options,
-    ),
-  )
-    .replace(/\*\*([^*\n]+)\*\*/g, "*$1*")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+    )
+      .replace(/\*\*([^*\n]+)\*\*/g, "*$1*")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim(),
+  );
   if (catalogRequested && catalogUrl && !text.includes(catalogUrl)) {
     text = `${text}${text ? "\n\n" : ""}Podés ver todos los productos y sus fotos acá: ${catalogUrl}`;
   }
 
   const autoMatchedProducts =
-    !catalogRequested && !escalateToHuman && !knownImage && !selectedProduct && !options?.activePromoName
+    !catalogRequested && !isSummaryOrFinalAck && !escalateToHuman && !knownImage && !selectedProduct && !options?.activePromoName
       ? extractAvailableProductsInReplyFallback(response, history, products, 2)
       : [];
 
-  const primaryImage = catalogRequested
+  const primaryImage = catalogRequested || isSummaryOrFinalAck
     ? null
     : selectedProduct?.imageUrl || knownImage || autoMatchedProducts[0]?.imageUrl || null;
-  const rawExtras = catalogRequested
+  const rawExtras = catalogRequested || isSummaryOrFinalAck
     ? []
     : knownImage
       ? directiveExtras

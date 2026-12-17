@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { describeImageViaOpenRouter, mimeToAudioFormat, transcribeViaOpenRouter } from "../src/services/media.service";
-import { formatInboundContentForAI } from "../src/services/whatsapp.service";
+import { formatInboundContentForAI, formatQuotedReplyPrefix } from "../src/services/whatsapp.service";
 import { normalizeUploadedMime, shouldConvertAudioToOgg } from "../src/controllers/conversation.controller";
 
 describe("media transcription & AI voice wiring", () => {
@@ -108,6 +108,15 @@ describe("media transcription & AI voice wiring", () => {
     assert.equal(
       formatInboundContentForAI("quiero dos de este", desc, { type: "image" }),
       `quiero dos de este\n[Imagen enviada por el cliente]: ${desc}`,
+    );
+
+    assert.equal(
+      formatQuotedReplyPrefix({
+        type: "image",
+        content: "[image]",
+        transcription: "Combo Magnesio citrato + Potacio 120caps — 150.000 Gs.",
+      }),
+      '[Respondiendo a foto anterior: "Combo Magnesio citrato + Potacio 120caps — 150.000 Gs."]',
     );
   });
 });

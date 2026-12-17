@@ -518,3 +518,22 @@ test("detecta nombre y apellido temprano y actualiza contactos genericos o de un
   const summaryWithFullLabel = "📋 *Resumen de tu pedido:*\n• *Nombre y apellido:* Carlos López\n¿Confirmás?";
   assert.equal(extractCustomerNameFromOrderSummary(summaryWithFullLabel), "Carlos López");
 });
+
+test("corrige 'delivery 15.000 Gs.' a 'delivery gratis' en pedidos >= 150.000 Gs. en Gran Asuncion y suprime fotos en resumenes (Mirta Lopez)", () => {
+  const summaryWithWrongFee = [
+    "📋 *Resumen de tu pedido:*",
+    "• *Nombre:* Mirta López",
+    "• *Ciudad:* San Lorenzo",
+    "• *Producto:* 1x Vitamina A hasta la Z 60 caps + 1x Combo Magnesio citrato + Potasio 120caps",
+    "• *Precio:* 225.000 Gs. (delivery 15.000 Gs., pagás al recibir · entrega hoy por la tarde)",
+    "",
+    "¿Me confirmás el pedido para agendarlo?",
+    "[[IMAGEN:https://cdn.seiva.com.py/departamento.jpg]]",
+  ].join("\n");
+
+  const res = prepareBotResponse(summaryWithWrongFee, "Mirta López San Lorenzo", knowledge);
+  assert.doesNotMatch(res.text, /delivery\s+15\.?000/i);
+  assert.match(res.text, /delivery gratis/);
+  assert.equal(res.imageUrl, null);
+  assert.deepEqual(res.extraImageUrls, []);
+});

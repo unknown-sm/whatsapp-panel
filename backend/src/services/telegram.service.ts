@@ -391,23 +391,23 @@ export async function getRawTelegramConfig(orgId: string): Promise<TelegramResol
 
 export async function getPublicTelegramConfig(orgId: string) {
   const cfg = await getRawTelegramConfig(orgId);
-  let botUsername = cfg.botUsername;
+  let botUsername = cfg.source.token === "env" ? "" : cfg.botUsername;
   if (cfg.botToken && !botUsername) {
     try {
       const info = await getTelegramBotInfo(cfg.botToken);
       botUsername = info.username;
     } catch {
-      botUsername = "";
+      botUsername = cfg.botUsername || "";
     }
   }
 
-  let ordersBotUsername = cfg.ordersBotUsername;
+  let ordersBotUsername = cfg.source.ordersToken === "env" ? "" : cfg.ordersBotUsername;
   if (cfg.ordersBotToken && !ordersBotUsername) {
     try {
       const info = await getTelegramBotInfo(cfg.ordersBotToken);
       ordersBotUsername = info.username;
     } catch {
-      ordersBotUsername = "";
+      ordersBotUsername = cfg.ordersBotUsername || "";
     }
   }
 
@@ -1168,24 +1168,24 @@ export function findRecentPrivateStartInUpdates(
 }
 
 async function resolveBotUsername(cfg: TelegramResolvedConfig): Promise<string> {
-  if (cfg.botUsername) return cfg.botUsername.replace(/^@+/, "").trim();
+  if (cfg.source?.token !== "env" && cfg.botUsername) return cfg.botUsername.replace(/^@+/, "").trim();
   if (!cfg.botToken) return "";
   try {
     const info = await getTelegramBotInfo(cfg.botToken);
     return (info.username || "").replace(/^@+/, "").trim();
   } catch {
-    return "";
+    return (cfg.botUsername || "").replace(/^@+/, "").trim();
   }
 }
 
 async function resolveOrdersBotUsername(cfg: TelegramResolvedConfig): Promise<string> {
-  if (cfg.ordersBotUsername) return cfg.ordersBotUsername.replace(/^@+/, "").trim();
+  if (cfg.source?.ordersToken !== "env" && cfg.ordersBotUsername) return cfg.ordersBotUsername.replace(/^@+/, "").trim();
   if (!cfg.ordersBotToken) return "";
   try {
     const info = await getTelegramBotInfo(cfg.ordersBotToken);
     return (info.username || "").replace(/^@+/, "").trim();
   } catch {
-    return "";
+    return (cfg.ordersBotUsername || "").replace(/^@+/, "").trim();
   }
 }
 
@@ -1235,8 +1235,10 @@ async function activateAgentChatLink(
   await sendTelegramHtml(
     botToken,
     meta.chatId,
-    `✅ <b>Alertas activadas para ${escapeTelegramHtml(entry.userName)}</b>\n` +
-      "A partir de ahora vas a recibir acá cada pedido confirmado y cada cliente que necesite atención humana.",
+    `✅ <b>Alertas de atención activadas para ${escapeTelegramHtml(entry.userName)}</b>\n` +
+      (orgCfg.ordersBotToken
+        ? "Acá vas a recibir únicamente los clientes que pidan atención humana."
+        : "A partir de ahora vas a recibir acá cada pedido confirmado y cada cliente que necesite atención humana."),
     buttons,
     fetchImpl,
   ).catch(() => {});
@@ -1410,8 +1412,6 @@ export async function pollTelegramUpdates(
                 if (channel === "orders") {
                   subscribedOrderChatIds.add(meta.chatId);
                 } else {
-                  delete pendingLinks[cmd.code];
-                  pendingChanged = true;
                   subscribedChatIds.add(meta.chatId);
                 }
                 linked += 1;

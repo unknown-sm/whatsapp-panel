@@ -33,9 +33,16 @@ async function markOfflineIfAuthFailed(configId: string, error: any) {
 
 export type MediaType = "image" | "video" | "document" | "audio" | "sticker";
 
+export interface SendWithIdResult {
+  ok: boolean;
+  wamid?: string;
+}
+
 export interface IWhatsAppEngine {
   sendText(phone: string, message: string): Promise<boolean>;
+  sendTextWithId(phone: string, message: string): Promise<SendWithIdResult>;
   sendImageByUrl(phone: string, imageUrl: string, caption?: string): Promise<boolean>;
+  sendImageByUrlWithId(phone: string, imageUrl: string, caption?: string): Promise<SendWithIdResult>;
   sendMediaById(phone: string, mediaId: string, type: MediaType, caption?: string, filename?: string): Promise<boolean>;
   uploadMedia(buffer: Buffer, mimeType: string, filename: string): Promise<string | null>;
   sendMedia(phone: string, buffer: Buffer, mimeType: string, type: MediaType, caption?: string, filename?: string): Promise<boolean>;
@@ -51,14 +58,19 @@ export function resolveEngine(): IWhatsAppEngine {
 
 class MetaEngine implements IWhatsAppEngine {
   async sendText(phone: string, message: string): Promise<boolean> {
+    const res = await this.sendTextWithId(phone, message);
+    return res.ok;
+  }
+
+  async sendTextWithId(phone: string, message: string): Promise<SendWithIdResult> {
     const config = await getDecryptedConfig();
     if (!config) {
       console.error("Meta: WhatsApp config not found");
-      return false;
+      return { ok: false };
     }
     try {
       const url = `https://graph.facebook.com/v21.0/${config.phoneNumberId}/messages`;
-      await axios.post(url, {
+      const res = await axios.post(url, {
         messaging_product: "whatsapp",
         to: phone,
         type: "text",
@@ -66,11 +78,12 @@ class MetaEngine implements IWhatsAppEngine {
       }, {
         headers: { Authorization: `Bearer ${config.accessToken}`, "Content-Type": "application/json" },
       });
-      return true;
+      const wamid = res.data?.messages?.[0]?.id;
+      return { ok: true, ...(typeof wamid === "string" ? { wamid } : {}) };
     } catch (error: any) {
       console.error("Meta send error:", error.response?.data || error.message);
       await markOfflineIfAuthFailed(config.id, error);
-      return false;
+      return { ok: false };
     }
   }
 
@@ -124,10 +137,15 @@ class MetaEngine implements IWhatsAppEngine {
   }
 
   async sendImageByUrl(phone: string, imageUrl: string, caption?: string): Promise<boolean> {
+    const res = await this.sendImageByUrlWithId(phone, imageUrl, caption);
+    return res.ok;
+  }
+
+  async sendImageByUrlWithId(phone: string, imageUrl: string, caption?: string): Promise<SendWithIdResult> {
     if (needsImageConversionForWhatsApp(imageUrl)) {
       try {
         const prepared = await fetchAndPrepareImageForWhatsApp(imageUrl);
-        return await this.sendMedia(
+        return await this.sendMediaWithId(
           phone,
           prepared.buffer,
           prepared.mimeType,
@@ -141,13 +159,13 @@ class MetaEngine implements IWhatsAppEngine {
           imageUrl,
           err?.message || err,
         );
-        return false;
+        return { ok: false };
       }
     }
     const config = await getDecryptedConfig();
-    if (!config) return false;
+    if (!config) return { ok: false };
     try {
-      await axios.post(`https://graph.facebook.com/v21.0/${config.phoneNumberId}/messages`, {
+      const res = await axios.post(`https://graph.facebook.com/v21.0/${config.phoneNumberId}/messages`, {
         messaging_product: "whatsapp",
         to: phone,
         type: "image",
@@ -155,24 +173,30 @@ class MetaEngine implements IWhatsAppEngine {
       }, {
         headers: { Authorization: `Bearer ${config.accessToken}`, "Content-Type": "application/json" },
       });
-      return true;
+      const wamid = res.data?.messages?.[0]?.id;
+      return { ok: true, ...(typeof wamid === "string" ? { wamid } : {}) };
     } catch (err: any) {
       console.error("Meta sendImageByUrl error:", err.response?.data || err.message);
       await markOfflineIfAuthFailed(config.id, err);
-      return false;
+      return { ok: false };
     }
   }
 
   async sendMediaById(phone: string, mediaId: string, type: MediaType, caption?: string, filename?: string): Promise<boolean> {
+    const res = await this.sendMediaByIdWithId(phone, mediaId, type, caption, filename);
+    return res.ok;
+  }
+
+  private async sendMediaByIdWithId(phone: string, mediaId: string, type: MediaType, caption?: string, filename?: string): Promise<SendWithIdResult> {
     const config = await getDecryptedConfig();
-    if (!config) return false;
+    if (!config) return { ok: false };
     try {
       const url = `https://graph.facebook.com/v21.0/${config.phoneNumberId}/messages`;
       const mediaObj: any = { id: mediaId };
       if (filename && type === "document") mediaObj.filename = filename;
       if (caption && (type === "image" || type === "video" || type === "document")) mediaObj.caption = caption;
 
-      await axios.post(url, {
+      const res = await axios.post(url, {
         messaging_product: "whatsapp",
         to: phone,
         type,
@@ -180,15 +204,21 @@ class MetaEngine implements IWhatsAppEngine {
       }, {
         headers: { Authorization: `Bearer ${config.accessToken}`, "Content-Type": "application/json" },
       });
-      return true;
+      const wamid = res.data?.messages?.[0]?.id;
+      return { ok: true, ...(typeof wamid === "string" ? { wamid } : {}) };
     } catch (err: any) {
       console.error("Meta sendMediaById error:", err.response?.data || err.message);
       await markOfflineIfAuthFailed(config.id, err);
-      return false;
+      return { ok: false };
     }
   }
 
   async sendMedia(phone: string, buffer: Buffer, mimeType: string, type: MediaType, caption?: string, filename?: string): Promise<boolean> {
+    const res = await this.sendMediaWithId(phone, buffer, mimeType, type, caption, filename);
+    return res.ok;
+  }
+
+  private async sendMediaWithId(phone: string, buffer: Buffer, mimeType: string, type: MediaType, caption?: string, filename?: string): Promise<SendWithIdResult> {
     let finalBuffer = buffer;
     let finalMime = mimeType;
     let finalFilename = filename || "file";
@@ -204,12 +234,12 @@ class MetaEngine implements IWhatsAppEngine {
           finalFilename,
           err?.message || err,
         );
-        return false;
+        return { ok: false };
       }
     }
     const mediaId = await this.uploadMedia(finalBuffer, finalMime, finalFilename);
-    if (!mediaId) return false;
-    return this.sendMediaById(phone, mediaId, type, caption, finalFilename);
+    if (!mediaId) return { ok: false };
+    return this.sendMediaByIdWithId(phone, mediaId, type, caption, finalFilename);
   }
 
   async getStatus() {

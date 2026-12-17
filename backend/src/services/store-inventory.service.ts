@@ -150,14 +150,8 @@ function termMatches(term: string, haystack: string): boolean {
 
 const SHORT_SUPPLEMENT_CODE_RE = /^(?:b\d{1,2}|d3|k2|q10|coq10)$/i;
 
-function extractSearchTerms(messages: { role: string; content: string }[]): string[] {
-  const recent = messages
-    .filter((m) => m.role === "user" || m.role === "assistant")
-    .slice(-4);
-  const userTexts = recent.filter((m) => m.role === "user").map((m) => m.content);
-  const source = userTexts.length ? userTexts.join(" ") : recent.map((m) => m.content).join(" ");
-
-  const tokens = normalize(source)
+function tokenizeInventoryTerms(source: string): string[] {
+  return normalize(source)
     .split(/[^a-z0-9]+/)
     .filter(
       (t) =>
@@ -165,8 +159,19 @@ function extractSearchTerms(messages: { role: string; content: string }[]): stri
         !STOPWORDS.has(t) &&
         !/^\d+$/.test(t),
     );
+}
 
-  return [...new Set(tokens)];
+function extractSearchTerms(messages: { role: string; content: string }[]): string[] {
+  const recent = messages
+    .filter((m) => m.role === "user" || m.role === "assistant")
+    .slice(-4);
+  const lastUser = [...recent].reverse().find((m) => m.role === "user");
+  const lastUserTokens = lastUser ? tokenizeInventoryTerms(lastUser.content) : [];
+  if (lastUserTokens.length > 0) {
+    return [...new Set(tokenizeInventoryTerms(recent.filter((m) => m.role === "user").map((m) => m.content).join(" ")))];
+  }
+  const combinedTokens = tokenizeInventoryTerms(recent.map((m) => m.content).join(" "));
+  return [...new Set(combinedTokens)];
 }
 
 function formatPriceGs(price: number): string {

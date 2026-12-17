@@ -248,7 +248,21 @@ export default function Conversations() {
       if (Array.isArray(data)) setAvailableTags(data);
     }).catch(() => {});
     const timer = window.setInterval(() => setClock(Date.now()), 30000);
-    return () => { socketRef.current?.disconnect(); window.clearInterval(timer); };
+    const syncIfVisible = () => {
+      if (document.visibilityState === "visible") {
+        fetchData(true);
+      }
+    };
+    const syncInterval = window.setInterval(syncIfVisible, 15000);
+    window.addEventListener("focus", syncIfVisible);
+    document.addEventListener("visibilitychange", syncIfVisible);
+    return () => {
+      socketRef.current?.disconnect();
+      window.clearInterval(timer);
+      window.clearInterval(syncInterval);
+      window.removeEventListener("focus", syncIfVisible);
+      document.removeEventListener("visibilitychange", syncIfVisible);
+    };
   }, []);
 
   useEffect(() => {
@@ -310,14 +324,20 @@ export default function Conversations() {
       auth: { token: localStorage.getItem("token") },
     });
     socketRef.current = socket;
+    socket.on("connect", () => {
+      fetchData(true);
+      if (selectedConvRef.current?.id) {
+        refreshConversation(selectedConvRef.current.id).catch(() => {});
+      }
+    });
     socket.on("message:new", (msg: any) => {
       if (selectedConvRef.current?.id === msg.conversationId) {
         setMessages((prev) => (msg?.id && prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
       }
-      fetchData();
+      fetchData(true);
     });
     socket.on("conversation:updated", (payload: { id?: string }) => {
-      fetchData();
+      fetchData(true);
       if (payload?.id && selectedConvRef.current?.id === payload.id) {
         refreshConversation(payload.id).catch(() => {});
       }
@@ -329,11 +349,12 @@ export default function Conversations() {
     });
   }
 
-  async function fetchData() {
-    setLoading(true);
+  async function fetchData(silent = false) {
+    if (!silent) setLoading(true);
     try {
       const f = filtersRef.current;
       const params = new URLSearchParams();
+      params.set("pageSize", "100");
       if (f.statusFilter) params.set("status", f.statusFilter);
       if (f.tagFilter) params.set("tagId", f.tagFilter);
       if (f.search) params.set("search", f.search);

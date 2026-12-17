@@ -10,7 +10,7 @@ import {
   LayoutDashboard, Bot, MessageSquare, Clock, Settings, LogOut,
   KanbanSquare, Target, Megaphone, BarChart3, FileText,
   FlaskConical, Send, Star, ClipboardList, Globe, MessageCircle, Webhook, Tag, Plus,
-  Bell, Check, ExternalLink, Loader2, X,
+  Bell, Check, ExternalLink, Loader2, X, Users,
 } from "lucide-react";
 
 const languages: Record<string, { label: string; flag: string }> = {
@@ -119,6 +119,7 @@ export default function AppLayout() {
             { to: "/", icon: LayoutDashboard, label: t("sidebar.dashboard") },
             { to: "/conversations", icon: MessageSquare, label: t("sidebar.conversations") },
             { to: "/pipeline", icon: KanbanSquare, label: t("sidebar.pipeline") },
+            { to: "/settings?tab=users", icon: Users, label: "Equipo" },
           ],
         },
         {
@@ -157,9 +158,18 @@ export default function AppLayout() {
     setLangMenuOpen(false);
   };
 
+  const isNavItemActive = (to: string) => {
+    if (to === "/settings?tab=users") {
+      return location.pathname === "/settings" && location.search.includes("tab=users");
+    }
+    if (to === "/settings") {
+      return location.pathname === "/settings" && !location.search.includes("tab=users");
+    }
+    return location.pathname === to || (to !== "/" && location.pathname.startsWith(to));
+  };
+
   const currentPageLabel =
-    navItems.find((i) => location.pathname === i.to || (i.to !== "/" && location.pathname.startsWith(i.to)))?.label ||
-    "Dashboard";
+    navItems.find((i) => isNavItemActive(i.to))?.label || "Dashboard";
 
   return (
     <div className="flex flex-col lg:flex-row h-[100dvh]" style={{ background: "var(--bg-canvas)" }}>
@@ -201,8 +211,7 @@ export default function AppLayout() {
                 {group.title}
               </p>
               {group.items.map((item) => {
-                const isActive =
-                  location.pathname === item.to || (item.to !== "/" && location.pathname.startsWith(item.to));
+                const isActive = isNavItemActive(item.to);
                 return (
                   <Link
                     key={item.to}
@@ -375,8 +384,7 @@ export default function AppLayout() {
         {/* Horizontal scrollable nav bar */}
         <nav className="flex items-center gap-1.5 px-3 pb-2.5 overflow-x-auto">
           {navItems.map((item) => {
-            const isActive =
-              location.pathname === item.to || (item.to !== "/" && location.pathname.startsWith(item.to));
+            const isActive = isNavItemActive(item.to);
             return (
               <Link
                 key={item.to}

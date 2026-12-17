@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import api from "../services/api";
 import { useAuthStore } from "../store/authStore";
 import { useTranslation } from "react-i18next";
-import { Save, Wifi, WifiOff, Plus, Trash2, Check, TestTube, Eye, EyeOff, Play, Bot, Webhook, Copy, RefreshCw, Power, PowerOff, Send, Bell, ExternalLink, Loader2, Search } from "lucide-react";
+import { Save, Wifi, WifiOff, Plus, Trash2, Check, TestTube, Eye, EyeOff, Play, Bot, Webhook, Copy, RefreshCw, Power, PowerOff, Send, Bell, ExternalLink, Loader2, Search, Key, Users } from "lucide-react";
 function N8n(){
   const[,sw]=useState<any[]>([]);const[i,si]=useState(false);const[r,sr]=useState("");const[e,se]=useState("");
   const[ak,sak]=useState("");const[au,sau]=useState("");const[sc,ssc]=useState(false);
@@ -129,14 +130,38 @@ function TagsManagement() {
 export default function Settings() {
   const { t } = useTranslation();
   const user = useAuthStore((s) => s.user);
-const [activeTab, setActiveTab] = useState<"whatsapp" | "telegram" | "ai" | "bots" | "users" | "customfields" | "webhooks" | "tags" | "n8n">("whatsapp");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const validTabs = ["whatsapp", "telegram", "ai", "bots", "users", "customfields", "webhooks", "tags", "n8n"] as const;
+  type SettingsTabId = (typeof validTabs)[number];
+  const initialTab = validTabs.includes(searchParams.get("tab") as SettingsTabId)
+    ? (searchParams.get("tab") as SettingsTabId)
+    : "whatsapp";
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
+
+  useEffect(() => {
+    const paramTab = searchParams.get("tab") as SettingsTabId | null;
+    if (paramTab && validTabs.includes(paramTab) && paramTab !== activeTab) {
+      setActiveTab(paramTab);
+    } else if (!paramTab && activeTab === "users") {
+      setActiveTab("whatsapp");
+    }
+  }, [searchParams]);
+
+  function selectTab(tabId: SettingsTabId) {
+    setActiveTab(tabId);
+    if (tabId === "whatsapp") {
+      setSearchParams({}, { replace: true });
+    } else {
+      setSearchParams({ tab: tabId }, { replace: true });
+    }
+  }
 
   const tabs = [
     { id: "whatsapp" as const, label: t("settings.tabs.whatsapp") },
+    ...(user?.role === "ADMIN" ? [{ id: "users" as const, label: "Equipo y Vendedoras" }] : []),
     ...(user?.role === "ADMIN" ? [{ id: "telegram" as const, label: "Telegram" }] : []),
     { id: "ai" as const, label: t("settings.tabs.ai") },
     { id: "bots" as const, label: t("settings.tabs.bots") },
-    ...(user?.role === "ADMIN" ? [{ id: "users" as const, label: t("settings.tabs.users") }] : []),
     ...(user?.role === "ADMIN" ? [{ id: "customfields" as const, label: t("settings.tabs.custom_fields") }] : []),
     ...(user?.role === "ADMIN" ? [{ id: "webhooks" as const, label: t("settings.tabs.webhooks") }] : []),
     ...(user?.role === "ADMIN" ? [{ id: "tags" as const, label: t("settings.tabs.tags") || "Etiquetas" }] : []),
@@ -152,9 +177,9 @@ const [activeTab, setActiveTab] = useState<"whatsapp" | "telegram" | "ai" | "bot
         </div>
       </div>
 
-      <div className="flex gap-2 mb-6 border-b pb-4" style={{ borderColor: "var(--border-default)" }}>
+      <div className="flex flex-wrap gap-2 mb-6 border-b pb-4" style={{ borderColor: "var(--border-default)" }}>
         {tabs.map((tab) => (
-          <button key={tab.id} onClick={() => setActiveTab(tab.id)}
+          <button key={tab.id} onClick={() => selectTab(tab.id)}
             className="px-4 py-2 rounded-lg text-sm font-medium transition-colors"
             style={{
               background: activeTab === tab.id ? "var(--accent-muted)" : "transparent",
@@ -1744,75 +1769,382 @@ function BotSettings() {
 }
 
 
-function UserSettings() {
-  const [users, setUsers] = useState<any[]>([]);
-  const [form, setForm] = useState({ name: "", email: "", password: "", phone: "", role: "AGENT" });
+function generateEasyPassword() {
+  const words = ["Seiva", "Ventas", "Pedido", "Lista", "Claro"];
+  const word = words[Math.floor(Math.random() * words.length)];
+  const digits = Math.floor(100 + Math.random() * 900);
+  return `${word}${digits}`;
+}
 
-  useEffect(() => { fetchUsers(); }, []);
+function UserSettings() {
+  const currentUser = useAuthStore((s) => s.user);
+  const [users, setUsers] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [showPass, setShowPass] = useState(false);
+  const [form, setForm] = useState({ name: "", email: "", password: "", role: "AGENT" });
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [readyCreds, setReadyCreds] = useState<{ name: string; email: string; password: string } | null>(null);
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [resettingId, setResettingId] = useState<string | null>(null);
+  const [resetPassword, setResetPassword] = useState("");
+
+  useEffect(() => {
+    fetchUsers();
+  }, []);
 
   async function fetchUsers() {
-    try { const { data }: any = await api.get("/api/users"); setUsers(data.users || []); } catch {}
+    setLoading(true);
+    try {
+      const { data }: any = await api.get("/api/users");
+      setUsers(data.users || []);
+    } catch (e: any) {
+      setNotice({ ok: false, text: e.response?.data?.error || "No se pudo cargar la lista de equipo." });
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function handleCreate() {
+    if (!form.name.trim() || !form.email.trim() || form.password.length < 6) return;
+    setSaving(true);
+    setNotice(null);
     try {
-      await api.post("/api/users", form);
-      setForm({ name: "", email: "", password: "", phone: "", role: "AGENT" });
-      fetchUsers();
-    } catch (e: any) { alert(e.response?.data?.error || "Error"); }
+      const payload = {
+        name: form.name.trim(),
+        email: form.email.trim().toLowerCase(),
+        password: form.password,
+        role: form.role,
+      };
+      const { data } = await api.post("/api/users", payload);
+      setReadyCreds({ name: data.user?.name || payload.name, email: payload.email, password: payload.password });
+      setForm({ name: "", email: "", password: "", role: "AGENT" });
+      setCopiedInvite(false);
+      setNotice({ ok: true, text: `Acceso creado para ${payload.name}. Ya podés copiar los datos y mandárselos por WhatsApp.` });
+      await fetchUsers();
+    } catch (e: any) {
+      setNotice({ ok: false, text: e.response?.data?.error || "No se pudo crear el usuario." });
+    } finally {
+      setSaving(false);
+    }
   }
 
-  async function handleDelete(id: string) {
-    if (!confirm("Eliminar usuario?")) return;
-    try { await api.delete(`/api/users/${id}`); fetchUsers(); } catch {}
+  async function handleToggleActive(u: any) {
+    setNotice(null);
+    try {
+      await api.put(`/api/users/${u.id}`, { isActive: !u.isActive });
+      setNotice({
+        ok: true,
+        text: u.isActive
+          ? `${u.name || u.email} fue bloqueada: su sesión de la app y sus alertas de Telegram se cortaron al instante.`
+          : `${u.name || u.email} volvió a estar activa.`,
+      });
+      await fetchUsers();
+    } catch (e: any) {
+      setNotice({ ok: false, text: e.response?.data?.error || "No se pudo cambiar el estado." });
+    }
   }
 
-  async function handleToggleActive(user: any) {
-    try { await api.put(`/api/users/${user.id}`, { isActive: !user.isActive }); fetchUsers(); } catch {}
+  async function handleSaveResetPassword(u: any) {
+    if (resetPassword.length < 6) return;
+    setNotice(null);
+    try {
+      await api.put(`/api/users/${u.id}`, { password: resetPassword });
+      setReadyCreds({ name: u.name || u.email, email: u.email, password: resetPassword });
+      setCopiedInvite(false);
+      setResettingId(null);
+      setResetPassword("");
+      setNotice({ ok: true, text: `Contraseña actualizada para ${u.name || u.email}.` });
+    } catch (e: any) {
+      setNotice({ ok: false, text: e.response?.data?.error || "No se pudo cambiar la contraseña." });
+    }
+  }
+
+  async function handleDelete(u: any) {
+    if (!confirm(`¿Eliminar definitivamente a ${u.name || u.email}?`)) return;
+    setNotice(null);
+    try {
+      await api.delete(`/api/users/${u.id}`);
+      setNotice({ ok: true, text: `${u.name || u.email} eliminada del equipo.` });
+      await fetchUsers();
+    } catch (e: any) {
+      setNotice({ ok: false, text: e.response?.data?.error || "No se pudo eliminar." });
+    }
+  }
+
+  function buildWhatsAppInvite(creds: { name: string; email: string; password: string }) {
+    const appUrl = typeof window !== "undefined" ? window.location.origin : "https://crm.seiva.com.py";
+    return [
+      `Hola ${creds.name}, acá tenés tu acceso a la app de chats de Seiva:`,
+      `🔗 Link: ${appUrl}`,
+      `📧 Correo: ${creds.email}`,
+      `🔑 Contraseña: ${creds.password}`,
+      "",
+      "Para instalarla en tu celular:",
+      "• Android (Chrome): tocá ⋮ arriba → Instalar aplicación",
+      "• iPhone (Safari): tocá Compartir → Agregar a inicio",
+      "",
+      "Cuando entres, tocá 🔔 Alertas arriba → Abrir Telegram → INICIAR → Confirmar para que te suenen los pedidos.",
+    ].join("\n");
+  }
+
+  async function copyWhatsAppInvite() {
+    if (!readyCreds) return;
+    try {
+      await navigator.clipboard.writeText(buildWhatsAppInvite(readyCreds));
+      setCopiedInvite(true);
+      setTimeout(() => setCopiedInvite(false), 2500);
+    } catch {}
   }
 
   return (
-    <div className="max-w-2xl">
-      <div className="card mb-6">
-        <h3 className="text-lg font-semibold mb-4" style={{ color: "var(--text-primary)" }}>Nuevo Usuario</h3>
-        <div className="space-y-3">
-          <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input" placeholder="Nombre" />
-          <input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="input" placeholder="Email" type="email" />
-          <input value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className="input" placeholder="Contrasena" type="password" />
-          <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="input" placeholder="Telefono (opcional)" />
-          <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}
-            className="input" style={{ color: "var(--text-primary)", background: "var(--bg-card)" }}>
-            <option value="AGENT">Agente</option>
-            <option value="ADMIN">Admin</option>
-          </select>
-          <button onClick={handleCreate} disabled={!form.name || !form.email || !form.password} className="btn-primary disabled:opacity-50">
-            <Plus size={16} /> Crear Usuario
-          </button>
+    <div className="max-w-2xl space-y-5">
+      <div className="card rounded-2xl border-violet-500/30 bg-violet-500/5 space-y-1.5">
+        <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+          <Users size={16} className="text-violet-500" />
+          Cómo funciona el acceso de tus vendedoras
         </div>
+        <p className="text-xs text-ink-2 leading-relaxed">
+          <b>Vos creás y controlás todas las cuentas desde acá</b> (ellas no se registran solas). Creale un acceso con rol{" "}
+          <b>Vendedora</b>, tocá <b>Copiar mensaje para WhatsApp</b> y mandáselo: cuando entre en su celular solo verá{" "}
+          <b>Conversaciones</b> y <b>Pipeline</b>. Si algún día querés sacarla, tocás <b>Desactivar</b> y pierde acceso y alertas al instante.
+        </p>
       </div>
 
-      <div className="card">
-        <h3 className="text-lg font-semibold mb-4" style={{ color: "var(--text-primary)" }}>Usuarios</h3>
-        {users.length === 0 ? (
-          <p className="text-sm" style={{ color: "var(--text-tertiary)" }}>Sin usuarios.</p>
-        ) : (
-          <div className="space-y-2">
-            {users.map((u) => (
-              <div key={u.id} className="p-3 rounded-lg flex items-center justify-between" style={{ background: "var(--bg-muted)" }}>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-sm" style={{ color: "var(--text-primary)" }}>{u.name}</span>
-                    <span className="text-xs px-1.5 py-0.5 rounded" style={{ background: u.role === "ADMIN" ? "var(--accent-muted)" : "var(--bg-card)", color: "var(--text-secondary)" }}>{u.role}</span>
-                  </div>
-                  <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>{u.email}{u.phone ? ` | ${u.phone}` : ""}</p>
-                </div>
-                <div className="flex gap-1">
-                  <button onClick={() => handleToggleActive(u)} className="btn-secondary text-xs px-2 py-1"
-                    style={{ color: u.isActive ? "var(--accent)" : "var(--text-tertiary)" }}>{u.isActive ? "Activo" : "Inactivo"}</button>
-                  <button onClick={() => handleDelete(u.id)} className="btn-secondary text-xs px-2 py-1" style={{ color: "var(--danger)" }}><Trash2 size={12} /></button>
-                </div>
+      {notice && (
+        <div
+          role="alert"
+          className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+            notice.ok
+              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+              : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      {readyCreds && (
+        <div className="card rounded-2xl border-emerald-500/40 bg-emerald-500/5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+              Acceso listo para {readyCreds.name}
+            </p>
+            <button
+              type="button"
+              onClick={copyWhatsAppInvite}
+              className="btn-primary rounded-xl text-xs !py-1.5 !px-3 inline-flex items-center gap-1.5"
+            >
+              {copiedInvite ? <Check size={14} /> : <Copy size={14} />}
+              {copiedInvite ? "¡Copiado! Pegalo en WhatsApp" : "Copiar mensaje para WhatsApp"}
+            </button>
+          </div>
+          <pre className="text-[11.5px] whitespace-pre-wrap rounded-xl border border-border bg-[var(--bg-surface)] p-3 text-ink-2 leading-relaxed">
+            {buildWhatsAppInvite(readyCreds)}
+          </pre>
+        </div>
+      )}
+
+      <div className="card rounded-2xl space-y-3">
+        <h3 className="text-base font-semibold text-ink">Agregar vendedora o administrador</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs text-ink-2 mb-1">Nombre</label>
+            <input
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              className="input rounded-xl"
+              placeholder="Ej: Camila"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-ink-2 mb-1">Correo para iniciar sesión</label>
+            <input
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              className="input rounded-xl"
+              placeholder="camila@seiva.com.py"
+              type="email"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-ink-2 mb-1">Contraseña (mín. 6 caracteres)</label>
+            <div className="flex gap-1.5">
+              <div className="relative flex-1">
+                <input
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  className="input rounded-xl pr-9"
+                  placeholder="Ej: Seiva123"
+                  type={showPass ? "text" : "password"}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-3"
+                  aria-label="Ver contraseña"
+                >
+                  {showPass ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
               </div>
-            ))}
+              <button
+                type="button"
+                onClick={() => {
+                  setForm((cur) => ({ ...cur, password: generateEasyPassword() }));
+                  setShowPass(true);
+                }}
+                className="btn-secondary rounded-xl text-xs !px-2.5 whitespace-nowrap"
+                title="Generar contraseña fácil"
+              >
+                Generar
+              </button>
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs text-ink-2 mb-1">Permiso / Rol</label>
+            <select
+              value={form.role}
+              onChange={(e) => setForm({ ...form, role: e.target.value })}
+              className="input rounded-xl"
+            >
+              <option value="AGENT">Vendedora (solo Conversaciones y Pipeline)</option>
+              <option value="ADMIN">Administrador (acceso total)</option>
+            </select>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={handleCreate}
+          disabled={saving || !form.name.trim() || !form.email.trim() || form.password.length < 6}
+          className="btn-primary rounded-xl disabled:opacity-50"
+        >
+          {saving ? <Loader2 size={15} className="animate-spin" /> : <Plus size={15} />}
+          {saving ? "Creando acceso..." : "Crear acceso"}
+        </button>
+      </div>
+
+      <div className="card rounded-2xl space-y-3">
+        <h3 className="text-base font-semibold text-ink">Tu equipo ({users.length})</h3>
+        {loading ? (
+          <div className="flex items-center gap-2 text-xs text-ink-3 py-4">
+            <Loader2 size={15} className="animate-spin" /> Cargando equipo...
+          </div>
+        ) : users.length === 0 ? (
+          <p className="text-sm text-ink-3">Todavía no hay usuarios en esta organización.</p>
+        ) : (
+          <div className="space-y-2.5">
+            {users.map((u) => {
+              const isSelf = currentUser?.id === u.id;
+              return (
+                <div
+                  key={u.id}
+                  className={`p-3 rounded-xl border space-y-2.5 ${
+                    u.isActive ? "border-border bg-[var(--bg-muted)]" : "border-rose-500/30 bg-rose-500/5 opacity-80"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-semibold text-sm text-ink">{u.name || "Sin nombre"}</span>
+                        {isSelf && (
+                          <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-600 dark:text-violet-300 font-medium">
+                            Vos
+                          </span>
+                        )}
+                        <span className="text-[10.5px] px-2 py-0.5 rounded-full border border-border text-ink-2">
+                          {u.role === "ADMIN" ? "Admin" : "Vendedora"}
+                        </span>
+                        <span
+                          className={`text-[10.5px] px-2 py-0.5 rounded-full font-medium ${
+                            u.isActive
+                              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                              : "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                          }`}
+                        >
+                          {u.isActive ? "Activa" : "Bloqueada"}
+                        </span>
+                        <span
+                          className={`text-[10.5px] px-2 py-0.5 rounded-full inline-flex items-center gap-1 ${
+                            u.telegramLinked
+                              ? "bg-sky-500/15 text-sky-600 dark:text-sky-300"
+                              : "bg-atlas-subtle text-ink-3"
+                          }`}
+                        >
+                          <Bell size={10} />
+                          {u.telegramLinked ? "Telegram activo" : "Sin Telegram"}
+                        </span>
+                      </div>
+                      <p className="text-xs text-ink-3 mt-0.5">
+                        {u.email} · {u.assignedConversationsCount || 0} chats asignados
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResettingId(resettingId === u.id ? null : u.id);
+                          setResetPassword(generateEasyPassword());
+                        }}
+                        className="btn-secondary rounded-xl text-xs !py-1 !px-2.5 inline-flex items-center gap-1"
+                        title="Cambiar contraseña"
+                      >
+                        <Key size={12} /> Clave
+                      </button>
+                      {!isSelf && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleActive(u)}
+                            className={`rounded-xl text-xs !py-1 !px-2.5 border transition-colors ${
+                              u.isActive
+                                ? "border-amber-500/40 text-amber-600 dark:text-amber-300 hover:bg-amber-500/10"
+                                : "border-emerald-500/40 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/10"
+                            }`}
+                          >
+                            {u.isActive ? "Desactivar" : "Reactivar"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(u)}
+                            className="btn-icon !w-7 !h-7 hover:!text-danger"
+                            title="Eliminar usuario"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {resettingId === u.id && (
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border">
+                      <input
+                        value={resetPassword}
+                        onChange={(e) => setResetPassword(e.target.value)}
+                        placeholder="Nueva contraseña (mín. 6 caracteres)"
+                        className="input flex-1 min-w-[180px] rounded-xl text-xs !py-1.5"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleSaveResetPassword(u)}
+                        disabled={resetPassword.length < 6}
+                        className="btn-primary rounded-xl text-xs !py-1.5 !px-3 disabled:opacity-50"
+                      >
+                        Guardar clave
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setResettingId(null)}
+                        className="btn-ghost rounded-xl text-xs !py-1.5 !px-2.5"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

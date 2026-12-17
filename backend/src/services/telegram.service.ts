@@ -808,3 +808,47 @@ export async function confirmAgentTelegramLink(
 
   return { ok: true, subscribed: true, chatTitle: match.title };
 }
+
+export async function getAgentTelegramMap(
+  orgId: string,
+): Promise<Record<string, { chatId: string; title: string; linkedAt: string; active: boolean }>> {
+  const [cfg, map] = await Promise.all([
+    getRawTelegramConfig(orgId),
+    readAgentChatsMap(orgId),
+  ]);
+  const out: Record<string, { chatId: string; title: string; linkedAt: string; active: boolean }> = {};
+  for (const [uid, entry] of Object.entries(map)) {
+    if (!entry?.chatId) continue;
+    out[uid] = {
+      chatId: entry.chatId,
+      title: entry.title,
+      linkedAt: entry.linkedAt,
+      active: cfg.chatIds.includes(entry.chatId),
+    };
+  }
+  return out;
+}
+
+export async function unlinkAgentTelegram(orgId: string, userId: string): Promise<void> {
+  const map = await readAgentChatsMap(orgId);
+  const existing = map[userId];
+  if (!existing?.chatId) return;
+
+  const removedChatId = existing.chatId;
+  delete map[userId];
+  await prisma.setting.upsert({
+    where: { key: agentChatsKey(orgId) },
+    create: { key: agentChatsKey(orgId), value: JSON.stringify(map) },
+    update: { value: JSON.stringify(map) },
+  });
+
+  const stillUsedByAnother = Object.values(map).some((v) => v?.chatId === removedChatId);
+  if (!stillUsedByAnother) {
+    const cfg = await getRawTelegramConfig(orgId);
+    if (cfg.chatIds.includes(removedChatId)) {
+      await saveTelegramConfig(orgId, {
+        chatIds: cfg.chatIds.filter((id) => id !== removedChatId),
+      });
+    }
+  }
+}

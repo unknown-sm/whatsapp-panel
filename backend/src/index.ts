@@ -34,6 +34,7 @@ import n8nAdminRoutes from "./routes/n8n.routes";
 import tagRoutes from "./routes/tag.routes";
 import telegramRoutes from "./routes/telegram.routes";
 import webhookEventRoutes from "./routes/webhook-event.routes";
+import userRoutes from "./routes/user.routes";
 import { runPendingWebhookEvents } from "./services/webhook-event.service";
 import { recoverUnansweredConversations } from "./services/whatsapp.service";
 import { checkFollowUps } from "./services/followup.service";
@@ -457,6 +458,7 @@ app.use("/api/agent-chat", agentChatRoutes);
 app.use("/api/n8n", n8nAdminRoutes);
 app.use("/api/tags", tagRoutes);
 app.use("/api/webhook-events", webhookEventRoutes);
+app.use("/api/users", userRoutes);
 
 // SPA fallback: send index.html for any non-API route
 if (process.env.NODE_ENV === "production" || process.env.SERVE_FRONTEND === "true") {

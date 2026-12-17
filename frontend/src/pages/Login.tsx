@@ -78,7 +78,9 @@ export default function Login() {
                 </button>
               </div>
               <div className="mt-3 pt-3 border-t text-center" style={{ borderColor: "var(--border-default)" }}>
-                <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>{t("auth.demo_credentials")}</p>
+                <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+                  ¿Sos parte del equipo? Ingresá con el correo y contraseña que te entregó tu administrador.
+                </p>
               </div>
             </form>
           ) : (

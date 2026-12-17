@@ -128,6 +128,15 @@ export default function AppLayout() {
   }
 
   const isAgent = user?.role === "AGENT";
+  const brandName =
+    user?.org?.name && user.org.name !== "Default Organization" ? user.org.name : "Seiva CRM";
+
+  useEffect(() => {
+    if (isAgent && i18n.language !== "es") {
+      i18n.changeLanguage("es");
+    }
+  }, [isAgent, i18n]);
+
   const navGroups = isAgent
     ? [
         {
@@ -195,7 +204,7 @@ export default function AppLayout() {
   };
 
   const currentPageLabel =
-    navItems.find((i) => isNavItemActive(i.to))?.label || "Dashboard";
+    navItems.find((i) => isNavItemActive(i.to))?.label || "Inicio";
 
   return (
     <div className="flex flex-col lg:flex-row h-[100dvh]" style={{ background: "var(--bg-canvas)" }}>
@@ -212,10 +221,10 @@ export default function AppLayout() {
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold truncate tracking-tight text-ink">
-                {user?.org?.name || "WhatsApp Panel"}
+                {brandName}
               </p>
               <p className="text-[11px] font-medium truncate text-ink-3">
-                {user?.org ? t("app.plan", { plan: user.org.plan }) : "Studio CRM"}
+                {isAgent ? "Atención al cliente" : user?.org ? t("app.plan", { plan: user.org.plan }) : "Seiva CRM"}
               </p>
             </div>
           </div>
@@ -274,35 +283,37 @@ export default function AppLayout() {
           <ThemeToggle fullWidth />
 
           <div className="flex items-center gap-1">
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setLangMenuOpen(!langMenuOpen)}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-ink-2 hover:bg-[var(--bg-hover)] hover:text-ink transition-colors"
-                title="Cambiar idioma"
-              >
-                <Globe className="h-4 w-4" />
-                <span>{languages[i18n.language]?.label || "ES"}</span>
-              </button>
-              {langMenuOpen && (
-                <div className="absolute bottom-full left-0 mb-1 w-28 rounded-2xl border border-border bg-[var(--bg-surface)] shadow-lg z-50 overflow-hidden">
-                  {Object.entries(languages).map(([code, info]) => (
-                    <button
-                      key={code}
-                      type="button"
-                      onClick={() => changeLanguage(code)}
-                      className={`w-full text-left px-3 py-2 text-xs flex items-center gap-2 transition-colors ${
-                        i18n.language === code
-                          ? "bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold"
-                          : "text-ink-2 hover:bg-[var(--bg-hover)]"
-                      }`}
-                    >
-                      <span>{info.flag}</span> {info.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            {!isAgent && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setLangMenuOpen(!langMenuOpen)}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium text-ink-2 hover:bg-[var(--bg-hover)] hover:text-ink transition-colors"
+                  title="Cambiar idioma"
+                >
+                  <Globe className="h-4 w-4" />
+                  <span>{languages[i18n.language]?.label || "ES"}</span>
+                </button>
+                {langMenuOpen && (
+                  <div className="absolute bottom-full left-0 mb-1 w-28 rounded-2xl border border-border bg-[var(--bg-surface)] shadow-lg z-50 overflow-hidden">
+                    {Object.entries(languages).map(([code, info]) => (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => changeLanguage(code)}
+                        className={`w-full text-left px-3 py-2 text-xs flex items-center gap-2 transition-colors ${
+                          i18n.language === code
+                            ? "bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold"
+                            : "text-ink-2 hover:bg-[var(--bg-hover)]"
+                        }`}
+                      >
+                        <span>{info.flag}</span> {info.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <button
               type="button"
@@ -325,7 +336,7 @@ export default function AppLayout() {
               <MessageSquare className="h-4 w-4 text-white" />
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-semibold truncate text-ink">{user?.org?.name || "WhatsApp Panel"}</p>
+              <p className="text-sm font-semibold truncate text-ink">{brandName}</p>
             </div>
           </div>
 
@@ -376,35 +387,37 @@ export default function AppLayout() {
               )}
             </button>
 
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setHeaderLangOpen(!headerLangOpen)}
-                className="h-9 px-2.5 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center gap-1 text-ink-2 text-xs font-medium"
-                aria-label="Cambiar idioma"
-              >
-                <Globe className="h-4 w-4" />
-                <span>{languages[i18n.language]?.label || "ES"}</span>
-              </button>
-              {headerLangOpen && (
-                <div className="absolute top-full right-0 mt-1 w-28 rounded-2xl border border-border bg-[var(--bg-surface)] shadow-lg z-50 overflow-hidden">
-                  {Object.entries(languages).map(([code, info]) => (
-                    <button
-                      key={code}
-                      type="button"
-                      onClick={() => { i18n.changeLanguage(code); setHeaderLangOpen(false); }}
-                      className={`w-full text-left px-3 py-2 text-xs flex items-center gap-2 ${
-                        i18n.language === code
-                          ? "bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold"
-                          : "text-ink-2 hover:bg-[var(--bg-hover)]"
-                      }`}
-                    >
-                      <span>{info.flag}</span> {info.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            {!isAgent && (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setHeaderLangOpen(!headerLangOpen)}
+                  className="h-9 px-2.5 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center gap-1 text-ink-2 text-xs font-medium"
+                  aria-label="Cambiar idioma"
+                >
+                  <Globe className="h-4 w-4" />
+                  <span>{languages[i18n.language]?.label || "ES"}</span>
+                </button>
+                {headerLangOpen && (
+                  <div className="absolute top-full right-0 mt-1 w-28 rounded-2xl border border-border bg-[var(--bg-surface)] shadow-lg z-50 overflow-hidden">
+                    {Object.entries(languages).map(([code, info]) => (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => { i18n.changeLanguage(code); setHeaderLangOpen(false); }}
+                        className={`w-full text-left px-3 py-2 text-xs flex items-center gap-2 ${
+                          i18n.language === code
+                            ? "bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold"
+                            : "text-ink-2 hover:bg-[var(--bg-hover)]"
+                        }`}
+                      >
+                        <span>{info.flag}</span> {info.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
 
             <ThemeToggle />
 
@@ -537,7 +550,7 @@ export default function AppLayout() {
                 <div className="rounded-xl border border-border bg-[var(--bg-muted)] p-3 space-y-2">
                   <p className="text-xs font-medium text-ink">Paso 1 — Abrí el bot e iniciá el chat</p>
                   <p className="text-[11.5px] text-ink-3">
-                    Se va a abrir Telegram con <span className="font-mono text-ink">@{tgLink.botUsername}</span>. Apretá el botón <b>INICIAR</b> (Start) abajo y volvé acá.
+                    Se va a abrir Telegram con <span className="font-mono text-ink">@{tgLink.botUsername}</span>. Apretá el botón <b>INICIAR</b> abajo y volvé acá.
                   </p>
                   <a
                     href={tgLink.deepLink}

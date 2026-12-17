@@ -87,7 +87,7 @@ export default function Pipeline() {
       const stage = stages.find((s) => s.id === newStageId);
       const kind = stage ? getStageKind(stage) : "open";
       if (kind === "won" || kind === "lost") {
-        if (!confirm(`¿Mover a "${stage?.name}"?${kind === "won" ? " Se marcará como Venta Ganada (Purchase en Meta)." : " Se marcará como Venta Perdida (OrderCanceled en Meta)."}`)) return;
+        if (!confirm(`¿Mover a "${stage?.name}"?${kind === "won" ? " Se marcará como Venta Ganada." : " Se marcará como Venta Perdida."}`)) return;
       }
       moveDeal(dealId, newStageId).then(() => {
         if (selectedPipelineId) fetchStats(selectedPipelineId);
@@ -147,15 +147,15 @@ export default function Pipeline() {
   }
 
   async function handleDelete(id: string) {
-    if (confirm("Eliminar deal?")) await deleteDeal(id);
+    if (confirm("¿Eliminar este pedido?")) await deleteDeal(id);
   }
 
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1>Pipeline de Ventas</h1>
-          <p>Gestiona las oportunidades del funnel comercial</p>
+          <h1>Ventas y Pedidos</h1>
+          <p>Seguí el estado de tus pedidos y ventas</p>
         </div>
         <div className="flex gap-2">
           <select value={selectedPipelineId} onChange={(e) => setSelectedPipelineId(e.target.value)}
@@ -163,17 +163,17 @@ export default function Pipeline() {
             {pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
           <Button variant="outline" size="sm"><Filter size={14} />Filtros</Button>
-          <Button onClick={() => openCreateModal()} size="sm"><Plus size={14} />Nuevo deal</Button>
+          <Button onClick={() => openCreateModal()} size="sm"><Plus size={14} />Nuevo pedido</Button>
         </div>
       </div>
 
       {stats && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
           {[
-            { label: "Total deals", value: stats.totalDeals, icon: BarChart3 },
-            { label: "Open", value: stats.openDeals, icon: AlertCircle },
-            { label: "Won", value: stats.wonDeals, icon: Trophy },
-            { label: "Ganado", value: formatMoney(stats.wonValue || 0, "PYG"), icon: DollarSign },
+            { label: "Total pedidos", value: stats.totalDeals, icon: BarChart3 },
+            { label: "Abiertos", value: stats.openDeals, icon: AlertCircle },
+            { label: "Ganados", value: stats.wonDeals, icon: Trophy },
+            { label: "Monto ganado", value: formatMoney(stats.wonValue || 0, "PYG"), icon: DollarSign },
           ].map((s, i) => (
             <div key={i} className="card flex items-center gap-3">
               <div className="w-9 h-9 rounded-md bg-atlas-panel flex items-center justify-center">
@@ -215,13 +215,13 @@ export default function Pipeline() {
         <div className="modal-overlay" onClick={() => setShowModal(false)}>
           <div className="modal max-w-lg" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3 className="text-[15px] font-[650] text-ink tracking-tight">{editingDeal ? "Editar deal" : "Nuevo deal"}</h3>
+              <h3 className="text-[15px] font-[650] text-ink tracking-tight">{editingDeal ? "Editar pedido" : "Nuevo pedido"}</h3>
               <button onClick={() => setShowModal(false)} className="btn-icon"><XCircle size={14} /></button>
             </div>
             <div className="modal-body space-y-3">
               <div>
                 <label className="block text-[12px] text-ink-2 mb-1">Nombre</label>
-                <input value={dealForm.name} onChange={(e) => setDealForm({ ...dealForm, name: e.target.value })} className="input" placeholder="Ej. Licencia Empresa" />
+                <input value={dealForm.name} onChange={(e) => setDealForm({ ...dealForm, name: e.target.value })} className="input" placeholder="Ej. 2 Filtros - María (Luque)" />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -248,7 +248,7 @@ export default function Pipeline() {
                 <input type="date" value={dealForm.expectedCloseDate} onChange={(e) => setDealForm({ ...dealForm, expectedCloseDate: e.target.value })} className="input" />
               </div>
               <div>
-                <label className="block text-[12px] text-ink-2 mb-1">Tags (separados por coma)</label>
+                <label className="block text-[12px] text-ink-2 mb-1">Etiquetas (separadas por coma)</label>
                 <input value={dealForm.tags} onChange={(e) => setDealForm({ ...dealForm, tags: e.target.value })} className="input" placeholder="vip, urgente" />
               </div>
               <div>
@@ -297,7 +297,7 @@ function StageColumn({ stage, deals, onAddDeal, onEditDeal, onDeleteDeal, onQuic
           <h3 className="text-[12.5px] font-[650] text-ink tracking-tight truncate">{stage.name}</h3>
           <Badge variant="default">{deals.length}</Badge>
         </div>
-        <button onClick={onAddDeal} className="btn-icon !w-6 !h-6" title="Agregar deal"><Plus size={12} /></button>
+        <button onClick={onAddDeal} className="btn-icon !w-6 !h-6" title="Agregar pedido"><Plus size={12} /></button>
       </div>
       {stageValue > 0 && (
         <div className="px-3 py-1.5 text-[11px] text-ink-3 border-b border-border">
@@ -316,7 +316,7 @@ function StageColumn({ stage, deals, onAddDeal, onEditDeal, onDeleteDeal, onQuic
         ))}
         {deals.length === 0 && (
           <div className="py-8 text-center text-[11.5px] text-ink-3">
-            Arrastra deals aqui
+            Arrastrá pedidos acá
           </div>
         )}
       </div>

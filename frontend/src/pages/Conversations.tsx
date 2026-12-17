@@ -1052,7 +1052,7 @@ function ContactPanel({ conversation, contact, customValues, messages, statusSav
           {conversation?.leadScore !== undefined && (
             <div className="mt-2.5">
               <Badge variant={conversation.leadScore > 80 ? "success" : "default"}>
-                <Hash size={10} className="mr-1" />Score: {conversation.leadScore}
+                <Hash size={10} className="mr-1" />Puntaje: {conversation.leadScore}
               </Badge>
             </div>
           )}
@@ -1297,7 +1297,7 @@ function PipelineSection({ contact, onChanged }: { contact: ConversationContact;
 
   return (
     <section>
-      <h4 className="section-label mb-2">Etapa del pipeline</h4>
+      <h4 className="section-label mb-2">Etapa de la venta</h4>
       <div className="rounded-md border border-border p-2.5">
         {deal ? (
           <>
@@ -1311,17 +1311,17 @@ function PipelineSection({ contact, onChanged }: { contact: ConversationContact;
             {deal.pipeline?.name && <p className="text-[10.5px] text-ink-3 mt-1.5">{deal.pipeline.name}</p>}
           </>
         ) : loading ? (
-          <p className="text-[12px] text-ink-3">Cargando pipeline...</p>
+          <p className="text-[12px] text-ink-3">Cargando ventas...</p>
         ) : defaultPipeline ? (
           <>
-            <p className="text-[11.5px] text-ink-3 mb-2">Este contacto aún no tiene una oportunidad.</p>
+            <p className="text-[11.5px] text-ink-3 mb-2">Este contacto aún no tiene un pedido en ventas.</p>
             <Button size="sm" variant="outline" className="w-full" disabled={saving} onClick={createDeal}>
               {saving ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
-              Crear oportunidad
+              Crear pedido
             </Button>
           </>
         ) : (
-          <p className="text-[11.5px] text-ink-3">No hay un pipeline con etapas configurado.</p>
+          <p className="text-[11.5px] text-ink-3">No hay etapas de venta configuradas.</p>
         )}
         {error && <p className="text-[11px] text-danger mt-2" role="alert">{error}</p>}
       </div>
@@ -1399,7 +1399,7 @@ function WindowSection({ conversation }: { conversation: Conversation }) {
         ) : (
           <div className="flex items-start gap-1.5 text-ink-3">
             <AlertCircle size={12} className="mt-0.5 flex-shrink-0" />
-            <span>Cerrada. Meta solo permite iniciar con un template aprobado.</span>
+            <span>Cerrada. Usá una plantilla aprobada para volver a escribirle.</span>
           </div>
         )}
         {window.regularOpen && window.freeEntryPointOpen && window.freeEntryPointUntil && (
@@ -1509,24 +1509,24 @@ function WindowClosedComposer({
             <p className="text-[12.5px] font-[600] text-warn-chip-text">Ventana 24h cerrada</p>
           </div>
           <p className="text-[11.5px] text-warn-chip-text/80 mb-3 leading-relaxed">
-            Meta no permite mensajes libres fuera de la ventana. Usa un template aprobado para reabrirla.
+            Pasaron más de 24 horas desde el último mensaje del cliente. Usá una plantilla aprobada para volver a escribirle.
           </p>
           <Button variant="outline" size="sm" onClick={() => setShowTemplates(true)}>
-            <Send size={12} />Reabrir con template
+            <Send size={12} />Reabrir con plantilla
           </Button>
         </div>
       ) : (
         <div>
           <div className="flex items-center justify-between mb-2">
-            <p className="section-label text-warn-chip-text">Templates aprobados</p>
-            <button onClick={() => { setShowTemplates(false); setSelectedTemplate(null); }} disabled={sending} className="text-warn-chip-text hover:opacity-70" aria-label="Cerrar templates">
+            <p className="section-label text-warn-chip-text">Plantillas aprobadas</p>
+            <button onClick={() => { setShowTemplates(false); setSelectedTemplate(null); }} disabled={sending} className="text-warn-chip-text hover:opacity-70" aria-label="Cerrar plantillas">
               <X size={12} />
             </button>
           </div>
           {loading ? (
             <Loader2 className="animate-spin mx-auto block" size={16} style={{ color: "var(--warn-chip-text)" }} />
           ) : templates.length === 0 ? (
-            <p className="text-[11.5px] text-warn-chip-text/80 text-center py-2">No hay templates aprobados</p>
+            <p className="text-[11.5px] text-warn-chip-text/80 text-center py-2">No hay plantillas aprobadas</p>
           ) : (
             <div className="space-y-1.5 max-h-40 overflow-y-auto">
               {templates.map((t) => (
@@ -1785,12 +1785,12 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
           <div className="flex-1 min-w-0">
             <p className="text-[12.5px] font-[600] text-ink truncate">{pendingFile.file.name}</p>
             <p className="text-[10.5px] text-ink-3">
-              {(pendingFile.file.size / 1024).toFixed(1)} KB · {pendingFile.type}
+              {(pendingFile.file.size / 1024).toFixed(1)} KB · {pendingFile.type === "image" ? "imagen" : pendingFile.type === "document" ? "archivo" : pendingFile.type}
             </p>
             <input
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
-              placeholder="Caption (opcional)"
+              placeholder="Texto para la foto o archivo (opcional)"
               className="input text-[12px] mt-1.5 h-8"
             />
           </div>
@@ -1851,7 +1851,7 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
             }}
             rows={1}
             className="min-h-[40px] max-h-32"
-            placeholder={pendingFile ? "Caption..." : "Escribe un mensaje o graba un audio..."}
+            placeholder={pendingFile ? "Agregar texto (opcional)..." : "Escribe un mensaje o graba un audio..."}
           />
           {pendingFile ? (
             <Button onClick={sendFile} disabled={uploading} size="icon" className="h-10 w-10">

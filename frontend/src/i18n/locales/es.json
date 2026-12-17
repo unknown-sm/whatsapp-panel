@@ -1,6 +1,6 @@
 {
   "app": {
-    "title": "WhatsApp Panel",
+    "title": "Seiva CRM",
     "subtitle": "CRM con Automatización e IA",
     "loading": "Cargando...",
     "plan": "Plan {{plan}}"
@@ -37,19 +37,19 @@
     "actions": "Acciones"
   },
   "sidebar": {
-    "dashboard": "Dashboard",
+    "dashboard": "Inicio",
     "conversations": "Conversaciones",
     "bots": "Bots",
-    "pipeline": "Pipeline",
+    "pipeline": "Ventas",
     "followup": "Seguimiento",
-    "leadscoring": "Lead Scoring",
-    "broadcasts": "Broadcasts",
-    "templates": "Templates",
+    "leadscoring": "Puntaje de clientes",
+    "broadcasts": "Difusiones",
+    "templates": "Plantillas",
     "lab": "Laboratorio",
     "nps": "NPS",
     "reports": "Reportes",
-    "analytics": "Analytics",
-    "logs": "Logs",
+    "analytics": "Estadísticas",
+    "logs": "Registros",
     "webhookEvents": "Eventos Meta",
     "settings": "Configuración",
     "logout": "Cerrar sesión",
@@ -57,12 +57,12 @@
   },
   "roles": {
     "admin": "Administrador",
-    "agent": "Agente"
+    "agent": "Vendedora"
   },
   "auth": {
     "login": "Iniciar Sesión",
     "register": "Crear Cuenta",
-    "email": "Email",
+    "email": "Correo electrónico",
     "password": "Contraseña",
     "name": "Nombre",
     "orgName": "Nombre de tu organización",

@@ -612,6 +612,7 @@ export async function generateResponse(
     knowledge?: string;
     playbookPrompt?: string;
     promoPrompt?: string;
+    customerContextPrompt?: string;
     hasActivePromo?: boolean;
     hasAdReferral?: boolean;
     humanOpenHour?: number;
@@ -653,6 +654,9 @@ export async function generateResponse(
     if (options.promoPrompt) {
       systemPrompt += `\n\n${options.promoPrompt}`;
     }
+    if (options.customerContextPrompt) {
+      systemPrompt += `\n\n${options.customerContextPrompt}`;
+    }
     systemPrompt += `\n\n${formatParaguayDeliveryClock(new Date(), {
       openHour: options?.humanOpenHour,
       closeHour: options?.humanCloseHour,
@@ -661,6 +665,7 @@ export async function generateResponse(
 ## Reglas del canal WhatsApp
 - Ya estás atendiendo al cliente DENTRO de WhatsApp: NUNCA le digas que "escriba por WhatsApp" ni lo mandes a otro número (como +595 992 120 303) para concretar su pedido; coordina el pedido directamente en este chat.
 - Si el cliente dice algo ambiguo ("sí quiero", "dale", "quiero más información sobre el producto", "cuál es mi pedido?") y NO hay ninguna "Promoción activa en esta conversación", ni "Anuncio de Meta", ni producto concreto en los mensajes recientes, **NO inventes ni ofrezcas un producto específico**: preguntale qué producto está buscando. Si SÍ hay una Promoción activa o producto reciente, asume que habla de ese producto y continúa aplicando la Estrategia de venta activa (destacando valor breve + cantidad y ciudad).
+- **PROHIBIDO sustituir un producto individual por un COMBO:** si el cliente pide un producto individual (ej. "omega 3 puro de 1000 mg", "omega 3", "espirulina", "magnesio") SIN decir "combo" ni nombrar el segundo producto (ej. "magnesio"), NUNCA le cotices ni le sumes un COMBO (como "Omega 3 Puro 1000mg + Magnesio citrato combo"). Cotizá SIEMPRE el producto individual (en Omega 3 puro de 1000 mg sin 6-9, el individual es *Omega 3 120 capsulas DPA-DHA 1000mg UE*). Si querés ofrecer el combo, mencionalo aparte como alternativa opcional, nunca lo metas directo en el total.
 - Usa formato de WhatsApp válido: negrita con un solo asterisco (*texto*), NUNCA doble asterisco (**texto**).
 - Si un producto no aparece en el inventario web pero sí figura en una Promoción activa o en el Conocimiento del negocio, SÍ está a la venta con los precios y condiciones allí indicados.
 - Precios por cantidad (3 o más unidades del mismo producto): cuando una promo o ficha de un mismo producto indique precio por 1 y por 2 unidades (ej. 1 x 120.000 Gs, 2 x 200.000 Gs → 100.000 Gs c/u) y no defina un tramo específico distinto para 3+, mantén el precio unitario promocional en TODAS las unidades (3 = 300.000 Gs, 4 = 400.000 Gs). NUNCA cobres "pack de 2 + 1 a precio unitario lleno" (320.000 Gs). Aplica SOLO a múltiples unidades del mismo producto (NO aplica a combos cerrados de productos distintos), y si existe un precio específico publicado para 3 o más unidades, usa ese.

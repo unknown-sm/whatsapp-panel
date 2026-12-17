@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { prepareBotResponse } from "../src/services/bot-response.service";
+import {
+  extractCustomerNameFromOrderSummary,
+  isGenericOrEmojiContactName,
+  prepareBotResponse,
+} from "../src/services/bot-response.service";
 
 const knowledge = `PAGINA_ORIGEN: https://seiva.com.py/catalogo
 IMAGENES_PRODUCTO:
@@ -364,4 +368,17 @@ test("detecta y oculta [[ENVIAR_PRUEBAS_ENCOMIENDA]] para enviar fotos de confia
   assert.equal(res.escalateToHuman, false);
   assert.doesNotMatch(res.text, /ENVIAR_PRUEBAS_ENCOMIENDA/);
   assert.match(res.text, /fotos de encomiendas reales/);
+});
+
+test("detecta nombres solo con emoji/telefono y extrae nombre real del resumen de pedido", () => {
+  assert.equal(isGenericOrEmojiContactName("🤍"), true);
+  assert.equal(isGenericOrEmojiContactName("595973114449"), true);
+  assert.equal(isGenericOrEmojiContactName(""), true);
+  assert.equal(isGenericOrEmojiContactName("Paola Ríos"), false);
+
+  const summary = "📋 *Resumen de tu pedido:*\n• *Nombre:* Paola Ríos\n• *Ciudad:* Encarnación\n¿Confirmás?";
+  assert.equal(extractCustomerNameFromOrderSummary(summary), "Paola Ríos");
+
+  const prepared = prepareBotResponse(summary, "si", knowledge);
+  assert.equal(prepared.customerName, "Paola Ríos");
 });

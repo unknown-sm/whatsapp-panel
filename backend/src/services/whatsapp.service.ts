@@ -17,7 +17,7 @@ import { getKnowledgeContent } from "./knowledge.service";
 import { getLiveInventoryContext } from "./store-inventory.service";
 import { getPlaybookPromptForContact } from "./playbook.service";
 import { findMatchingPromoForBot, formatActivePromoPrompt } from "./promo.service";
-import { prepareBotResponse } from "./bot-response.service";
+import { prepareBotResponse, isGenericOrEmojiContactName } from "./bot-response.service";
 import { MessageBatcher } from "./message-batcher.service";
 import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
 import { getParaguayClockNow } from "./dispatch.service";
@@ -507,6 +507,48 @@ export function shouldAutoResumeAI(params: {
   return { resume: false };
 }
 
+export function buildReturningCustomerPrompt(params: {
+  contactName?: string | null;
+  address?: string | null;
+  locationName?: string | null;
+  hasGps?: boolean;
+  pastDeals?: { name: string; value: number; status: string; createdAt: Date; notes?: string | null }[];
+}): string {
+  const realName = !isGenericOrEmojiContactName(params.contactName) ? params.contactName!.trim() : "";
+  const savedLocation = (params.locationName || params.address || "").trim();
+  const deals = (params.pastDeals || []).slice(0, 3);
+  if (!realName && !savedLocation && !params.hasGps && deals.length === 0) {
+    return "";
+  }
+
+  const lines = ["## Ficha CRM del cliente (datos ya guardados)"];
+  if (realName) lines.push(`- Nombre guardado: ${realName}`);
+  if (savedLocation || params.hasGps) {
+    lines.push(
+      `- Ubicación/dirección guardada: ${savedLocation || "Pin GPS registrado"} (GPS guardado: ${params.hasGps ? "Sí" : "No"})`,
+    );
+  }
+  if (deals.length > 0) {
+    lines.push("- Pedidos anteriores en CRM:");
+    for (const d of deals) {
+      const dd = String(d.createdAt.getDate()).padStart(2, "0");
+      const mm = String(d.createdAt.getMonth() + 1).padStart(2, "0");
+      const statusLabel = d.status === "WON" ? "Ganado" : "En curso";
+      lines.push(
+        `  • ${d.name} (${Math.round(Number(d.value) || 0).toLocaleString("es-PY")} Gs. · ${statusLabel} · ${dd}/${mm})`,
+      );
+    }
+    lines.push(
+      '- Si el cliente dice "el de siempre" o repite compra y tiene pedidos anteriores arriba, ofrecé confirmar ese mismo producto/cantidad y verificá si va a la misma dirección/agencia sin pedirle todo de cero.',
+    );
+  } else {
+    lines.push(
+      '- No hay pedidos anteriores registrados en el CRM (pudo haber comprado antes de usar este sistema): si pide "el de siempre", aclarale amablemente qué opciones tenemos sin inventar su compra anterior.',
+    );
+  }
+  return lines.join("\n");
+}
+
 /** Permite /reset desde WhatsApp solo si esta habilitado o el telefono es de prueba. */
 export function canUseChatReset(phone: string, env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.ALLOW_CHAT_RESET === "true") return true;
@@ -881,13 +923,29 @@ async function processBotFlow(conversation: any, userMessage: string) {
             ].join("\n")
           : "";
       const combinedPromoPrompt = [promoPrompt, adReferralPrompt].filter(Boolean).join("\n\n");
-      const [knowledge, liveInventory, playbookPrompt, handoffPolicy, encomiendaProofConfig] = await Promise.all([
+      const [knowledge, liveInventory, playbookPrompt, handoffPolicy, encomiendaProofConfig, contactRecord, pastDeals] = await Promise.all([
         getKnowledgeContent(bot.id),
         getLiveInventoryContext(aiMessages),
         getPlaybookPromptForContact(conversation.contactId).catch(() => ""),
         getHandoffPolicyConfig(conversation.orgId),
         getEncomiendaProofConfig(conversation.orgId).catch(() => null),
+        prisma.contact.findUnique({ where: { id: conversation.contactId } }),
+        prisma.deal.findMany({
+          where: { contactId: conversation.contactId, status: { in: ["WON", "OPEN"] } },
+          orderBy: { createdAt: "desc" },
+          take: 3,
+          select: { name: true, value: true, status: true, createdAt: true, notes: true },
+        }),
       ]);
+      const customerContextPrompt = contactRecord
+        ? buildReturningCustomerPrompt({
+            contactName: contactRecord.name,
+            address: contactRecord.address,
+            locationName: contactRecord.locationName,
+            hasGps: contactRecord.latitude !== null && contactRecord.latitude !== undefined,
+            pastDeals,
+          })
+        : "";
       const hasActiveProofs = Boolean(encomiendaProofConfig?.enabled && encomiendaProofConfig.items.some((i) => i.active));
       const proofsAlreadySent = Boolean(contextVars.encomiendaProofsSentAt);
       const combinedKnowledge = [knowledge, liveInventory].filter(Boolean).join("\n\n");
@@ -896,6 +954,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
         knowledge,
         playbookPrompt,
         promoPrompt: combinedPromoPrompt,
+        customerContextPrompt,
         hasActivePromo: Boolean(contextVars.activePromo),
         hasAdReferral: Boolean(adRef?.headline || adRef?.body),
         humanOpenHour: handoffPolicy.humanOpenHour,
@@ -904,13 +963,23 @@ async function processBotFlow(conversation: any, userMessage: string) {
         encomiendaProofsAlreadySent: proofsAlreadySent,
       });
       if (response) {
-        const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
+        let contact = contactRecord;
         if (contact) {
           const prepared = prepareBotResponse(response, userMessage, combinedKnowledge, aiMessages, {
             activePromoName: contextVars.activePromo?.name,
             humanOpenHour: handoffPolicy.humanOpenHour,
             humanCloseHour: handoffPolicy.humanCloseHour,
           });
+          if (prepared.customerName && isGenericOrEmojiContactName(contact.name)) {
+            const fallbackContact = contact;
+            contact = await prisma.contact
+              .update({
+                where: { id: contact.id },
+                data: { name: prepared.customerName },
+              })
+              .catch(() => fallbackContact);
+            getIo().emit("conversation:updated", { id: conversation.id, contactId: contact.id });
+          }
           let sent = false;
           let sentMediaUrl: string | null = prepared.imageUrl;
           if (prepared.imageUrl) {

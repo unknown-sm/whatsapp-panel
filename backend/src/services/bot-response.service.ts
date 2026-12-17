@@ -28,6 +28,7 @@ export type PreparedBotResponse = {
   sendEncomiendaProofs: boolean;
   confirmedOrder: ConfirmedOrderData | null;
   pendingOrder: PendingOrderData | null;
+  customerName?: string | null;
 };
 
 function normalize(text: string): string {
@@ -179,6 +180,23 @@ function cleanMarkdownField(raw: string): string {
   return raw.replace(/\*/g, "").trim();
 }
 
+export function isGenericOrEmojiContactName(name?: string | null): boolean {
+  const clean = (name || "").trim();
+  if (!clean) return true;
+  if (/^[\d\s+\-()]+$/.test(clean)) return true;
+  return !/[a-zA-ZÀ-ÿ]{2,}/.test(clean);
+}
+
+export function extractCustomerNameFromOrderSummary(text: string): string | null {
+  const match = String(text || "").match(/^[•*\-\s]*\*?\s*Nombre\s*:?\s*\*?\s*(.+)$/im);
+  if (!match?.[1]) return null;
+  const cleaned = cleanMarkdownField(match[1]).replace(/^[<\[("']+|[>\]"']+$/g, "").trim();
+  if (!cleaned || cleaned.length > 80) return null;
+  if (/^(nombre|cliente|sin\s+nombre|no\s+indicado|pendiente)$/i.test(cleaned)) return null;
+  if (!/[a-zA-ZÀ-ÿ]{2,}/.test(cleaned)) return null;
+  return cleaned;
+}
+
 function parseOrderSummaryFields(text: string): ConfirmedOrderData | null {
   const productMatch = text.match(/^[•*\-\s]*\*?\s*Producto\s*:?\s*\*?\s*(.+)$/im);
   if (!productMatch?.[1]) return null;
@@ -281,6 +299,7 @@ export function prepareBotResponse(
 
   const escalateToHuman = HANDOFF_DIRECTIVE.test(response);
   const sendEncomiendaProofs = ENCOMIENDA_PROOFS_DIRECTIVE.test(response);
+  const customerName = extractCustomerNameFromOrderSummary(response);
   let confirmedOrder: ConfirmedOrderData | null = null;
   const orderMatch = [...response.matchAll(ORDER_DIRECTIVE)][0];
   if (orderMatch?.[1]) {
@@ -329,5 +348,6 @@ export function prepareBotResponse(
     sendEncomiendaProofs,
     confirmedOrder,
     pendingOrder,
+    customerName,
   };
 }

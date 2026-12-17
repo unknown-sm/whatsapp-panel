@@ -204,6 +204,8 @@ export default function Conversations() {
   const [contactCustomValues, setContactCustomValues] = useState<any[]>([]);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [sendingMessage, setSendingMessage] = useState(false);
   const [statusSaving, setStatusSaving] = useState(false);
   const [resettingBot, setResettingBot] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -302,7 +304,9 @@ export default function Conversations() {
     });
     socketRef.current = socket;
     socket.on("message:new", (msg: any) => {
-      if (selectedConvRef.current?.id === msg.conversationId) setMessages((prev) => [...prev, msg]);
+      if (selectedConvRef.current?.id === msg.conversationId) {
+        setMessages((prev) => (msg?.id && prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
+      }
       fetchData();
     });
     socket.on("conversation:updated", (payload: { id?: string }) => {
@@ -379,6 +383,11 @@ export default function Conversations() {
     setSelectedConv(conv);
     setSelectedContact(null);
     setLatestDeal(null);
+    setMessages([]);
+    setSuggestions([]);
+    setActionError(null);
+    setOutcomeNotice(null);
+    setLoadingMessages(true);
     try {
       await refreshConversation(conv.id);
       await Promise.all([
@@ -388,20 +397,30 @@ export default function Conversations() {
       socketRef.current?.emit("join-conversation", conv.id);
     } catch (error: any) {
       setActionError(apiError(error, "No se pudo cargar la conversación."));
+    } finally {
+      if (selectedConvRef.current?.id === conv.id) {
+        setLoadingMessages(false);
+      }
     }
   }
 
   async function sendMessage(textOverride?: string) {
     const content = (textOverride ?? newMessage).trim();
-    if (!content || !selectedConv) return;
+    if (!content || !selectedConv || sendingMessage) return;
+    const targetConvId = selectedConv.id;
     setActionError(null);
+    setSendingMessage(true);
     try {
-      const { data } = await api.post(`/api/conversations/${selectedConv.id}/messages`, { content });
-      setMessages([...messages, data.message]);
+      const { data } = await api.post(`/api/conversations/${targetConvId}/messages`, { content });
+      if (selectedConvRef.current?.id === targetConvId && data?.message) {
+        setMessages((prev) => (data.message?.id && prev.some((m) => m.id === data.message.id) ? prev : [...prev, data.message]));
+      }
       setNewMessage("");
       setSuggestions([]);
     } catch (error: any) {
       setActionError(apiError(error, "No se pudo enviar el mensaje. Revisá tu conexión e intentá de nuevo."));
+    } finally {
+      setSendingMessage(false);
     }
   }
 
@@ -1042,7 +1061,13 @@ export default function Conversations() {
             )}
 
             <div className="flex-1 overflow-y-auto px-4 py-4 space-y-1.5" style={{ background: "var(--chat-bg)" }}>
-              {messages.map((msg) => (
+              {loadingMessages && messages.length === 0 ? (
+                <div className="h-full flex items-center justify-center gap-2 text-xs text-ink-3">
+                  <Loader2 size={16} className="animate-spin" />
+                  <span>Cargando conversación...</span>
+                </div>
+              ) : (
+                messages.map((msg) => (
                 <div key={msg.id} className={`flex ${msg.direction === "outbound" ? "justify-end" : "justify-start"}`}>
                   <div className={msg.direction === "outbound" ? "bubble-out" : "bubble-in"} style={{ maxWidth: msg.type !== "text" ? "75%" : undefined }}>
                     {msg.aiGenerated && (
@@ -1070,7 +1095,8 @@ export default function Conversations() {
                     </div>
                   </div>
                 </div>
-              ))}
+                ))
+              )}
               <div ref={messagesEndRef} />
             </div>
 

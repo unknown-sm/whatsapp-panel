@@ -284,6 +284,22 @@ export async function fetchStoreProducts(
   return inflight;
 }
 
+export function isComboProduct(name: string): boolean {
+  return /\b(combo|pack|kit)\b|\+/i.test(name || "");
+}
+
+function userExplicitlyAskedForCombo(messages: { role: string; content: string }[]): boolean {
+  const recentUsers = messages
+    .filter((m) => m.role === "user")
+    .slice(-4)
+    .map((m) => normalize(m.content || ""))
+    .join(" ");
+  if (!recentUsers) return false;
+  if (/\b(combo|pack|kit)\b|\+/i.test(recentUsers)) return true;
+  if (recentUsers.includes("magnesio") && recentUsers.includes("omega")) return true;
+  return false;
+}
+
 export function formatMatchingInventory(
   products: StoreProduct[],
   messages: { role: string; content: string }[],
@@ -311,10 +327,15 @@ export function formatMatchingInventory(
     ].join("\n");
   }
 
+  const asksForCombo = userExplicitlyAskedForCombo(messages);
+
   scored.sort(
     (a, b) =>
-      b.hits - a.hits ||
       ((b.product.stock ?? 0) > 0 ? 1 : 0) - ((a.product.stock ?? 0) > 0 ? 1 : 0) ||
+      (!asksForCombo
+        ? (isComboProduct(a.product.nombre) ? 1 : 0) - (isComboProduct(b.product.nombre) ? 1 : 0)
+        : 0) ||
+      b.hits - a.hits ||
       b.product.id - a.product.id,
   );
 
@@ -330,6 +351,11 @@ export function formatMatchingInventory(
     const stock = Number(p.stock ?? 0);
     const status = stock > 0 ? "DISPONIBLE" : "AGOTADO";
     const parts = [`- ${p.nombre} | Precio unitario: ${formatPriceGs(p.precio)} | Estado: ${status}`];
+    if (isComboProduct(p.nombre)) {
+      parts.push(
+        "  ⚠️ PRODUCTO COMBO (contiene 2 productos distintos): NO lo cotices ni lo sumes al pedido si el cliente pidió un producto individual y NO pidió combo ni el segundo producto.",
+      );
+    }
     for (const promo of formatPromotions(p)) {
       parts.push(`  ${promo}`);
     }
@@ -368,6 +394,7 @@ export function formatMatchingInventory(
     "Si el producto tiene 'Complementos/alternativas disponibles', sugiere uno de forma natural cuando ayude al objetivo del cliente o si el producto consultado está agotado.",
     "Regla de delivery: NUNCA digas 'envío gratis' ni prometas delivery gratis sin saber primero su ciudad. Si aún no dijo su ciudad, menciona siempre 'delivery gratis en Asunción y alrededores' (en pedidos desde 150.000 Gs. o productos con promo incluida) y pregúntale de qué ciudad es. Recién cuando confirme su ciudad: si está en Asunción o alrededores confirma si califica; si es del interior del país, aclara que se envía por encomienda (costo a cargo del cliente según la transportadora, y el pedido se abona previo al despacho).",
     "Si un producto figura como AGOTADO, di claramente que está agotado o sin stock; nunca lo ofrezcas como disponible.",
+    "Regla anti-combo: PROHIBIDO sustituir un producto individual por un COMBO. Si el cliente pide un producto individual (ej. 'omega 3 puro de 1000mg' o 'espirulina') SIN pedir 'combo' ni nombrar el segundo producto (ej. 'magnesio'), cotizá SIEMPRE el frasco individual correspondiente (ej. *Omega 3 120 capsulas DPA-DHA 1000mg UE* a 100.000 Gs.), NUNCA un combo con Magnesio.",
     "Si el cliente consulta por un producto específico y solo hay UNA opción DISPONIBLE (aunque otras presentaciones estén agotadas), incluye de una vez su [[IMAGEN:url_exacta]] usando su IMAGEN_PRODUCTO.",
     ...(restrictedMatch
       ? [

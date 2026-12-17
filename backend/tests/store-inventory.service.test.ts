@@ -216,4 +216,48 @@ describe("store-inventory.service", () => {
     assert.equal(allResults.length, 2);
     resetStoreInventoryCacheForTests();
   });
+
+  it("prioriza productos individuales sobre combos cuando el cliente no pidio combo (caso mega 3 puro + espirulina)", () => {
+    const catalog: StoreProduct[] = [
+      {
+        id: 15,
+        nombre: "Omega 3 Puro 1000mg + Magnesio citrato 120caps combo",
+        precio: 170000,
+        stock: 5,
+        activo: true,
+        categoria: "Suplementos",
+      },
+      {
+        id: 111,
+        nombre: "Omega 3 120 capsulas DPA-DHA 1000mg UE",
+        precio: 100000,
+        stock: 4,
+        activo: true,
+        categoria: "Suplementos",
+      },
+      {
+        id: 29,
+        nombre: "Espirulina Pura 150 capsulas 500m UL",
+        precio: 150000,
+        stock: 4,
+        activo: true,
+        categoria: "Suplementos",
+      },
+    ];
+
+    const out = formatMatchingInventory(
+      catalog,
+      [{ role: "user", content: "el mega 3 puro de 1000 mg y la espirulina" }],
+      "https://seiva.com.py",
+    );
+
+    const omegaSingleIdx = out.indexOf("- Omega 3 120 capsulas DPA-DHA 1000mg UE");
+    const espirulinaIdx = out.indexOf("- Espirulina Pura 150 capsulas 500m UL");
+    const comboIdx = out.indexOf("- Omega 3 Puro 1000mg + Magnesio citrato 120caps combo");
+    assert.ok(omegaSingleIdx >= 0 && espirulinaIdx >= 0 && comboIdx >= 0);
+    assert.ok(omegaSingleIdx < comboIdx, "El Omega 3 individual debe aparecer antes que el combo");
+    assert.ok(espirulinaIdx < comboIdx, "La Espirulina individual debe aparecer antes que el combo");
+    assert.match(out, /PRODUCTO COMBO/);
+    assert.match(out, /Regla anti-combo/);
+  });
 });

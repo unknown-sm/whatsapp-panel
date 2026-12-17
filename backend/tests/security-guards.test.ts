@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { sanitizeUserPromptContent } from "../src/services/ai.service";
-import { canUseChatReset, shouldAutoResumeAI } from "../src/services/whatsapp.service";
+import { buildReturningCustomerPrompt, canUseChatReset, shouldAutoResumeAI } from "../src/services/whatsapp.service";
 
 describe("bot security guards", () => {
   it("recorta mensajes excesivamente largos y neutraliza marcadores de imagen inyectados", () => {
@@ -103,5 +103,31 @@ describe("bot security guards", () => {
       }),
       { resume: true, reason: "new_promo_entry" },
     );
+  });
+
+  it("construye ficha CRM de cliente recurrente ignorando nombres con solo emojis y mostrando historial de pedidos", () => {
+    const emptyPrompt = buildReturningCustomerPrompt({
+      contactName: "🤍",
+      hasGps: false,
+      pastDeals: [],
+    });
+    assert.equal(emptyPrompt, "");
+
+    const prompt = buildReturningCustomerPrompt({
+      contactName: "Paola Ríos",
+      address: "Centro, Encarnación",
+      hasGps: true,
+      pastDeals: [
+        {
+          name: "1x Omega 3 120 capsulas DPA-DHA 1000mg UE + 1x Espirulina Pura",
+          value: 250000,
+          status: "WON",
+          createdAt: new Date("2026-12-01T12:00:00Z"),
+        },
+      ],
+    });
+    assert.match(prompt, /Nombre guardado: Paola Ríos/);
+    assert.match(prompt, /GPS guardado: Sí/);
+    assert.match(prompt, /250\.000 Gs\. · Ganado/);
   });
 });

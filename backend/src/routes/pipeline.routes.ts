@@ -25,7 +25,7 @@ router.get("/deals/all", authenticate, ctrl.getDeals);
 router.post("/deals", authenticate, ctrl.createDeal);
 router.get("/deals/:id", authenticate, ctrl.getDealById);
 router.patch("/deals/:id", authenticate, ctrl.updateDeal);
-router.delete("/deals/:id", authenticate, ctrl.deleteDeal);
+router.delete("/deals/:id", authenticate, requireAdmin, ctrl.deleteDeal);
 router.post("/deals/move", authenticate, ctrl.moveDeal);
 
 export default router;

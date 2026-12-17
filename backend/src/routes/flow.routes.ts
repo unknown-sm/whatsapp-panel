@@ -1,9 +1,10 @@
 import { Router } from "express";
 import { listSteps, createStep, updateStep, deleteStep, reorderSteps, addIntentRoute, removeIntentRoute } from "../controllers/flow.controller";
-import { authMiddleware } from "../middleware/auth";
+import { authMiddleware, requireAdmin } from "../middleware/auth";
 
 const router = Router();
 router.use(authMiddleware);
+router.use(requireAdmin);
 
 router.get("/:botId/steps", listSteps);
 router.post("/:botId/steps", createStep);

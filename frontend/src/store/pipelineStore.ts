@@ -44,7 +44,16 @@ export interface Deal {
   metaOutcomeEvent?: string | null;
   metaOutcomeEventSentAt?: string | null;
   stage?: { id: string; name: string; kind?: string | null; color?: string } | null;
-  contact: { id: string; name: string | null; phone: string } | null;
+  contact: {
+    id: string;
+    name: string | null;
+    phone: string;
+    latitude?: number | null;
+    longitude?: number | null;
+    address?: string | null;
+    locationName?: string | null;
+    conversations?: { id: string }[];
+  } | null;
   assignedTo: { id: string; name: string | null; email: string } | null;
 }
 

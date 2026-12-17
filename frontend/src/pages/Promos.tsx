@@ -97,7 +97,7 @@ export default function Promos() {
       setStoreError("");
       try {
         const res = await api.get<{ configured: boolean; products: StorePromoProduct[]; error?: string }>(
-          "/bots/store-products/search",
+          "/api/bots/store-products/search",
           { params: { q } },
         );
         if (cancelled) return;
@@ -261,6 +261,7 @@ export default function Promos() {
 
   async function handleDelete(promoId: string) {
     if (!selectedBotId) return;
+    if (!window.confirm("¿Eliminar esta promoción?")) return;
     await api.delete(`/api/bots/${selectedBotId}/promos/${promoId}`);
     if (form.id === promoId) {
       setForm(EMPTY_FORM);

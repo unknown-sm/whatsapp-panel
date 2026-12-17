@@ -7,10 +7,10 @@ router.use(authenticate);
 
 router.get("/", templateController.listTemplates);
 router.get("/approved", templateController.listApproved);
-router.get("/starter-pack", templateController.getStarterPack);
+router.get("/starter-pack", requireAdmin, templateController.getStarterPack);
 router.post("/starter-pack", requireAdmin, templateController.installStarterPack);
-router.get("/sync", templateController.syncWithMeta);
-router.post("/sync", templateController.syncWithMeta);
+router.get("/sync", requireAdmin, templateController.syncWithMeta);
+router.post("/sync", requireAdmin, templateController.syncWithMeta);
 router.get("/:id", templateController.getTemplate);
 router.post("/", requireAdmin, templateController.createTemplate);
 router.post("/:id/submit", requireAdmin, templateController.submitToMeta);

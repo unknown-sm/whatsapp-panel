@@ -1,9 +1,10 @@
 import { Request, Response } from "express";
 import * as npsService from "../services/nps.service";
-import { authenticate } from "../middleware/auth";
+import { authenticate, requireAdmin } from "../middleware/auth";
 
 const router = (require("express").Router)();
 router.use(authenticate);
+router.use(requireAdmin);
 
 router.get("/campaigns", async (req: Request, res: Response) => {
   try {

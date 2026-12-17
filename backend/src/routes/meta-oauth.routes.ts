@@ -14,13 +14,13 @@ router.post("/complete-signup", requireAdmin, metaOAuthController.completeSignup
 router.post("/disconnect", requireAdmin, metaOAuthController.disconnect);
 
 // Meta Conversions API (WhatsApp CTWA) auto-config & test
-router.get("/meta-capi/config", metaOAuthController.getMetaCapiConfig);
+router.get("/meta-capi/config", requireAdmin, metaOAuthController.getMetaCapiConfig);
 router.post("/meta-capi/connect", requireAdmin, metaOAuthController.connectMetaCapi);
 router.put("/meta-capi/config", requireAdmin, metaOAuthController.updateMetaCapiConfig);
 router.post("/meta-capi/test", requireAdmin, metaOAuthController.testMetaCapi);
 
 // Switch entre perfiles guardados (Produccion / Pruebas)
-router.get("/profiles", metaOAuthController.listWhatsappProfiles);
+router.get("/profiles", requireAdmin, metaOAuthController.listWhatsappProfiles);
 router.post("/profiles/discover", requireAdmin, metaOAuthController.discoverWhatsappNumbers);
 router.post("/profiles/connect-discovered", requireAdmin, metaOAuthController.connectDiscoveredWhatsappNumber);
 router.post("/profiles/save-current", requireAdmin, metaOAuthController.saveCurrentWhatsappProfile);

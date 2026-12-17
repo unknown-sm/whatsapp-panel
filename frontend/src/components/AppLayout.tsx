@@ -152,7 +152,7 @@ export default function AppLayout() {
       } else {
         setTgNotice({
           ok: false,
-          text: data?.message || "Tocá primero Abrir Telegram, apretá INICIAR y después Confirmar.",
+          text: data?.message || "Tocá primero Abrir Telegram, apretá INICIAR y después Verificar ahora.",
         });
       }
     } catch (err: any) {
@@ -403,7 +403,7 @@ export default function AppLayout() {
               aria-label="Alertas Telegram"
             >
               <Bell className="h-4 w-4 flex-shrink-0" />
-              <span className="hidden xs:inline sm:inline">Alertas</span>
+              <span>Alertas</span>
               <span
                 className={`w-2 h-2 rounded-full flex-shrink-0 ${
                   tgStatus?.subscribed ? "bg-emerald-500" : "bg-amber-500 animate-pulse"

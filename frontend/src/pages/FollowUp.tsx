@@ -189,17 +189,27 @@ export default function FollowUp() {
                       <span>Max {rule.maxAttempts} intentos</span>
                       {stat && (
                         <span className="flex items-center gap-1" style={{ color: "var(--accent)" }}>
-                          <TrendingUp size={14} /> {stat.rate}% re-engaged
+                          <TrendingUp size={14} /> {stat.rate}% respondieron
                         </span>
                       )}
                     </div>
                     <p className="text-sm mt-2 p-2 rounded-lg" style={{ color: "var(--text-secondary)", background: "var(--bg-muted)" }}>{rule.message}</p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <button onClick={() => handleToggle(rule)} className="relative w-10 h-5 rounded-full transition-colors" style={{ background: rule.isActive ? "var(--accent)" : "var(--bg-hover)" }}>
-                      <span className="absolute top-0.5 w-4 h-4 bg-white rounded-full transition-transform" style={{ left: rule.isActive ? "5px" : "0.5px" }} />
+                    <button
+                      type="button"
+                      onClick={() => handleToggle(rule)}
+                      className="relative w-11 h-6 rounded-full transition-colors flex-shrink-0"
+                      style={{ background: rule.isActive ? "var(--accent)" : "var(--bg-hover)" }}
+                      aria-label={rule.isActive ? "Pausar regla" : "Activar regla"}
+                    >
+                      <span
+                        className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow-sm transition-transform ${
+                          rule.isActive ? "translate-x-5" : "translate-x-0"
+                        }`}
+                      />
                     </button>
-                    <button onClick={() => handleDelete(rule.id)} className="p-1.5 rounded hover-bg-danger" style={{ color: "var(--text-tertiary)" }}>
+                    <button onClick={() => handleDelete(rule.id)} className="btn-icon !w-9 !h-9 text-ink-3 hover:text-danger" title="Eliminar regla">
                       <Trash2 size={16} />
                     </button>
                   </div>

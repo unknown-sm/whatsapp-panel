@@ -76,7 +76,7 @@ export async function addScoreByCondition(orgId: string, contactId: string, cond
       include: { stage: true },
       orderBy: { createdAt: "desc" },
     });
-    if (!deal) return result;
+    if (!deal || deal.source === "whatsapp_bot") return result;
 
     const stages = await prisma.pipelineStage.findMany({
       where: { pipelineId: deal.pipelineId },
@@ -87,7 +87,8 @@ export async function addScoreByCondition(orgId: string, contactId: string, cond
     if (currentIdx < 0 || currentIdx >= stages.length - 1) return result;
 
     const currentStage = stages[currentIdx];
-    if (currentStage.name.toLowerCase().includes("cerrado")) return result;
+    const currentLower = currentStage.name.toLowerCase();
+    if (currentLower.includes("cerrado") || currentLower.includes("pedido")) return result;
 
     let shouldAdvance = false;
     if (currentIdx <= 1 && score > 30) shouldAdvance = true;
@@ -95,7 +96,8 @@ export async function addScoreByCondition(orgId: string, contactId: string, cond
 
     if (shouldAdvance) {
       const nextStage = stages[currentIdx + 1];
-      if (!nextStage.name.toLowerCase().includes("cerrado")) {
+      const nextLower = nextStage.name.toLowerCase();
+      if (!nextLower.includes("cerrado") && !nextLower.includes("ganad") && !nextLower.includes("perdid")) {
         await prisma.deal.update({
           where: { id: deal.id },
           data: { stageId: nextStage.id },

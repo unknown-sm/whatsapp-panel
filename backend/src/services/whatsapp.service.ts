@@ -35,6 +35,12 @@ async function ensureContactTag(contactId: string, name: string, color: string) 
   });
 }
 
+async function removeContactTagByName(contactId: string, name: string) {
+  await prisma.contactTags.deleteMany({
+    where: { contactId, tag: { name } },
+  });
+}
+
 const engine = resolveEngine();
 
 const lastBotErrorByConv = new Map<string, { message: string; at: number }>();
@@ -131,9 +137,12 @@ export async function processIncomingMessage(data: any, organizationId?: string)
 
       // Extract media and location info if present
       const media = mediaService.extractMediaFromPayload(msg);
-      const location = locationService.extractLocationFromPayload(msg);
+      const rawText = msg.text?.body || media?.caption || "";
+      const location =
+        locationService.extractLocationFromPayload(msg) ||
+        locationService.extractLocationFromGoogleMapsText(rawText);
       const locationText = location ? locationService.formatLocationContent(location) : "";
-      const text = msg.text?.body || media?.caption || locationText || (media ? `[${media.type}]` : "");
+      const text = rawText || locationText || (media ? `[${media.type}]` : "");
       // Get contact name from Meta webhook
       const contactName = value.contacts?.[0]?.profile?.name || null;
 
@@ -350,6 +359,20 @@ export async function processIncomingMessage(data: any, organizationId?: string)
         updatedAt: new Date().toISOString(),
       });
 
+      // Si el cliente envia GPS cuando ya paso a atencion humana, avisar a la vendedora y limpiar tag Falta GPS
+      if (location && (conversation.humanTakeover || conversation.status === "waiting_agent")) {
+        removeContactTagByName(contact.id, "Falta GPS").catch(() => {});
+        ensureContactTag(contact.id, "GPS recibido", "#10B981").catch(() => {});
+        notifyTelegramEscalation(conversation.orgId || contact.orgId || orgId, {
+          contactName: contact.name,
+          contactPhone: contact.phone,
+          lastUserMessage: `📍 Ubicación GPS recibida (${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)})`,
+          botReply: "El cliente envió su pin GPS mientras esperaba atención humana.",
+          conversationId: conversation.id,
+          appUrl: resolveAppUrl(),
+        }).catch(() => {});
+      }
+
       if (conversation.botId && conversation.status === "active" && !conversation.humanTakeover) {
         const blocked = await isBlacklisted(contact.id);
         if (!blocked) {
@@ -456,15 +479,20 @@ async function processBotFlow(conversation: any, userMessage: string) {
   // o si no hay promo activa todavía y el título/texto del anuncio CTWA coincide,
   // envia la imagen + texto inicial de esa promo, guarda la promo activa para la IA y
   // deja posicionado el flujo en AI_AGENT para los siguientes mensajes.
-  const promoLookupText = [
-    userMessage,
-    !contextVars.activePromo ? contextVars.adReferral?.headline : "",
-    !contextVars.activePromo ? contextVars.adReferral?.body : "",
-  ]
-    .filter(Boolean)
-    .join(" ")
-    .trim();
-  const matchedPromo = promoLookupText ? await findMatchingPromoForBot(bot.id, promoLookupText) : null;
+  const isLocationPayloadMessage = /^\[Ubicación GPS de WhatsApp recibida:/i.test(userMessage || "");
+  const promoLookupText = isLocationPayloadMessage
+    ? ""
+    : [
+        userMessage,
+        !contextVars.activePromo ? contextVars.adReferral?.headline : "",
+        !contextVars.activePromo ? contextVars.adReferral?.body : "",
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .trim();
+  const candidatePromo = promoLookupText ? await findMatchingPromoForBot(bot.id, promoLookupText) : null;
+  const matchedPromo =
+    candidatePromo && candidatePromo.id !== contextVars.activePromo?.id ? candidatePromo : null;
   if (matchedPromo) {
     const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
     if (contact) {
@@ -797,6 +825,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
           addScoreByCondition(conversation.orgId || "", conversation.contactId, "MESSAGE_SENT", "Mensaje enviado por IA").catch(() => {});
 
           if (prepared.confirmedOrder) {
+            removeContactTagByName(contact.id, "Falta GPS").catch(() => {});
             ensureContactTag(contact.id, "Pedido confirmado", "#10B981").catch(() => {});
             notifyTelegramOrder(conversation.orgId || contact.orgId || "", {
               contactName: contact.name,
@@ -827,6 +856,26 @@ async function processBotFlow(conversation: any, userMessage: string) {
             }
           }
 
+          if (prepared.pendingOrder && !prepared.confirmedOrder) {
+            ensureContactTag(contact.id, "Falta GPS", "#F59E0B").catch(() => {});
+            try {
+              const { deal } = await createOrUpdateOrderDealForContact({
+                contactId: contact.id,
+                contactName: contact.name,
+                contactPhone: contact.phone,
+                orgId: conversation.orgId,
+                summary: prepared.pendingOrder.summary,
+                value: prepared.pendingOrder.value,
+                city: prepared.pendingOrder.city,
+                extraTags: ["falta-gps"],
+                notePrefix: `Pedido confirmado (${prepared.pendingOrder.reason})`,
+              });
+              getIo().emit("deal:updated", { contactId: contact.id, dealId: deal.id });
+            } catch (pendingErr) {
+              console.error("[PIPELINE] Error creando pedido pendiente de GPS:", pendingErr);
+            }
+          }
+
           if (prepared.escalateToHuman) {
             await ensureContactTag(contact.id, "Atender humano", "#EF4444").catch(() => {});
             await prisma.conversation.update({
@@ -838,11 +887,14 @@ async function processBotFlow(conversation: any, userMessage: string) {
               status: "waiting_agent",
               humanTakeover: true,
             });
+            const escalationReply = prepared.pendingOrder
+              ? `${prepared.text}\n[Pedido: ${prepared.pendingOrder.summary}${prepared.pendingOrder.value ? ` · Gs. ${Math.round(prepared.pendingOrder.value).toLocaleString("es-PY")}` : ""}${prepared.pendingOrder.city ? ` · ${prepared.pendingOrder.city}` : ""} — ${prepared.pendingOrder.reason}]`
+              : prepared.text;
             notifyTelegramEscalation(conversation.orgId || contact.orgId || "", {
               contactName: contact.name,
               contactPhone: contact.phone,
               lastUserMessage: userMessage,
-              botReply: prepared.text,
+              botReply: escalationReply,
               conversationId: conversation.id,
               appUrl: resolveAppUrl(),
             }).catch(() => {});

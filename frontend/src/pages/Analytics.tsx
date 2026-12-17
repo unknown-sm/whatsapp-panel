@@ -115,9 +115,9 @@ export default function Analytics() {
             { label: "Mensajes", value: overview.totalMessages, icon: BarChart3 },
             { label: "Deals", value: overview.totalDeals, icon: Target },
             { label: "Ganados", value: overview.wonDeals, icon: TrendingUp },
-            { label: "Revenue", value: `$${(overview.totalValue || 0).toLocaleString()}`, icon: DollarSign },
-            { label: "Conversion", value: `${overview.conversionRate}%`, icon: TrendingUp },
-            { label: "Bots Activos", value: overview.activeBots, icon: Bot },
+            { label: "Ingresos", value: `Gs. ${Math.round(overview.totalValue || 0).toLocaleString("es-PY")}`, icon: DollarSign },
+            { label: "Conversión", value: `${overview.conversionRate}%`, icon: TrendingUp },
+            { label: "Bots activos", value: overview.activeBots, icon: Bot },
           ].map((s) => (
             <div key={s.label} className="card p-3">
               <div className="flex items-center gap-2 mb-1"><s.icon size={14} className="text-ink-3" /><span className="text-[11px] text-ink-2">{s.label}</span></div>
@@ -166,8 +166,8 @@ export default function Analytics() {
             </h3>
             <div className="flex items-end gap-3">
               <div>
-                <p className="text-[28px] font-[650] text-ink tracking-tight">${forecast.nextMonth?.toLocaleString() || 0}</p>
-                <p className="text-[11px] text-ink-3 mt-1">Proximo mes estimado</p>
+                <p className="text-[28px] font-[650] text-ink tracking-tight">Gs. {Math.round(forecast.nextMonth || 0).toLocaleString("es-PY")}</p>
+                <p className="text-[11px] text-ink-3 mt-1">Próximo mes estimado</p>
               </div>
               <Badge variant={forecast.trend === "up" ? "success" : forecast.trend === "down" ? "danger" : "default"}>
                 {forecast.trend === "up" ? <TrendingUp size={10} className="mr-1" /> : forecast.trend === "down" ? <TrendingDown size={10} className="mr-1" /> : <Minus size={10} className="mr-1" />}
@@ -179,7 +179,7 @@ export default function Analytics() {
                 {forecast.past.slice(-3).map((m: any) => (
                   <div key={m.month} className="flex justify-between text-[11.5px]">
                     <span className="text-ink-2">{m.month}</span>
-                    <span className="font-[600] text-ink">${m.revenue?.toLocaleString()}</span>
+                    <span className="font-[600] text-ink">Gs. {Math.round(m.revenue || 0).toLocaleString("es-PY")}</span>
                   </div>
                 ))}
               </div>
@@ -200,8 +200,8 @@ export default function Analytics() {
                     <p className="text-[10.5px] text-ink-3">{s.leads} leads · {s.conversions} conv</p>
                   </div>
                   <div className="text-right">
-                    <p className="text-[13px] font-[650] text-ink">${s.revenue?.toLocaleString()}</p>
-                    <p className="text-[10px] text-ink-3">ROAS ${s.roas}/lead</p>
+                    <p className="text-[13px] font-[650] text-ink">Gs. {Math.round(s.revenue || 0).toLocaleString("es-PY")}</p>
+                    <p className="text-[10px] text-ink-3">ROAS Gs. {Math.round(s.roas || 0).toLocaleString("es-PY")}/lead</p>
                   </div>
                 </div>
               ))}

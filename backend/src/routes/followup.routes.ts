@@ -4,6 +4,7 @@ import { authMiddleware, requireAdmin } from "../middleware/auth";
 
 const router = Router();
 router.use(authMiddleware);
+router.use(requireAdmin);
 
 router.get("/", listRules);
 router.post("/", createRule);

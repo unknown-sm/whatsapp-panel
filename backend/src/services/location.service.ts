@@ -41,6 +41,38 @@ export function extractLocationFromPayload(message: any): IncomingLocation | nul
   };
 }
 
+export function extractLocationFromGoogleMapsText(text: string): IncomingLocation | null {
+  const clean = String(text || "").trim();
+  if (!clean || !/maps\.google\.|google\.com\/maps|goo\.gl\/maps/i.test(clean)) return null;
+
+  const patterns = [
+    /[?&](?:q|query|ll)=(-?\d{1,2}\.\d{3,}),\s*(-?\d{1,3}\.\d{3,})/i,
+    /@(-?\d{1,2}\.\d{3,}),(-?\d{1,3}\.\d{3,})/i,
+  ];
+  for (const re of patterns) {
+    const m = clean.match(re);
+    if (!m) continue;
+    const latitude = Number(m[1]);
+    const longitude = Number(m[2]);
+    if (
+      Number.isFinite(latitude) &&
+      latitude >= -90 &&
+      latitude <= 90 &&
+      Number.isFinite(longitude) &&
+      longitude >= -180 &&
+      longitude <= 180
+    ) {
+      return {
+        latitude,
+        longitude,
+        name: "Enlace de Google Maps",
+        address: null,
+      };
+    }
+  }
+  return null;
+}
+
 export function formatLocationContent(location: IncomingLocation): string {
   return [location.name, location.address].filter(Boolean).join(" · ") || "Ubicación compartida";
 }

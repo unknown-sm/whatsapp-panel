@@ -1,8 +1,9 @@
 import { Router } from "express";
-import { authenticate } from "../middleware/auth";
+import { authenticate, requireAdmin } from "../middleware/auth";
 import * as ctrl from "../controllers/analytics.controller";
 
 const router = Router();
+router.use(authenticate, requireAdmin);
 
 router.get("/messages-over-time", authenticate, ctrl.getMessagesOverTime);
 router.get("/conversations-by-bot", authenticate, ctrl.getConversationsByBot);

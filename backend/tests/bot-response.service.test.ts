@@ -241,5 +241,34 @@ test("reconstruye confirmedOrder como respaldo cuando el bot confirma entrega tr
     value: 200000,
     city: "Luque",
   });
+  assert.equal(result.pendingOrder, null);
   assert.equal(result.escalateToHuman, false);
+});
+
+test("genera pendingOrder cuando deriva a humana por falta de GPS tras haber mostrado resumen de pedido", () => {
+  const historyWithSummary = [
+    {
+      role: "assistant",
+      content:
+        "📋 *Resumen de tu pedido:*\n\n• *Nombre:* Carlos\n• *Ciudad:* Capiatá\n• *Producto:* 1x Filtro Purificador de Agua\n• *Precio:* 120.000 Gs.\n\n¿Me confirmás el pedido para agendarlo?",
+    },
+    { role: "user", content: "Sí, confirmo" },
+    { role: "assistant", content: "¡Perfecto! ¿Me compartís tu *ubicación por WhatsApp*?" },
+  ];
+
+  const result = prepareBotResponse(
+    "Ya dejé anotado tu pedido y una vendedora te ayuda enseguida a coordinar la ubicación de entrega. [[DERIVAR_HUMANO]]",
+    "estoy en el trabajo y no se mandar ubicacion",
+    knowledge,
+    historyWithSummary,
+  );
+
+  assert.equal(result.escalateToHuman, true);
+  assert.equal(result.confirmedOrder, null);
+  assert.deepEqual(result.pendingOrder, {
+    summary: "1x Filtro Purificador de Agua",
+    value: 120000,
+    city: "Capiatá",
+    reason: "Falta ubicación GPS",
+  });
 });

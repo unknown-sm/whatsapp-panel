@@ -25,8 +25,8 @@ export default function Dashboard() {
   ];
 
   const revenueStats = revenue ? [
-    { label: t("dashboard.pipeline_value"), value: `$${revenue.totalValue.toLocaleString()}`, icon: DollarSign, color: "var(--accent)" },
-    { label: t("dashboard.won_deals"), value: `$${revenue.wonValue.toLocaleString()}`, icon: Target, color: "var(--success)" },
+    { label: t("dashboard.pipeline_value"), value: `Gs. ${Math.round(revenue.totalValue || 0).toLocaleString("es-PY")}`, icon: DollarSign, color: "var(--accent)" },
+    { label: t("dashboard.won_deals"), value: `Gs. ${Math.round(revenue.wonValue || 0).toLocaleString("es-PY")}`, icon: Target, color: "var(--success)" },
     { label: t("dashboard.open_deals"), value: String(revenue.openDeals), icon: BarChart3, color: "var(--info)" },
     { label: t("dashboard.conversion"), value: `${revenue.conversionRate}%`, icon: ArrowUpRight, color: "var(--warning)" },
   ] : [];

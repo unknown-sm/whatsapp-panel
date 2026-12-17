@@ -15,6 +15,7 @@ const GENERIC_PRODUCT_TOKENS = new Set([
 export type ConversationMessage = { role: string; content: string };
 type ProductMedia = { name: string; pageUrl: string; imageUrl: string };
 export type ConfirmedOrderData = { summary: string; value: number; city?: string };
+export type PendingOrderData = ConfirmedOrderData & { reason: string };
 
 export type PreparedBotResponse = {
   text: string;
@@ -22,6 +23,7 @@ export type PreparedBotResponse = {
   catalogRequested: boolean;
   escalateToHuman: boolean;
   confirmedOrder: ConfirmedOrderData | null;
+  pendingOrder: PendingOrderData | null;
 };
 
 function normalize(text: string): string {
@@ -150,6 +152,24 @@ function inferConfirmedOrderFromHistory(
   return hasGpsInCurrentOrPostSummary ? parsedSummary : null;
 }
 
+function inferPendingOrderOnEscalation(
+  history: ConversationMessage[],
+  escalateToHuman: boolean,
+  confirmedOrder: ConfirmedOrderData | null,
+): PendingOrderData | null {
+  if (!escalateToHuman || confirmedOrder) return null;
+
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const msg = history[i];
+    if (msg.role !== "assistant" || !ORDER_SUMMARY_BLOCK_RE.test(msg.content || "")) continue;
+    const parsed = parseOrderSummaryFields(msg.content || "");
+    if (parsed) {
+      return { ...parsed, reason: "Falta ubicación GPS" };
+    }
+  }
+  return null;
+}
+
 /**
  * Convierte la respuesta de IA en texto + una imagen como máximo.
  * Solo acepta imágenes presentes en el conocimiento importado: la IA no puede
@@ -190,6 +210,7 @@ export function prepareBotResponse(
   if (!confirmedOrder) {
     confirmedOrder = inferConfirmedOrderFromHistory(response, userMessage, history, escalateToHuman);
   }
+  const pendingOrder = inferPendingOrderOnEscalation(history, escalateToHuman, confirmedOrder);
   let text = stripOverusedSmiley(
     response
       .replace(IMAGE_DIRECTIVE, "")
@@ -209,5 +230,6 @@ export function prepareBotResponse(
     catalogRequested,
     escalateToHuman,
     confirmedOrder,
+    pendingOrder,
   };
 }

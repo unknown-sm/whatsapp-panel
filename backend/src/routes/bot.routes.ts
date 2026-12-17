@@ -4,7 +4,7 @@ import path from "path";
 import fs from "fs";
 import { listBots, getBot, createBot, updateBot, deleteBot, addKeyword, removeKeyword, setDefault, testBot } from "../controllers/bot.controller";
 import { listPromos, createPromo, updatePromo, deletePromo, uploadPromoImage, searchStoreProducts } from "../controllers/promo.controller";
-import { authMiddleware } from "../middleware/auth";
+import { authMiddleware, requireAdmin } from "../middleware/auth";
 
 const uploadsDir = path.resolve(process.cwd(), "uploads");
 if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
@@ -25,6 +25,7 @@ const promoUpload = multer({
 
 const router = Router();
 router.use(authMiddleware);
+router.use(requireAdmin);
 
 router.get("/", listBots);
 router.get("/store-products/search", searchStoreProducts);

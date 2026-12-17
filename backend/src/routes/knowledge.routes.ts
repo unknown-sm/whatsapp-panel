@@ -1,10 +1,11 @@
 import { Router } from "express";
 import multer from "multer";
 import { listKnowledge, uploadKnowledge, importUrlKnowledge, deleteKnowledge } from "../controllers/knowledge.controller";
-import { authMiddleware } from "../middleware/auth";
+import { authMiddleware, requireAdmin } from "../middleware/auth";
 
 const router = Router();
 router.use(authMiddleware);
+router.use(requireAdmin);
 
 const upload = multer({
   storage: multer.memoryStorage(),

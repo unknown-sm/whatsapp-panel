@@ -1,13 +1,15 @@
 import { useState, useEffect, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   DndContext, DragOverlay, useDraggable, useDroppable,
-  PointerSensor, useSensor, useSensors, closestCorners,
+  PointerSensor, TouchSensor, useSensor, useSensors, closestCorners,
   type DragStartEvent, type DragEndEvent,
 } from "@dnd-kit/core";
 import { usePipelineStore, Deal, PipelineStage } from "../store/pipelineStore";
+import { buildDeliveryDispatchText } from "../utils/whatsappFormat";
 import {
   Plus, Filter, BarChart3, Loader2, Trophy, XCircle, GripVertical,
-  DollarSign, Calendar, AlertCircle,
+  DollarSign, Calendar, AlertCircle, MessageSquare, Copy, Check, Search, X,
 } from "lucide-react";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
@@ -27,6 +29,7 @@ function getStageKind(stage: PipelineStage): "won" | "lost" | "open" {
 }
 
 export default function Pipeline() {
+  const navigate = useNavigate();
   const {
     pipelines, deals, isLoading, stats,
     fetchPipelines, fetchDeals, moveDeal, createDeal, updateDeal, deleteDeal, fetchStats,
@@ -34,6 +37,9 @@ export default function Pipeline() {
 
   const [selectedPipelineId, setSelectedPipelineId] = useState<string>("");
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
+  const [showFilters, setShowFilters] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [quickFilter, setQuickFilter] = useState<"all" | "new" | "missing_gps" | "won" | "lost">("all");
   const [showModal, setShowModal] = useState(false);
   const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
   const [dealForm, setDealForm] = useState({
@@ -41,7 +47,10 @@ export default function Pipeline() {
     priority: "MEDIUM" as Deal["priority"], expectedCloseDate: "", tags: "", notes: "",
   });
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+  );
 
   useEffect(() => { fetchPipelines(); }, [fetchPipelines]);
   useEffect(() => {
@@ -62,14 +71,46 @@ export default function Pipeline() {
     return p?.stages?.sort((a, b) => a.order - b.order) || [];
   }, [pipelines, selectedPipelineId]);
 
+  const filteredDeals = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return deals.filter((deal) => {
+      if (quickFilter === "won" && deal.status !== "WON") return false;
+      if (quickFilter === "lost" && deal.status !== "LOST") return false;
+      if (quickFilter === "missing_gps") {
+        const hasMissingTag = (deal.tags || []).some((t) => /falta-gps|falta gps/i.test(t));
+        const hasGps = deal.contact?.latitude !== null && deal.contact?.latitude !== undefined;
+        if (!hasMissingTag && !(deal.status === "OPEN" && !hasGps)) return false;
+      }
+      if (quickFilter === "new") {
+        const stageName = (stages.find((s) => s.id === deal.stageId)?.name || "").toLowerCase();
+        const isFirstOpen = stages.find((s) => getStageKind(s) === "open")?.id === deal.stageId;
+        if (deal.status !== "OPEN" || (!/nuevo|pedido/i.test(stageName) && !isFirstOpen)) return false;
+      }
+      if (q) {
+        const haystack = [
+          deal.name,
+          deal.contact?.name,
+          deal.contact?.phone,
+          deal.notes,
+          ...(deal.tags || []),
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        if (!haystack.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [deals, quickFilter, searchQuery, stages]);
+
   const dealsByStage = useMemo(() => {
     const map: Record<string, Deal[]> = {};
     for (const stage of stages) map[stage.id] = [];
-    for (const deal of deals) {
+    for (const deal of filteredDeals) {
       if (map[deal.stageId]) map[deal.stageId].push(deal);
     }
     return map;
-  }, [deals, stages]);
+  }, [filteredDeals, stages]);
 
   const activeDeal = activeDealId ? deals.find((d) => d.id === activeDealId) : null;
 
@@ -150,22 +191,87 @@ export default function Pipeline() {
     if (confirm("¿Eliminar este pedido?")) await deleteDeal(id);
   }
 
+  async function handleMoveDealToStage(deal: Deal, newStageId: string) {
+    if (!newStageId || deal.stageId === newStageId) return;
+    const stage = stages.find((s) => s.id === newStageId);
+    const kind = stage ? getStageKind(stage) : "open";
+    if (kind === "won" || kind === "lost") {
+      if (!confirm(`¿Mover a "${stage?.name}"?${kind === "won" ? " Se marcará como Venta Ganada." : " Se marcará como Venta Perdida."}`)) return;
+    }
+    await moveDeal(deal.id, newStageId);
+    if (selectedPipelineId) fetchStats(selectedPipelineId);
+  }
+
   return (
     <div>
-      <div className="page-header">
+      <div className="page-header flex-wrap gap-3">
         <div>
           <h1>Ventas y Pedidos</h1>
           <p>Seguí el estado de tus pedidos y ventas</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <select value={selectedPipelineId} onChange={(e) => setSelectedPipelineId(e.target.value)}
-            className="text-[13px] py-1.5 px-3 rounded-md border border-border bg-background text-ink">
+            className="h-9 text-[13px] px-3 rounded-xl border border-border bg-background text-ink">
             {pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
-          <Button variant="outline" size="sm"><Filter size={14} />Filtros</Button>
-          <Button onClick={() => openCreateModal()} size="sm"><Plus size={14} />Nuevo pedido</Button>
+          <Button
+            variant={showFilters || quickFilter !== "all" || searchQuery ? "default" : "outline"}
+            size="sm"
+            className="h-9 rounded-xl"
+            onClick={() => setShowFilters((v) => !v)}
+          >
+            <Filter size={14} />Filtros
+          </Button>
+          <Button onClick={() => openCreateModal()} size="sm" className="h-9 rounded-xl"><Plus size={14} />Nuevo pedido</Button>
         </div>
       </div>
+
+      {(showFilters || quickFilter !== "all" || searchQuery) && (
+        <div className="card mb-4 p-3 space-y-2.5">
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar cliente, teléfono, producto o ciudad..."
+                className="input pl-9 h-9 text-[13px]"
+              />
+            </div>
+            {(quickFilter !== "all" || searchQuery) && (
+              <button
+                type="button"
+                onClick={() => { setQuickFilter("all"); setSearchQuery(""); }}
+                className="h-9 px-3 rounded-xl border border-border text-xs font-medium text-ink-2 hover:text-ink inline-flex items-center gap-1"
+              >
+                <X size={13} /> Limpiar
+              </button>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {([
+              ["all", "Todos"],
+              ["new", "Pedidos nuevos"],
+              ["missing_gps", "Falta GPS"],
+              ["won", "Ganados"],
+              ["lost", "Perdidos"],
+            ] as const).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setQuickFilter(key)}
+                className={`h-8 px-3 rounded-full text-xs font-medium border transition-colors ${
+                  quickFilter === key
+                    ? "bg-violet-600 text-white border-violet-600"
+                    : "border-border text-ink-2 hover:bg-[var(--bg-hover)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {stats && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-5">
@@ -197,11 +303,14 @@ export default function Pipeline() {
               <StageColumn
                 key={stage.id}
                 stage={stage}
+                allStages={stages}
                 deals={dealsByStage[stage.id] || []}
                 onAddDeal={() => openCreateModal(stage.id)}
                 onEditDeal={openEditModal}
                 onDeleteDeal={handleDelete}
                 onQuickOutcome={handleQuickOutcome}
+                onMoveStage={handleMoveDealToStage}
+                onOpenChat={(chatId) => navigate(`/conversations?chat=${encodeURIComponent(chatId)}`)}
               />
             ))}
           </div>
@@ -269,13 +378,16 @@ export default function Pipeline() {
 
 /* ── Stage Column ─────────────────────────────────────── */
 
-function StageColumn({ stage, deals, onAddDeal, onEditDeal, onDeleteDeal, onQuickOutcome }: {
+function StageColumn({ stage, allStages, deals, onAddDeal, onEditDeal, onDeleteDeal, onQuickOutcome, onMoveStage, onOpenChat }: {
   stage: PipelineStage;
+  allStages: PipelineStage[];
   deals: Deal[];
   onAddDeal: () => void;
   onEditDeal: (d: Deal) => void;
   onDeleteDeal: (id: string) => void;
   onQuickOutcome: (d: Deal, outcome: "WON" | "LOST") => void;
+  onMoveStage: (d: Deal, stageId: string) => void;
+  onOpenChat: (chatId: string) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage.id });
   const stageKind = getStageKind(stage);
@@ -309,9 +421,12 @@ function StageColumn({ stage, deals, onAddDeal, onEditDeal, onDeleteDeal, onQuic
           <DraggableDealCard
             key={deal.id}
             deal={deal}
+            allStages={allStages}
             onEdit={() => onEditDeal(deal)}
             onDelete={() => onDeleteDeal(deal.id)}
             onQuickOutcome={stageKind === "open" ? onQuickOutcome : undefined}
+            onMoveStage={onMoveStage}
+            onOpenChat={onOpenChat}
           />
         ))}
         {deals.length === 0 && (
@@ -326,89 +441,173 @@ function StageColumn({ stage, deals, onAddDeal, onEditDeal, onDeleteDeal, onQuic
 
 /* ── Draggable Deal Card ──────────────────────────────── */
 
-function DraggableDealCard({ deal, onEdit, onDelete, onQuickOutcome }: {
+function DraggableDealCard({ deal, allStages, onEdit, onDelete, onQuickOutcome, onMoveStage, onOpenChat }: {
   deal: Deal;
+  allStages?: PipelineStage[];
   onEdit: () => void;
   onDelete: () => void;
   onQuickOutcome?: (d: Deal, outcome: "WON" | "LOST") => void;
+  onMoveStage?: (d: Deal, stageId: string) => void;
+  onOpenChat?: (chatId: string) => void;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: deal.id });
   return (
     <div ref={setNodeRef} style={{ opacity: isDragging ? 0.4 : 1 }}>
-      <DealCard deal={deal} dragHandle={{ ...attributes, ...listeners }} onEdit={onEdit} onDelete={onDelete} onQuickOutcome={onQuickOutcome} />
+      <DealCard
+        deal={deal}
+        allStages={allStages}
+        dragHandle={{ ...attributes, ...listeners }}
+        onEdit={onEdit}
+        onDelete={onDelete}
+        onQuickOutcome={onQuickOutcome}
+        onMoveStage={onMoveStage}
+        onOpenChat={onOpenChat}
+      />
     </div>
   );
 }
 
-function DealCard({ deal, isDragging, dragHandle, onEdit, onQuickOutcome }: {
+function DealCard({ deal, allStages, isDragging, dragHandle, onEdit, onQuickOutcome, onMoveStage, onOpenChat }: {
   deal: Deal;
+  allStages?: PipelineStage[];
   isDragging?: boolean;
   dragHandle?: any;
   onEdit?: () => void;
   onDelete?: () => void;
   onQuickOutcome?: (d: Deal, outcome: "WON" | "LOST") => void;
+  onMoveStage?: (d: Deal, stageId: string) => void;
+  onOpenChat?: (chatId: string) => void;
 }) {
+  const [copiedDispatch, setCopiedDispatch] = useState(false);
   const priorityColors = { LOW: "var(--text-3)", MEDIUM: "var(--info)", HIGH: "var(--warning)" };
   const contactLabel = deal.contact?.name || deal.contact?.phone;
+  const chatId = deal.contact?.conversations?.[0]?.id;
+  const missingGps = (deal.tags || []).some((t) => /falta-gps|falta gps/i.test(t));
   const metaBadge = deal.metaOutcomeEvent
-    ? `Meta: ${deal.metaOutcomeEvent}`
+    ? deal.metaOutcomeEvent === "Purchase"
+      ? "Venta enviada a Meta"
+      : "Cancelada en Meta"
     : deal.metaOrderEventSentAt
-      ? "Meta: OrderCreated"
+      ? "Pedido enviado a Meta"
       : null;
 
   return (
     <div
-      className={`bg-background border border-border rounded-md p-2.5 cursor-pointer hover:border-border-strong transition-all ${isDragging ? "rotate-2 shadow-pop" : ""}`}
+      className={`bg-background border border-border rounded-xl p-3 cursor-pointer hover:border-border-strong transition-all ${isDragging ? "rotate-2 shadow-pop" : ""}`}
       style={{ borderLeft: `3px solid ${priorityColors[deal.priority]}` }}
       onClick={onEdit}
     >
       <div className="flex items-start justify-between mb-1.5">
-        <p className="text-[13px] font-[600] text-ink leading-tight flex-1 pr-1">{deal.name}</p>
+        <p className="text-[13.5px] font-[650] text-ink leading-tight flex-1 pr-1">{deal.name}</p>
         {dragHandle && (
-          <button {...dragHandle} className="text-ink-3 hover:text-ink-2 cursor-grab active:cursor-grabbing" onClick={(e) => e.stopPropagation()}>
-            <GripVertical size={12} />
+          <button {...dragHandle} className="text-ink-3 hover:text-ink-2 cursor-grab active:cursor-grabbing p-1" onClick={(e) => e.stopPropagation()} aria-label="Arrastrar">
+            <GripVertical size={14} />
           </button>
         )}
       </div>
-      <div className="flex items-center justify-between text-[11.5px] text-ink-3">
-        <span className="font-[600] text-ink">{formatMoney(deal.value || 0, deal.currency)}</span>
+      <div className="flex items-center justify-between text-[12px] text-ink-3">
+        <span className="font-[650] text-ink">{formatMoney(deal.value || 0, deal.currency)}</span>
         {deal.expectedCloseDate && (
           <span className="flex items-center gap-1">
-            <Calendar size={10} />
+            <Calendar size={11} />
             {new Date(deal.expectedCloseDate).toLocaleDateString("es", { day: "2-digit", month: "short" })}
           </span>
         )}
       </div>
-      {(deal.tags?.length > 0 || metaBadge) && (
-        <div className="flex flex-wrap gap-1 mt-1.5">
+      {(deal.tags?.length > 0 || metaBadge || missingGps) && (
+        <div className="flex flex-wrap gap-1 mt-2">
+          {missingGps && (
+            <span className="text-[10.5px] px-2 py-0.5 rounded-full font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300">
+              Falta GPS
+            </span>
+          )}
           {metaBadge && (
-            <span className={`text-[10px] px-1.5 py-0.5 rounded-sm font-medium ${deal.status === "WON" ? "bg-[var(--success-muted)] text-success" : deal.status === "LOST" ? "bg-[var(--danger-muted)] text-danger" : "bg-brand-soft text-brand-text"}`}>
+            <span className={`text-[10.5px] px-2 py-0.5 rounded-full font-medium ${deal.status === "WON" ? "bg-[var(--success-muted)] text-success" : deal.status === "LOST" ? "bg-[var(--danger-muted)] text-danger" : "bg-brand-soft text-brand-text"}`}>
               {metaBadge}
             </span>
           )}
-          {(deal.tags || []).slice(0, 3).map((t, i) => (
-            <span key={i} className="text-[10px] px-1.5 py-0.5 rounded-sm bg-atlas-panel text-ink-2">{t}</span>
+          {(deal.tags || []).filter((t) => !/falta-gps/i.test(t)).slice(0, 3).map((t, i) => (
+            <span key={i} className="text-[10.5px] px-2 py-0.5 rounded-full bg-atlas-panel text-ink-2">{t}</span>
           ))}
         </div>
       )}
-      {(contactLabel || onQuickOutcome) && (
-        <div className="mt-1.5 pt-1.5 border-t border-border flex items-center justify-between gap-2">
-          <p className="text-[10.5px] text-ink-3 truncate">{contactLabel || ""}</p>
-          {onQuickOutcome && deal.status === "OPEN" && (
-            <div className="flex items-center gap-1 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
+
+      {(contactLabel || chatId || deal.contact) && (
+        <div className="mt-2 pt-2 border-t border-border flex flex-wrap items-center justify-between gap-1.5" onClick={(e) => e.stopPropagation()}>
+          <p className="text-[11.5px] text-ink-2 truncate max-w-[140px]">{contactLabel || ""}</p>
+          <div className="flex items-center gap-1.5">
+            {chatId && onOpenChat && (
               <button
-                onClick={() => onQuickOutcome(deal, "WON")}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--success-muted)] text-success hover:opacity-85"
-                title="Confirmar Venta Ganada (envía Purchase a Meta)"
+                type="button"
+                onClick={() => onOpenChat(chatId)}
+                className="h-8 px-2.5 rounded-lg border border-border bg-[var(--bg-surface)] text-[11.5px] font-medium text-ink inline-flex items-center gap-1 hover:border-brand"
+                title="Abrir chat de WhatsApp"
               >
-                <Trophy size={10} /> Ganada
+                <MessageSquare size={12} /> Ir al chat
+              </button>
+            )}
+            {deal.contact && (
+              <button
+                type="button"
+                onClick={() => {
+                  const text = buildDeliveryDispatchText({
+                    clientName: deal.contact?.name,
+                    phone: deal.contact?.phone,
+                    summary: deal.name,
+                    value: deal.value,
+                    latitude: deal.contact?.latitude,
+                    longitude: deal.contact?.longitude,
+                    address: deal.contact?.address,
+                    locationName: deal.contact?.locationName,
+                    notes: deal.notes,
+                  });
+                  navigator.clipboard?.writeText(text).then(() => {
+                    setCopiedDispatch(true);
+                    setTimeout(() => setCopiedDispatch(false), 2000);
+                  }).catch(() => {});
+                }}
+                className="h-8 px-2.5 rounded-lg border border-border bg-[var(--bg-surface)] text-[11.5px] font-medium text-ink inline-flex items-center gap-1 hover:border-brand"
+                title="Copiar ficha para repartidor"
+              >
+                {copiedDispatch ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                {copiedDispatch ? "Copiado" : "Reparto"}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {(onQuickOutcome || (allStages && allStages.length > 1 && onMoveStage)) && (
+        <div className="mt-2 pt-2 border-t border-border flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+          {allStages && allStages.length > 1 && onMoveStage && (
+            <select
+              value={deal.stageId}
+              onChange={(e) => onMoveStage(deal, e.target.value)}
+              className="h-9 flex-1 min-w-[115px] text-xs font-medium px-2 rounded-lg border border-border bg-background text-ink"
+              aria-label="Mover a etapa"
+            >
+              {allStages.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          )}
+          {onQuickOutcome && deal.status === "OPEN" && (
+            <div className="flex items-center gap-1.5 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => onQuickOutcome(deal, "WON")}
+                className="h-9 inline-flex items-center gap-1 px-2.5 rounded-lg text-xs font-semibold bg-[var(--success-muted)] text-success hover:opacity-85"
+                title="Confirmar Venta Ganada"
+              >
+                <Trophy size={13} /> Ganada
               </button>
               <button
+                type="button"
                 onClick={() => onQuickOutcome(deal, "LOST")}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--danger-muted)] text-danger hover:opacity-85"
-                title="Marcar Perdida/Cancelada (envía OrderCanceled a Meta)"
+                className="h-9 inline-flex items-center gap-1 px-2.5 rounded-lg text-xs font-semibold bg-[var(--danger-muted)] text-danger hover:opacity-85"
+                title="Marcar Perdida/Cancelada"
               >
-                <XCircle size={10} /> Perdida
+                <XCircle size={13} /> Perdida
               </button>
             </div>
           )}

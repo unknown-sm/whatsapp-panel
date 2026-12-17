@@ -140,7 +140,15 @@ export async function getDeals(filters?: { pipelineId?: string; stageId?: string
   return prisma.deal.findMany({
     where,
     include: {
-      contact: true,
+      contact: {
+        include: {
+          conversations: {
+            select: { id: true },
+            orderBy: { updatedAt: "desc" },
+            take: 1,
+          },
+        },
+      },
       assignedTo: { select: { id: true, name: true, email: true } },
       stage: true,
       pipeline: true,
@@ -256,6 +264,8 @@ export async function createOrUpdateOrderDealForContact(params: {
   summary: string;
   value: number;
   city?: string;
+  extraTags?: string[];
+  notePrefix?: string;
 }) {
   const pipeline = await ensureDefaultPipelineWithStages(params.orgId);
   const openStages = pipeline.stages.filter((s) => inferStageKind(s) === "open");
@@ -267,7 +277,11 @@ export async function createOrUpdateOrderDealForContact(params: {
     pipeline.stages[0];
 
   const dealTitle = params.summary.trim() || `Pedido WhatsApp — ${params.contactName || params.contactPhone || "Cliente"}`;
-  const noteText = `Pedido detectado por IA${params.city ? ` (${params.city})` : ""}: ${params.summary}`;
+  const prefix = params.notePrefix?.trim() || "Pedido detectado por IA";
+  const noteText = `${prefix}${params.city ? ` (${params.city})` : ""}: ${params.summary}`;
+  const baseTags = Array.from(
+    new Set(["pedido-bot", ...(params.city ? [params.city] : []), ...(params.extraTags || [])]),
+  );
 
   const twelveHoursAgo = new Date(Date.now() - 12 * 60 * 60 * 1000);
   const recentOpenDeal = await prisma.deal.findFirst({
@@ -280,12 +294,16 @@ export async function createOrUpdateOrderDealForContact(params: {
   });
 
   if (recentOpenDeal) {
+    const mergedTags = params.extraTags?.length
+      ? Array.from(new Set([...(recentOpenDeal.tags || []), ...params.extraTags]))
+      : (recentOpenDeal.tags || []).filter((t) => t !== "falta-gps");
     const deal = await prisma.deal.update({
       where: { id: recentOpenDeal.id },
       data: {
         name: dealTitle,
         ...(params.value > 0 ? { value: params.value } : {}),
         currency: recentOpenDeal.currency || "PYG",
+        tags: mergedTags,
         notes: noteText,
       },
       include: { contact: true, stage: true },
@@ -305,7 +323,7 @@ export async function createOrUpdateOrderDealForContact(params: {
       status: "OPEN",
       priority: "HIGH",
       source: "whatsapp_bot",
-      tags: ["pedido-bot", ...(params.city ? [params.city] : [])],
+      tags: baseTags,
       notes: noteText,
     },
     include: { contact: true, stage: true },

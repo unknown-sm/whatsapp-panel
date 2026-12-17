@@ -3,12 +3,13 @@ import { useSearchParams } from "react-router-dom";
 import api from "../services/api";
 import { io } from "socket.io-client";
 import { useAuthStore } from "../store/authStore";
+import { renderWhatsAppText, buildDeliveryDispatchText } from "../utils/whatsappFormat";
 import {
   Search, Send, Users, Download, MessageSquare, Sparkles, Trash2,
   Check, CheckCheck, X, Clock, ChevronRight,
   AlertCircle, AlertTriangle, UserCheck, ArrowRight, ArrowLeft, Hash, Plus, Loader2,
   FileText, Mic, Bot, Pause, Play,
-  Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info,
+  Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info, Copy,
 } from "lucide-react";
 import { Avatar } from "../components/ui/Avatar";
 import { Badge } from "../components/ui/Badge";
@@ -383,12 +384,15 @@ export default function Conversations() {
   async function sendMessage(textOverride?: string) {
     const content = (textOverride ?? newMessage).trim();
     if (!content || !selectedConv) return;
+    setActionError(null);
     try {
       const { data } = await api.post(`/api/conversations/${selectedConv.id}/messages`, { content });
       setMessages([...messages, data.message]);
       setNewMessage("");
       setSuggestions([]);
-    } catch {}
+    } catch (error: any) {
+      setActionError(apiError(error, "No se pudo enviar el mensaje. Revisá tu conexión e intentá de nuevo."));
+    }
   }
 
   async function updateStatus(status: string) {
@@ -1009,9 +1013,9 @@ export default function Conversations() {
                     {msg.type && msg.type !== "text" && msg.type !== "location" && msg.mediaUrl && (
                       <MediaContent msg={msg} />
                     )}
-                    {msg.type === "location" && <LocationContent msg={msg} />}
+                    {msg.type === "location" && <LocationContent msg={msg} contact={selectedConv.contact} deal={latestDeal} />}
                     {msg.content && msg.type !== "location" && msg.content !== `[${msg.type}]` && (
-                      <p className="text-[13.5px] whitespace-pre-wrap leading-relaxed">{msg.content}</p>
+                      <p className="text-[13.5px] whitespace-pre-wrap leading-relaxed">{renderWhatsAppText(msg.content)}</p>
                     )}
                     {msg.transcription && (
                       <div className="mt-1.5 p-2 rounded text-[12px] italic border-t" style={{ borderColor: "var(--border)", color: "var(--ink-2)" }}>
@@ -1149,24 +1153,30 @@ export default function Conversations() {
 
       {/* ── Right column: contact panel (320px, collapsible) ── */}
       {showContactPanel && (selectedConv || selectedContact) && (
-        <div className="absolute inset-y-0 right-0 z-30 flex w-full max-w-[320px] flex-col border-l border-border bg-background shadow-xl lg:static lg:z-auto lg:w-[320px] lg:flex-shrink-0 lg:shadow-none">
-          <ContactPanel
-            conversation={selectedConv}
-            contact={selectedContact || selectedConv?.contact}
-            customValues={selectedConv ? contactCustomValues : []}
-            messages={messages}
-            isAdmin={isAdmin}
-            statusSaving={statusSaving}
-            resettingBot={resettingBot}
-            actionError={actionError}
-            onStatusChange={updateStatus}
-            onResetBot={resetBot}
-            onConversationRefresh={handleContextChanged}
-            onNoteAdded={handleNoteAdded}
-            onClose={() => setShowContactPanel(false)}
-            onTagsChanged={handleContextChanged}
+        <>
+          <div
+            className="lg:hidden fixed inset-0 z-20 bg-black/40 backdrop-blur-[1px]"
+            onClick={() => setShowContactPanel(false)}
           />
-        </div>
+          <div className="absolute inset-y-0 right-0 z-30 flex w-full max-w-[320px] flex-col border-l border-border bg-background shadow-xl lg:static lg:z-auto lg:w-[320px] lg:flex-shrink-0 lg:shadow-none">
+            <ContactPanel
+              conversation={selectedConv}
+              contact={selectedContact || selectedConv?.contact}
+              customValues={selectedConv ? contactCustomValues : []}
+              messages={messages}
+              isAdmin={isAdmin}
+              statusSaving={statusSaving}
+              resettingBot={resettingBot}
+              actionError={actionError}
+              onStatusChange={updateStatus}
+              onResetBot={resetBot}
+              onConversationRefresh={handleContextChanged}
+              onNoteAdded={handleNoteAdded}
+              onClose={() => setShowContactPanel(false)}
+              onTagsChanged={handleContextChanged}
+            />
+          </div>
+        </>
       )}
     </div>
   );
@@ -1224,6 +1234,7 @@ function ContactPanel({ conversation, contact, customValues, messages, isAdmin, 
 }) {
   const [availableTags, setAvailableTags] = useState<any[]>([]);
   const [showTagDropdown, setShowTagDropdown] = useState(false);
+  const [copiedDispatch, setCopiedDispatch] = useState(false);
   const tagDropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -1311,6 +1322,30 @@ function ContactPanel({ conversation, contact, customValues, messages, isAdmin, 
                   Abrir en Google Maps <ArrowRight size={11} />
                 </a>
               )}
+              <button
+                type="button"
+                onClick={() => {
+                  const activeDeal = contact.deals?.find((d) => d.status === "OPEN") || contact.deals?.[0];
+                  const dispatchText = buildDeliveryDispatchText({
+                    clientName: contact.name,
+                    phone: contact.phone,
+                    summary: activeDeal?.name,
+                    value: activeDeal?.value,
+                    latitude: contact.latitude,
+                    longitude: contact.longitude,
+                    address: contact.address,
+                    locationName: contact.locationName,
+                  });
+                  navigator.clipboard?.writeText(dispatchText).then(() => {
+                    setCopiedDispatch(true);
+                    setTimeout(() => setCopiedDispatch(false), 2000);
+                  }).catch(() => {});
+                }}
+                className="w-full h-10 mt-1 px-3 rounded-xl border border-border bg-atlas-subtle hover:border-brand text-[12.5px] font-medium text-ink inline-flex items-center justify-center gap-1.5 transition-colors"
+              >
+                {copiedDispatch ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
+                <span>{copiedDispatch ? "¡Ficha copiada!" : "Copiar ficha para repartidor"}</span>
+              </button>
               {contact.locationUpdatedAt && (
                 <p className="text-[10.5px] text-ink-3">Actualizada: {new Date(contact.locationUpdatedAt).toLocaleString("es-PY")}</p>
               )}
@@ -1832,11 +1867,13 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [recordError, setRecordError] = useState<string | null>(null);
+  const [recordedAudio, setRecordedAudio] = useState<{ file: File; url: string; seconds: number } | null>(null);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const timerRef = useRef<number | null>(null);
+  const recordSecondsRef = useRef(0);
   const cancelledRecordRef = useRef(false);
 
   function cleanupRecorder() {
@@ -1849,6 +1886,13 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
     mediaRecorderRef.current = null;
   }
 
+  function discardRecordedAudio() {
+    setRecordedAudio((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  }
+
   useEffect(() => {
     return () => {
       cancelledRecordRef.current = true;
@@ -1857,6 +1901,10 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
       }
       cleanupRecorder();
     };
+  }, [conversationId]);
+
+  useEffect(() => {
+    discardRecordedAudio();
   }, [conversationId]);
 
   function detectType(file: File): string {
@@ -1868,7 +1916,7 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
 
   function handleFileSelect(file: File) {
     if (file.size > 50 * 1024 * 1024) {
-      alert("Maximo 50MB");
+      setRecordError("El archivo supera el máximo de 50 MB.");
       return;
     }
     const type = detectType(file);
@@ -1879,6 +1927,7 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
   function onFileInput(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
     if (f) handleFileSelect(f);
+    e.target.value = "";
   }
 
   function onDrop(e: React.DragEvent) {
@@ -1953,21 +2002,29 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
         const wasCancelled = cancelledRecordRef.current;
         const mimeType = recorder.mimeType || chosenMime || "audio/webm";
         const blob = new Blob(chunksRef.current, { type: mimeType });
+        const recordedLen = recordSecondsRef.current;
         chunksRef.current = [];
         cleanupRecorder();
         setRecording(false);
         setRecordSeconds(0);
+        recordSecondsRef.current = 0;
 
         if (wasCancelled || blob.size === 0) return;
         const ext = mimeType.includes("ogg") ? "ogg" : mimeType.includes("mp4") ? "m4a" : "webm";
         const audioFile = new File([blob], `nota-voz-${Date.now()}.${ext}`, { type: mimeType });
-        await uploadAndSend(audioFile, "audio", { voiceNote: "true" });
+        const url = URL.createObjectURL(blob);
+        setRecordedAudio((prev) => {
+          if (prev?.url) URL.revokeObjectURL(prev.url);
+          return { file: audioFile, url, seconds: recordedLen };
+        });
       };
 
       recorder.start(250);
       setRecording(true);
       setRecordSeconds(0);
+      recordSecondsRef.current = 0;
       timerRef.current = window.setInterval(() => {
+        recordSecondsRef.current += 1;
         setRecordSeconds((s) => s + 1);
       }, 1000);
     } catch {
@@ -1981,6 +2038,12 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
       cancelledRecordRef.current = false;
       mediaRecorderRef.current.stop();
     }
+  }
+
+  async function sendRecordedAudio() {
+    if (!recordedAudio || uploading) return;
+    const ok = await uploadAndSend(recordedAudio.file, "audio", { voiceNote: "true" });
+    if (ok) discardRecordedAudio();
   }
 
   function cancelRecording() {
@@ -2052,14 +2115,39 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
           <button
             type="button"
             onClick={cancelRecording}
-            className="btn-icon !w-8 !h-8 text-ink-2 hover:text-rose-500"
+            className="btn-icon !w-11 !h-11 rounded-xl text-ink-2 hover:text-rose-500"
             title="Cancelar audio"
           >
-            <Trash2 size={15} />
+            <Trash2 size={18} />
           </button>
-          <Button onClick={stopAndSendRecording} disabled={uploading} size="icon" className="h-9 w-9" title="Enviar nota de voz">
-            {uploading ? <Loader2 className="animate-spin" size={16} /> : <Send size={16} />}
+          <Button onClick={stopAndSendRecording} disabled={uploading} className="h-11 px-3.5 rounded-xl" title="Detener y escuchar antes de enviar">
+            <Check size={17} />
+            <span className="text-xs font-semibold">Listo</span>
           </Button>
+        </div>
+      ) : recordedAudio ? (
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-xl border border-violet-500/40 bg-violet-500/10 p-2.5">
+          <div className="flex items-center gap-2 flex-1 min-w-0">
+            <audio src={recordedAudio.url} controls className="h-10 flex-1 min-w-0" />
+            <span className="font-mono text-xs text-ink-2 flex-shrink-0">
+              {formatRecordDuration(recordedAudio.seconds)}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 justify-end flex-shrink-0">
+            <button
+              type="button"
+              onClick={discardRecordedAudio}
+              disabled={uploading}
+              className="btn-icon !w-11 !h-11 rounded-xl text-ink-2 hover:text-rose-500"
+              title="Descartar audio"
+            >
+              <Trash2 size={18} />
+            </button>
+            <Button onClick={sendRecordedAudio} disabled={uploading} className="h-11 px-4 rounded-xl">
+              {uploading ? <Loader2 className="animate-spin" size={18} /> : <Send size={18} />}
+              <span className="text-xs font-semibold">Enviar audio</span>
+            </Button>
+          </div>
         </div>
       ) : (
         <div className="flex gap-2 items-end">
@@ -2120,7 +2208,8 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
 
 /* ── Location Content Renderer ────────────────────── */
 
-function LocationContent({ msg }: { msg: any }) {
+function LocationContent({ msg, contact, deal }: { msg: any; contact?: ConversationContact | null; deal?: ConversationDeal | null }) {
+  const [copied, setCopied] = useState(false);
   const mapsUrl = googleMapsUrl(msg.latitude, msg.longitude);
   return (
     <div className="min-w-[210px] py-0.5">
@@ -2131,12 +2220,37 @@ function LocationContent({ msg }: { msg: any }) {
           {msg.locationAddress && <p className="text-[12px] text-ink-2 mt-0.5 leading-relaxed">{msg.locationAddress}</p>}
         </div>
       </div>
-      {mapsUrl && (
-        <a href={mapsUrl} target="_blank" rel="noreferrer"
-          className="inline-flex items-center gap-1 mt-2 ml-6 text-[11.5px] text-brand-text hover:underline">
-          Ver en Google Maps <ArrowRight size={11} />
-        </a>
-      )}
+      <div className="flex flex-wrap items-center gap-2 mt-2 ml-6">
+        {mapsUrl && (
+          <a href={mapsUrl} target="_blank" rel="noreferrer"
+            className="inline-flex items-center gap-1 text-[12px] font-medium text-brand-text hover:underline">
+            Ver en Google Maps <ArrowRight size={12} />
+          </a>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            const txt = buildDeliveryDispatchText({
+              clientName: contact?.name,
+              phone: contact?.phone,
+              summary: deal?.name,
+              value: deal?.value,
+              latitude: msg.latitude ?? contact?.latitude,
+              longitude: msg.longitude ?? contact?.longitude,
+              address: msg.locationAddress ?? contact?.address,
+              locationName: msg.locationName ?? contact?.locationName,
+            });
+            navigator.clipboard?.writeText(txt).then(() => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 2000);
+            }).catch(() => {});
+          }}
+          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-border bg-background text-[11.5px] font-medium text-ink hover:border-brand"
+        >
+          {copied ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+          {copied ? "¡Copiado!" : "Copiar para reparto"}
+        </button>
+      </div>
     </div>
   );
 }

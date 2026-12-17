@@ -3,12 +3,14 @@ import { Outlet, Link, useLocation } from "react-router-dom";
 import { useAuthStore } from "../store/authStore";
 import { useTranslation } from "react-i18next";
 import { useAgentChatStore } from "../store/agentChatStore";
+import api from "../services/api";
 import ThemeToggle from "./ThemeToggle";
 import AgentChatPanel from "./AgentChatPanel";
 import {
   LayoutDashboard, Bot, MessageSquare, Clock, Settings, LogOut,
   KanbanSquare, Target, Megaphone, BarChart3, FileText,
   FlaskConical, Send, Star, ClipboardList, Globe, MessageCircle, Webhook, Tag, Plus,
+  Bell, Check, ExternalLink, Loader2, X,
 } from "lucide-react";
 
 const languages: Record<string, { label: string; flag: string }> = {
@@ -24,54 +26,130 @@ export default function AppLayout() {
   const { user, logout } = useAuthStore();
   const { t, i18n } = useTranslation();
   const { unreadTotal, open: openChat, fetchUnread, connectSocket, disconnectSocket } = useAgentChatStore();
+  const [tgStatus, setTgStatus] = useState<{
+    available: boolean;
+    botUsername: string;
+    subscribed: boolean;
+    chatTitle: string | null;
+  } | null>(null);
+  const [tgModalOpen, setTgModalOpen] = useState(false);
+  const [tgLink, setTgLink] = useState<{ deepLink: string; code: string; botUsername: string } | null>(null);
+  const [tgLoading, setTgLoading] = useState(false);
+  const [tgConfirming, setTgConfirming] = useState(false);
+  const [tgNotice, setTgNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     const token = localStorage.getItem("token");
     if (token) {
       connectSocket(token);
       fetchUnread();
+      api.get("/api/telegram/agent-status")
+        .then(({ data }) => setTgStatus(data))
+        .catch(() => {});
     }
     return () => disconnectSocket();
   }, []);
 
-  const navGroups = [
-    {
-      title: "Atencion",
-      items: [
-        { to: "/", icon: LayoutDashboard, label: t("sidebar.dashboard") },
-        { to: "/conversations", icon: MessageSquare, label: t("sidebar.conversations") },
-        { to: "/pipeline", icon: KanbanSquare, label: t("sidebar.pipeline") },
-      ],
-    },
-    {
-      title: "Automatizacion",
-      items: [
-        { to: "/bots", icon: Bot, label: t("sidebar.bots") },
-        { to: "/promos", icon: Tag, label: "Promos" },
-        { to: "/followup", icon: Clock, label: t("sidebar.followup") },
-        { to: "/broadcasts", icon: Megaphone, label: t("sidebar.broadcasts") },
-        { to: "/templates", icon: Send, label: t("sidebar.templates") },
-      ],
-    },
-    {
-      title: "Metricas",
-      items: [
-        { to: "/analytics", icon: BarChart3, label: t("sidebar.analytics") },
-        { to: "/leadscoring", icon: Target, label: t("sidebar.leadscoring") },
-        { to: "/reports", icon: ClipboardList, label: t("sidebar.reports") },
-        { to: "/nps", icon: Star, label: t("sidebar.nps") },
-        { to: "/lab", icon: FlaskConical, label: t("sidebar.lab") },
-      ],
-    },
-    {
-      title: "Sistema",
-      items: [
-        { to: "/logs", icon: FileText, label: t("sidebar.logs") },
-        { to: "/webhook-events", icon: Webhook, label: t("sidebar.webhookEvents") },
-        { to: "/settings", icon: Settings, label: t("sidebar.settings") },
-      ],
-    },
-  ];
+  async function openTelegramModal() {
+    setTgModalOpen(true);
+    setTgNotice(null);
+    setTgLink(null);
+    setTgLoading(true);
+    try {
+      const { data } = await api.post("/api/telegram/agent-link");
+      setTgLink(data);
+    } catch (err: any) {
+      setTgNotice({
+        ok: false,
+        text: err.response?.data?.error || "El administrador todavía no conectó el bot de Telegram.",
+      });
+    } finally {
+      setTgLoading(false);
+    }
+  }
+
+  async function confirmTelegramAlerts() {
+    if (!tgLink?.code || tgConfirming) return;
+    setTgConfirming(true);
+    setTgNotice(null);
+    try {
+      const { data } = await api.post("/api/telegram/agent-confirm", { code: tgLink.code });
+      if (data?.ok) {
+        setTgStatus((curr) => ({
+          available: true,
+          botUsername: tgLink.botUsername || curr?.botUsername || "",
+          subscribed: true,
+          chatTitle: data.chatTitle || null,
+        }));
+        setTgNotice({
+          ok: true,
+          text: "¡Listo! Tus alertas en Telegram ya quedaron activas.",
+        });
+      } else {
+        setTgNotice({
+          ok: false,
+          text: data?.message || "Tocá primero Abrir Telegram, apretá INICIAR y después Confirmar.",
+        });
+      }
+    } catch (err: any) {
+      setTgNotice({
+        ok: false,
+        text: err.response?.data?.error || "No se pudo confirmar la suscripción en Telegram.",
+      });
+    } finally {
+      setTgConfirming(false);
+    }
+  }
+
+  const isAgent = user?.role === "AGENT";
+  const navGroups = isAgent
+    ? [
+        {
+          title: "Atencion",
+          items: [
+            { to: "/conversations", icon: MessageSquare, label: t("sidebar.conversations") },
+            { to: "/pipeline", icon: KanbanSquare, label: t("sidebar.pipeline") },
+          ],
+        },
+      ]
+    : [
+        {
+          title: "Atencion",
+          items: [
+            { to: "/", icon: LayoutDashboard, label: t("sidebar.dashboard") },
+            { to: "/conversations", icon: MessageSquare, label: t("sidebar.conversations") },
+            { to: "/pipeline", icon: KanbanSquare, label: t("sidebar.pipeline") },
+          ],
+        },
+        {
+          title: "Automatizacion",
+          items: [
+            { to: "/bots", icon: Bot, label: t("sidebar.bots") },
+            { to: "/promos", icon: Tag, label: "Promos" },
+            { to: "/followup", icon: Clock, label: t("sidebar.followup") },
+            { to: "/broadcasts", icon: Megaphone, label: t("sidebar.broadcasts") },
+            { to: "/templates", icon: Send, label: t("sidebar.templates") },
+          ],
+        },
+        {
+          title: "Metricas",
+          items: [
+            { to: "/analytics", icon: BarChart3, label: t("sidebar.analytics") },
+            { to: "/leadscoring", icon: Target, label: t("sidebar.leadscoring") },
+            { to: "/reports", icon: ClipboardList, label: t("sidebar.reports") },
+            { to: "/nps", icon: Star, label: t("sidebar.nps") },
+            { to: "/lab", icon: FlaskConical, label: t("sidebar.lab") },
+          ],
+        },
+        {
+          title: "Sistema",
+          items: [
+            { to: "/logs", icon: FileText, label: t("sidebar.logs") },
+            { to: "/webhook-events", icon: Webhook, label: t("sidebar.webhookEvents") },
+            { to: "/settings", icon: Settings, label: t("sidebar.settings") },
+          ],
+        },
+      ];
   const navItems = navGroups.flatMap((g) => g.items);
 
   const changeLanguage = (lng: string) => {
@@ -107,10 +185,12 @@ export default function AppLayout() {
           </div>
 
           {/* Primary CTA */}
-          <Link to="/promos" className="btn-primary w-full justify-center !py-2 !text-xs">
-            <Plus className="h-4 w-4" />
-            <span>Nueva promo</span>
-          </Link>
+          {!isAgent && (
+            <Link to="/promos" className="btn-primary w-full justify-center !py-2 !text-xs">
+              <Plus className="h-4 w-4" />
+              <span>Nueva promo</span>
+            </Link>
+          )}
         </div>
 
         {/* Vertical Navigation */}
@@ -217,6 +297,26 @@ export default function AppLayout() {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              onClick={openTelegramModal}
+              className={`h-9 px-2.5 rounded-xl border flex items-center gap-1.5 text-xs font-medium transition-colors relative ${
+                tgStatus?.subscribed
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  : "border-violet-500/40 bg-violet-500/10 text-violet-600 dark:text-violet-300"
+              }`}
+              title="Activar alertas en Telegram"
+              aria-label="Alertas Telegram"
+            >
+              <Bell className="h-4 w-4 flex-shrink-0" />
+              <span className="hidden xs:inline sm:inline">Alertas</span>
+              <span
+                className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                  tgStatus?.subscribed ? "bg-emerald-500" : "bg-amber-500 animate-pulse"
+                }`}
+              />
+            </button>
+
+            <button
+              type="button"
               onClick={openChat}
               className="w-9 h-9 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center justify-center text-ink-2 hover:bg-[var(--bg-hover)] relative"
               aria-label="Chat interno"
@@ -305,6 +405,20 @@ export default function AppLayout() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={openTelegramModal}
+              className={`h-9 px-3 rounded-xl border flex items-center gap-1.5 text-xs font-medium transition-colors ${
+                tgStatus?.subscribed
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                  : "border-violet-500/40 bg-violet-500/10 text-violet-600 dark:text-violet-300 hover:bg-violet-500/15"
+              }`}
+              title="Recibir alertas de pedidos y clientes por atender en Telegram"
+            >
+              <Bell className="h-3.5 w-3.5" />
+              <span>{tgStatus?.subscribed ? "Telegram activo" : "Activar alertas Telegram"}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={openChat}
               className="w-9 h-9 rounded-xl flex items-center justify-center text-ink-2 hover:bg-[var(--bg-hover)] hover:text-ink transition-colors relative"
               aria-label="Chat interno"
@@ -325,6 +439,101 @@ export default function AppLayout() {
       </main>
 
       <AgentChatPanel />
+
+      {tgModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => setTgModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-border bg-[var(--bg-surface)] shadow-xl p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-violet-500/15 text-violet-600 dark:text-violet-300 flex items-center justify-center flex-shrink-0">
+                  <Bell size={18} />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">Alertas en Telegram</h3>
+                  <p className="text-xs text-ink-3">
+                    Recibí un aviso al instante por cada pedido confirmado o cliente que necesite atención.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTgModalOpen(false)}
+                className="btn-icon !w-8 !h-8"
+                aria-label="Cerrar"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {tgStatus?.subscribed && (
+              <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                <Check size={14} className="flex-shrink-0" />
+                <span>
+                  Ya estás recibiendo alertas en Telegram
+                  {tgStatus.chatTitle ? ` (${tgStatus.chatTitle})` : ""}. Podés vincular otro celular abajo si cambiás de teléfono.
+                </span>
+              </div>
+            )}
+
+            {tgLoading ? (
+              <div className="flex items-center justify-center py-6 text-xs text-ink-3 gap-2">
+                <Loader2 size={16} className="animate-spin" />
+                Generando tu enlace personal de Telegram...
+              </div>
+            ) : tgLink ? (
+              <div className="space-y-3">
+                <div className="rounded-xl border border-border bg-[var(--bg-muted)] p-3 space-y-2">
+                  <p className="text-xs font-medium text-ink">Paso 1 — Abrí el bot e iniciá el chat</p>
+                  <p className="text-[11.5px] text-ink-3">
+                    Se va a abrir Telegram con <span className="font-mono text-ink">@{tgLink.botUsername}</span>. Apretá el botón <b>INICIAR</b> (Start) abajo y volvé acá.
+                  </p>
+                  <a
+                    href={tgLink.deepLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-primary w-full justify-center !py-2.5 text-xs rounded-xl inline-flex items-center gap-2"
+                  >
+                    <ExternalLink size={14} />
+                    Abrir Telegram (@{tgLink.botUsername})
+                  </a>
+                </div>
+
+                <div className="rounded-xl border border-border bg-[var(--bg-muted)] p-3 space-y-2">
+                  <p className="text-xs font-medium text-ink">Paso 2 — Confirmá acá para activar tu celular</p>
+                  <button
+                    type="button"
+                    onClick={confirmTelegramAlerts}
+                    disabled={tgConfirming}
+                    className="w-full justify-center !py-2.5 text-xs font-medium rounded-xl border border-emerald-500/40 bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center gap-2 transition-colors"
+                  >
+                    {tgConfirming ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                    {tgConfirming ? "Verificando en Telegram..." : "Ya inicié, activar mis alertas"}
+                  </button>
+                </div>
+              </div>
+            ) : null}
+
+            {tgNotice && (
+              <div
+                role="alert"
+                className={`rounded-xl px-3 py-2 text-xs ${
+                  tgNotice.ok
+                    ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                    : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                }`}
+              >
+                {tgNotice.text}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

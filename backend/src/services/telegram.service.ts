@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import prisma from "../lib/prisma";
 import { encrypt, decrypt } from "./crypto.service";
 
@@ -606,4 +607,204 @@ export async function notifyTelegramWeeklyLearning(
   } catch (err) {
     return { ok: false, sent: 0, errors: [(err as Error).message] };
   }
+}
+
+/* ── Auto-vinculacion por vendedora (1 toque desde la PWA) ── */
+
+const AGENT_CHATS_PREFIX = "telegram_agent_chats_";
+const AGENT_LINK_TTL_MS = 15 * 60 * 1000;
+const pendingAgentLinks = new Map<
+  string,
+  { orgId: string; userId: string; userName: string; expiresAt: number }
+>();
+
+function agentChatsKey(orgId: string) {
+  return `${AGENT_CHATS_PREFIX}${orgId || "default"}`;
+}
+
+async function readAgentChatsMap(
+  orgId: string,
+): Promise<Record<string, { chatId: string; title: string; linkedAt: string }>> {
+  const row = await prisma.setting.findUnique({ where: { key: agentChatsKey(orgId) } });
+  if (!row?.value) return {};
+  try {
+    const parsed = JSON.parse(row.value);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function writeAgentChatMapping(
+  orgId: string,
+  userId: string,
+  entry: { chatId: string; title: string },
+) {
+  const current = await readAgentChatsMap(orgId);
+  current[userId] = { chatId: entry.chatId, title: entry.title, linkedAt: new Date().toISOString() };
+  await prisma.setting.upsert({
+    where: { key: agentChatsKey(orgId) },
+    create: { key: agentChatsKey(orgId), value: JSON.stringify(current) },
+    update: { value: JSON.stringify(current) },
+  });
+}
+
+function pruneExpiredAgentLinks() {
+  const now = Date.now();
+  for (const [k, v] of pendingAgentLinks.entries()) {
+    if (v.expiresAt <= now) pendingAgentLinks.delete(k);
+  }
+}
+
+/** Busca en getUpdates de Telegram el mensaje `/start <code>` correspondiente al enlace de la vendedora. */
+export function findStartCodeChatInUpdates(
+  updates: any[],
+  code: string,
+): { chatId: string; title: string; username?: string } | null {
+  const cleanCode = String(code || "").trim();
+  if (!cleanCode || !Array.isArray(updates)) return null;
+
+  for (let i = updates.length - 1; i >= 0; i -= 1) {
+    const upd = updates[i];
+    const msg = upd?.message || upd?.edited_message;
+    const text = typeof msg?.text === "string" ? msg.text.trim() : "";
+    const chat = msg?.chat;
+    if (!chat?.id || !text) continue;
+
+    const match = text.match(/^\/start(?:@\w+)?\s+([^\s]+)$/i);
+    if (!match || match[1] !== cleanCode) continue;
+
+    const chatId = String(chat.id);
+    const title =
+      chat.title ||
+      [chat.first_name, chat.last_name].filter(Boolean).join(" ").trim() ||
+      (chat.username ? `@${chat.username}` : `Chat ${chatId}`);
+    return {
+      chatId,
+      title: String(title),
+      username: chat.username ? String(chat.username) : undefined,
+    };
+  }
+  return null;
+}
+
+async function resolveBotUsername(cfg: TelegramResolvedConfig): Promise<string> {
+  if (cfg.botUsername) return cfg.botUsername;
+  if (!cfg.botToken) return "";
+  try {
+    const info = await getTelegramBotInfo(cfg.botToken);
+    return info.username || "";
+  } catch {
+    return "";
+  }
+}
+
+export async function getAgentTelegramStatus(orgId: string, userId: string) {
+  const [cfg, map] = await Promise.all([
+    getRawTelegramConfig(orgId),
+    readAgentChatsMap(orgId),
+  ]);
+  const botUsername = await resolveBotUsername(cfg);
+  const linked = map[userId];
+  const subscribed = Boolean(linked?.chatId && cfg.chatIds.includes(linked.chatId));
+
+  return {
+    available: Boolean(cfg.botToken && botUsername),
+    botUsername,
+    subscribed,
+    chatTitle: subscribed ? linked.title : null,
+  };
+}
+
+export async function createAgentTelegramLink(
+  orgId: string,
+  userId: string,
+  userName?: string | null,
+) {
+  pruneExpiredAgentLinks();
+  const cfg = await getRawTelegramConfig(orgId);
+  if (!cfg.botToken) {
+    throw new Error("El administrador todavía no configuró el bot de Telegram.");
+  }
+  const botUsername = await resolveBotUsername(cfg);
+  if (!botUsername) {
+    throw new Error("No se pudo obtener el usuario del bot de Telegram.");
+  }
+
+  const code = `seiva_${crypto.randomBytes(5).toString("hex")}`;
+  pendingAgentLinks.set(code, {
+    orgId,
+    userId,
+    userName: (userName || "").trim() || "Vendedora",
+    expiresAt: Date.now() + AGENT_LINK_TTL_MS,
+  });
+
+  return {
+    botUsername,
+    code,
+    deepLink: `https://t.me/${botUsername}?start=${code}`,
+  };
+}
+
+export async function confirmAgentTelegramLink(
+  orgId: string,
+  userId: string,
+  code: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: boolean; subscribed: boolean; chatTitle?: string; message?: string }> {
+  const cleanCode = String(code || "").trim();
+  const entry = cleanCode ? pendingAgentLinks.get(cleanCode) : undefined;
+  if (!entry || entry.expiresAt <= Date.now() || entry.orgId !== orgId || entry.userId !== userId) {
+    if (cleanCode) pendingAgentLinks.delete(cleanCode);
+    return {
+      ok: false,
+      subscribed: false,
+      message: "El enlace venció. Generá uno nuevo y volvé a tocar Abrir Telegram.",
+    };
+  }
+
+  const cfg = await getRawTelegramConfig(orgId);
+  if (!cfg.botToken) {
+    return { ok: false, subscribed: false, message: "Falta el token del bot de Telegram." };
+  }
+
+  const res = await fetchImpl(`https://api.telegram.org/bot${cfg.botToken.trim()}/getUpdates?limit=50`);
+  const data = (await res.json().catch(() => null)) as any;
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.description || "No se pudieron consultar los mensajes de Telegram.");
+  }
+
+  const match = findStartCodeChatInUpdates(data.result || [], cleanCode);
+  if (!match) {
+    return {
+      ok: false,
+      subscribed: false,
+      message: "Todavía no vimos tu mensaje en Telegram. Tocá Abrir Telegram, apretá INICIAR y después tocá Confirmar.",
+    };
+  }
+
+  await saveTelegramConfig(orgId, {
+    chatIds: [...cfg.chatIds, match.chatId],
+    enabled: true,
+    notifyEscalations: true,
+    notifyOrders: true,
+  });
+  await writeAgentChatMapping(orgId, userId, { chatId: match.chatId, title: match.title });
+  pendingAgentLinks.delete(cleanCode);
+
+  const appUrl = resolveAppUrl();
+  const convUrl = `${appUrl}/conversations`;
+  const buttons = isPublicHttpUrl(convUrl)
+    ? [[{ text: "💬 Abrir Conversaciones en CRM", url: convUrl }]]
+    : undefined;
+  await sendTelegramHtml(
+    cfg.botToken,
+    match.chatId,
+    `✅ <b>Alertas activadas para ${escapeTelegramHtml(entry.userName)}</b>\n` +
+      "A partir de ahora vas a recibir acá cada pedido confirmado y cada cliente que necesite atención humana.",
+    buttons,
+    fetchImpl,
+  ).catch(() => {});
+
+  return { ok: true, subscribed: true, chatTitle: match.title };
 }

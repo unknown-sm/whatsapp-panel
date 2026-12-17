@@ -6,6 +6,7 @@ import {
   buildTelegramOrderMessage,
   detectTelegramChats,
   escapeTelegramHtml,
+  findStartCodeChatInUpdates,
   maskTelegramToken,
   parseChatIds,
   sendTelegramHtml,
@@ -148,5 +149,27 @@ describe("telegram.service", () => {
     assert.equal(batcher.hasPending("c1"), false);
     batcher.push("c1", "hola");
     assert.equal(batcher.hasPending("c1"), true);
+  });
+
+  it("findStartCodeChatInUpdates identifica el chat exacto de la vendedora con /start codigo", () => {
+    const updates = [
+      { message: { text: "/start", chat: { id: 1001, first_name: "Otro" } } },
+      { message: { text: "/start seiva_otro", chat: { id: 1002, first_name: "Camila" } } },
+      {
+        message: {
+          text: "/start seiva_abc123",
+          chat: { id: 2005, first_name: "Sofía", last_name: "Gómez", username: "sofi_seiva" },
+        },
+      },
+    ];
+
+    const match = findStartCodeChatInUpdates(updates, "seiva_abc123");
+    assert.deepEqual(match, {
+      chatId: "2005",
+      title: "Sofía Gómez",
+      username: "sofi_seiva",
+    });
+
+    assert.equal(findStartCodeChatInUpdates(updates, "seiva_inexistente"), null);
   });
 });

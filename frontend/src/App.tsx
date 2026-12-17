@@ -28,6 +28,14 @@ function PrivateRoute({ children }: { children: React.ReactNode }) {
   return isAuthenticated ? <>{children}</> : <Navigate to="/login" replace />;
 }
 
+function HomeRoute() {
+  const user = useAuthStore((s) => s.user);
+  if (user?.role === "AGENT") {
+    return <Navigate to="/conversations" replace />;
+  }
+  return <Dashboard />;
+}
+
 function App() {
   const fetchMe = useAuthStore((s) => s.fetchMe);
   const isLoading = useAuthStore((s) => s.isLoading);
@@ -45,7 +53,7 @@ function App() {
     <Routes>
       <Route path="/login" element={<Login />} />
       <Route path="/" element={<PrivateRoute><AppLayout /></PrivateRoute>}>
-        <Route index element={<Dashboard />} />
+        <Route index element={<HomeRoute />} />
         <Route path="bots" element={<BotGrid />} />
         <Route path="bots/:id" element={<BotEditor />} />
         <Route path="promos" element={<Promos />} />

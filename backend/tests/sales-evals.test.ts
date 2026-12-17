@@ -138,3 +138,15 @@ test("Detecta zona y poda reglas irrelevantes", () => {
   assert.ok(interior.includes("## Siguiente"));
   assert.equal(pruneSystemPromptForZone(prompt, "unknown"), prompt);
 });
+
+test("Promo con delivery gratis: 1 filtro en Luque queda en 120k sin delivery", () => {
+  const q = quoteOrder(catalog, [{ producto: "Filtro Purificador de Agua", cantidad: 1 }], "Luque", undefined, { promoFreeDelivery: true });
+  assert.equal(q.deliveryType, "free_daily");
+  assert.equal(q.totalGs, 120000);
+  assert.match(q.instruccionParaElBot, /GRATIS/);
+});
+
+test("Delivery pago: instruye a no repreguntar cantidad", () => {
+  const q = quoteOrder(catalog, [{ producto: "Filtro Purificador de Agua", cantidad: 1 }], "Luque");
+  assert.match(q.instruccionParaElBot, /NO la vuelvas a preguntar/);
+});

@@ -634,6 +634,7 @@ const TOOL_GUIDE = `
 - Antes de dar CUALQUIER precio o confirmar stock, llamá a buscar_productos.
 - Para totales, descuentos (UniErvas, promos por cantidad) y delivery llamá a cotizar_pedido y copiá sus números EXACTOS: nunca calcules a mano ni cobres delivery si cotizar_pedido dice 0 Gs.
 - Seguí las 'instruccionParaElBot' y 'avisos' que devuelven las herramientas.
+- Si el cliente YA dijo la cantidad, NO se la vuelvas a preguntar ni cierres con "¿1 o 2 unidades?": el resumen termina SOLO con "¿Me confirmás el pedido?".
 - Para derivar, enviar pruebas de encomienda o registrar el pedido usá las herramientas correspondientes (o los marcadores [[...]] si no podés).
 - Después de usar herramientas, respondé al cliente en un mensaje breve y ordenado, sin mencionar las herramientas.`;
 
@@ -649,9 +650,10 @@ export async function tryToolCompletion(
   chatMessages: { role: string; content: string }[],
   maxTokens: number,
   zones?: DeliveryZonesConfig,
+  promoFreeDelivery = false,
 ): Promise<string | null> {
   if (process.env.AI_SALES_TOOLS === "off") return null;
-  const ctx = await buildSalesToolContext(zones);
+  const ctx = await buildSalesToolContext(zones, promoFreeDelivery);
   if (!ctx) return null;
 
   let client: OpenAI;
@@ -921,6 +923,7 @@ export async function generateResponse(
       messages.map((m) => (m.role === "user" ? { ...m, content: sanitizeUserPromptContent(m.content) } : m)),
       maxTokens,
       options.deliveryZones,
+      /delivery\s+gratis/i.test(options.promoPrompt || ""),
     );
     if (toolReply !== null) return toolReply;
   }

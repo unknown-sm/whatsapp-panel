@@ -116,6 +116,7 @@ export function quoteOrder(
   items: QuoteItemInput[],
   city?: string,
   zones: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
+  opts?: { promoFreeDelivery?: boolean },
 ): QuoteResult {
   const avisos: string[] = [];
   const resolved: { p: StoreProduct; qty: number }[] = [];
@@ -189,7 +190,7 @@ export function quoteOrder(
   const ahorro = lineas.reduce((a, l) => a + (l.precioListaGs - l.precioUnitarioAplicadoGs) * l.cantidad, 0);
   const anyFreeFlag = resolved.some((r) => r.p.delivery_gratis);
   const zone = classifyCity(city, zones);
-  const qualifies = subtotal >= FREE_DELIVERY_MIN_GS || anyFreeFlag;
+  const qualifies = subtotal >= FREE_DELIVERY_MIN_GS || anyFreeFlag || Boolean(opts?.promoFreeDelivery);
 
   let deliveryType: DeliveryType;
   let deliveryGs = 0;
@@ -214,7 +215,7 @@ export function quoteOrder(
         deliveryGs = PAID_DELIVERY_GS;
         falta = FREE_DELIVERY_MIN_GS - subtotal;
         entrega = "Delivery 15.000 Gs. con la próxima salida disponible";
-        instr = `Delivery 15.000 Gs.; faltan ${fmt(falta)} para delivery gratis (podés sugerirlo una vez).`;
+        instr = `Delivery 15.000 Gs. Si el cliente YA dijo la cantidad, NO la vuelvas a preguntar ni le ofrezcas otra cantidad: avanzá con el resumen. Solo si aún no definió cantidad podés mencionar que faltan ${fmt(falta)} para delivery gratis.`;
       }
       break;
     case "grouped":
@@ -368,6 +369,7 @@ export interface SalesToolContext {
   baseUrl: string;
   zones: DeliveryZonesConfig;
   markers: string[];
+  promoFreeDelivery?: boolean;
 }
 
 export function executeSalesTool(name: string, rawArgs: any, ctx: SalesToolContext): unknown {
@@ -376,7 +378,7 @@ export function executeSalesTool(name: string, rawArgs: any, ctx: SalesToolConte
     case "buscar_productos":
       return searchProductsTool(ctx.products, String(args.consulta || ""), ctx.baseUrl);
     case "cotizar_pedido":
-      return quoteOrder(ctx.products, Array.isArray(args.items) ? args.items : [], args.ciudad, ctx.zones);
+      return quoteOrder(ctx.products, Array.isArray(args.items) ? args.items : [], args.ciudad, ctx.zones, { promoFreeDelivery: ctx.promoFreeDelivery });
     case "derivar_vendedora":
       if (!ctx.markers.includes("[[DERIVAR_HUMANO]]")) ctx.markers.push("[[DERIVAR_HUMANO]]");
       return { ok: true, nota: "Derivación registrada. Despedite brevemente indicando que una vendedora lo atiende (respetando el horario)." };
@@ -396,13 +398,14 @@ export function executeSalesTool(name: string, rawArgs: any, ctx: SalesToolConte
 
 export async function buildSalesToolContext(
   zones: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
+  promoFreeDelivery = false,
 ): Promise<SalesToolContext | null> {
   const base = process.env.STORE_API_URL?.trim();
   if (!base) return null;
   try {
     const products = await fetchStoreProducts(base);
     if (!products.length) return null;
-    return { products, baseUrl: base.replace(/\/+$/, ""), zones, markers: [] };
+    return { products, baseUrl: base.replace(/\/+$/, ""), zones, markers: [], promoFreeDelivery };
   } catch {
     return null;
   }

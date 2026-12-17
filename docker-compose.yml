@@ -64,6 +64,9 @@ services:
       # Alertas instantaneas por Telegram
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      # Bot dedicado exclusivamente para pedidos confirmados y planilla diaria (prioridad)
+      TELEGRAM_ORDERS_BOT_TOKEN: ${TELEGRAM_ORDERS_BOT_TOKEN:-}
+      TELEGRAM_ORDERS_CHAT_ID: ${TELEGRAM_ORDERS_CHAT_ID:-}
     depends_on:
       whatsapp-db:
         condition: service_healthy

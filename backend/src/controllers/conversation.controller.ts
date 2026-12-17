@@ -9,6 +9,7 @@ import * as convService from "../services/conversation.service";
 import * as templateService from "../services/template.service";
 import { addScoreByCondition } from "../services/leadscore.service";
 import { resolveEngine } from "../services/whatsapp-engine";
+import { clearConversationTelegramAlerts } from "../services/telegram.service";
 import prisma from "../lib/prisma";
 import { getIo } from "../lib/socket";
 import { z } from "zod";
@@ -154,10 +155,7 @@ export async function sendTemplate(req: Request, res: Response) {
     });
 
     const updatedAt = new Date();
-    const prevVars =
-      conversation.contextVars && typeof conversation.contextVars === "object"
-        ? (conversation.contextVars as Record<string, any>)
-        : {};
+    const prevVars = clearConversationTelegramAlerts(conversation.contextVars);
     await prisma.conversation.update({
       where: { id: conversation.id },
       data: {
@@ -449,10 +447,7 @@ export async function sendMedia(req: Request, res: Response) {
       },
     });
 
-    const prevMediaVars =
-      conversation.contextVars && typeof conversation.contextVars === "object"
-        ? (conversation.contextVars as Record<string, any>)
-        : {};
+    const prevMediaVars = clearConversationTelegramAlerts(conversation.contextVars);
     await prisma.conversation.update({
       where: { id: conversation.id },
       // Media enviada por un humano: también frena el bot

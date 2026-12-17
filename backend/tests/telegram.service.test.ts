@@ -4,6 +4,7 @@ import {
   buildTelegramBotFailureMessage,
   buildTelegramEscalationMessage,
   buildTelegramOrderMessage,
+  clearConversationTelegramAlerts,
   detectTelegramChats,
   escapeTelegramHtml,
   findRecentPrivateStartInUpdates,
@@ -11,7 +12,9 @@ import {
   maskTelegramToken,
   parseChatIds,
   parseTelegramIncomingCommand,
+  resolveOrdersDeliveryTarget,
   sendTelegramHtml,
+  shouldSendConversationTelegramAlert,
 } from "../src/services/telegram.service";
 import { buildOpenRouterChatPayload, isOpenRouterReasoningModel } from "../src/services/ai.service";
 import { MessageBatcher } from "../src/services/message-batcher.service";
@@ -214,5 +217,125 @@ describe("telegram.service", () => {
     assert.deepEqual(parseTelegramIncomingCommand("/ayuda"), { kind: "start_or_status" });
     assert.deepEqual(parseTelegramIncomingCommand("hola"), { kind: "other_private" });
     assert.deepEqual(parseTelegramIncomingCommand("   "), { kind: "none" });
+  });
+
+  it("aplica anti-spam persistente por conversacion para escalaciones, SLA, fallos y pedidos duplicados", () => {
+    const base = new Date("2026-12-17T15:00:00Z");
+    const minsAgo = (m: number) => new Date(base.getTime() - m * 60 * 1000).toISOString();
+
+    // Escalacion: permite la primera, bloquea dentro de cooldown 60 min, permite tras 61 min
+    assert.equal(shouldSendConversationTelegramAlert({ kind: "escalation", state: {}, now: base }), true);
+    assert.equal(
+      shouldSendConversationTelegramAlert({
+        kind: "escalation",
+        state: { lastEscalationAt: minsAgo(20) },
+        now: base,
+        cooldownMinutes: 60,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldSendConversationTelegramAlert({
+        kind: "escalation",
+        state: { lastEscalationAt: minsAgo(61) },
+        now: base,
+        cooldownMinutes: 60,
+      }),
+      true,
+    );
+
+    // SLA: maximo 1 recordatorio por incidente tras 30+ min de la escalacion
+    assert.equal(
+      shouldSendConversationTelegramAlert({
+        kind: "sla",
+        state: { lastEscalationAt: minsAgo(15) },
+        now: base,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldSendConversationTelegramAlert({
+        kind: "sla",
+        state: { lastEscalationAt: minsAgo(35) },
+        now: base,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldSendConversationTelegramAlert({
+        kind: "sla",
+        state: { lastEscalationAt: minsAgo(200), lastSlaAt: minsAgo(160) },
+        now: base,
+      }),
+      false,
+    );
+
+    // Pedidos: deduplica mismo pedido en <30 min pero deja pasar otro distinto
+    assert.equal(
+      shouldSendConversationTelegramAlert({
+        kind: "order",
+        state: { lastOrderKey: "2x berberina|150000|concepcion", lastOrderAt: minsAgo(5) },
+        orderKey: "2x berberina|150000|concepcion",
+        now: base,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldSendConversationTelegramAlert({
+        kind: "order",
+        state: { lastOrderKey: "2x berberina|150000|concepcion", lastOrderAt: minsAgo(5) },
+        orderKey: "2x filtro purificador|200000|luque",
+        now: base,
+      }),
+      true,
+    );
+
+    // Limpiar alertas al responder una vendedora conserva historial reciente de pedido
+    const cleaned = clearConversationTelegramAlerts({
+      lastOrderKey: "2x berberina|150000|concepcion",
+      tgAlerts: {
+        lastEscalationAt: minsAgo(10),
+        lastSlaAt: minsAgo(5),
+        lastBotFailureAt: minsAgo(8),
+        lastOrderKey: "2x berberina|150000|concepcion",
+        lastOrderAt: minsAgo(5),
+      },
+    });
+    assert.deepEqual(cleaned.tgAlerts, {
+      lastOrderKey: "2x berberina|150000|concepcion",
+      lastOrderAt: minsAgo(5),
+    });
+  });
+
+  it("enruta pedidos confirmados y planilla al Bot de Pedidos dedicado cuando esta configurado", () => {
+    assert.deepEqual(
+      resolveOrdersDeliveryTarget({
+        botToken: "alerts-tok",
+        chatIds: ["111"],
+        ordersBotToken: "orders-tok",
+        ordersChatIds: ["222"],
+      }),
+      { botToken: "orders-tok", chatIds: ["222"], dedicatedOrdersBot: true },
+    );
+
+    assert.deepEqual(
+      resolveOrdersDeliveryTarget({
+        botToken: "alerts-tok",
+        chatIds: ["111"],
+        ordersBotToken: "orders-tok",
+        ordersChatIds: [],
+      }),
+      { botToken: "orders-tok", chatIds: ["111"], dedicatedOrdersBot: true },
+    );
+
+    assert.deepEqual(
+      resolveOrdersDeliveryTarget({
+        botToken: "alerts-tok",
+        chatIds: ["111"],
+        ordersBotToken: "",
+        ordersChatIds: [],
+      }),
+      { botToken: "alerts-tok", chatIds: ["111"], dedicatedOrdersBot: false },
+    );
   });
 });

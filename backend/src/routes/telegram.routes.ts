@@ -80,15 +80,18 @@ router.put("/config", async (req: AuthRequest, res: Response) => {
 router.post("/detect-chats", async (req: AuthRequest, res: Response) => {
   try {
     const orgId = getOrgId(req);
+    const channel = req.body?.channel === "orders" ? "orders" : "alerts";
     const bodyToken = typeof req.body?.botToken === "string" ? req.body.botToken.trim() : "";
     const cfg = await getRawTelegramConfig(orgId);
-    const token = bodyToken || cfg.botToken;
+    const token = bodyToken || (channel === "orders" ? cfg.ordersBotToken : cfg.botToken);
     if (!token) {
-      return res.status(400).json({ error: "No hay token de Telegram configurado" });
+      return res.status(400).json({
+        error: channel === "orders" ? "No hay token del Bot de Pedidos configurado" : "No hay token de Telegram configurado",
+      });
     }
     const [bot, chats] = await Promise.all([
       getTelegramBotInfo(token),
-      detectTelegramChatsWithHistory(orgId, bodyToken || undefined),
+      detectTelegramChatsWithHistory(orgId, bodyToken || undefined, fetch, channel),
     ]);
     res.json({ bot, chats });
   } catch (err: any) {
@@ -98,7 +101,8 @@ router.post("/detect-chats", async (req: AuthRequest, res: Response) => {
 
 router.post("/test", async (req: AuthRequest, res: Response) => {
   try {
-    const result = await sendTelegramTest(getOrgId(req), req.body);
+    const channel = req.body?.channel === "orders" ? "orders" : "alerts";
+    const result = await sendTelegramTest(getOrgId(req), { ...req.body, channel });
     if (!result.ok) {
       return res.status(400).json({ error: result.errors[0] || "No se pudo enviar la prueba", ...result });
     }

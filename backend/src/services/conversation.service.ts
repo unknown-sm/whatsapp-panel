@@ -1,5 +1,6 @@
 import prisma from "../lib/prisma";
 import { z } from "zod";
+import { clearConversationTelegramAlerts } from "./telegram.service";
 
 type WindowRecord = {
   windowExpiresAt: Date;
@@ -133,8 +134,7 @@ export async function sendMessage(conversationId: string, content: string, direc
     data: { conversationId, direction, type: "text", content },
   });
 
-  const prevVars =
-    conv.contextVars && typeof conv.contextVars === "object" ? (conv.contextVars as Record<string, any>) : {};
+  const cleanVars = clearConversationTelegramAlerts(conv.contextVars);
 
   await prisma.conversation.update({
     where: { id: conversationId },
@@ -145,7 +145,7 @@ export async function sendMessage(conversationId: string, content: string, direc
       ...(direction === "outbound"
         ? {
             humanTakeover: true,
-            contextVars: { ...prevVars, humanTakeoverAt: new Date().toISOString() },
+            contextVars: { ...cleanVars, humanTakeoverAt: new Date().toISOString() },
             ...(agentId && !conv.assignedAgentId ? { assignedAgentId: agentId } : {}),
           }
         : {}),
@@ -242,7 +242,7 @@ export async function updateStatus(conversationId: string, status: string) {
   const releasingTakeover = status === "active" || status === "closed";
   let nextVars: Record<string, any> | undefined;
   if (releasingTakeover && existing?.contextVars && typeof existing.contextVars === "object") {
-    const { humanTakeoverAt: _drop, ...rest } = existing.contextVars as Record<string, any>;
+    const { humanTakeoverAt: _drop, ...rest } = clearConversationTelegramAlerts(existing.contextVars);
     nextVars = rest;
   }
 

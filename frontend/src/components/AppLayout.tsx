@@ -31,6 +31,9 @@ export default function AppLayout() {
     botUsername: string;
     subscribed: boolean;
     chatTitle: string | null;
+    ordersAvailable?: boolean;
+    ordersBotUsername?: string | null;
+    ordersSubscribed?: boolean;
   } | null>(null);
   const [tgModalOpen, setTgModalOpen] = useState(false);
   const [tgLink, setTgLink] = useState<{
@@ -38,6 +41,9 @@ export default function AppLayout() {
     tgAppLink?: string;
     code: string;
     botUsername: string;
+    ordersBotUsername?: string;
+    ordersDeepLink?: string;
+    ordersTgAppLink?: string;
   } | null>(null);
   const [tgLoading, setTgLoading] = useState(false);
   const [tgConfirming, setTgConfirming] = useState(false);
@@ -590,6 +596,17 @@ export default function AppLayout() {
                   <p className="text-[11.5px] text-ink-3">
                     Se va a abrir directo el chat de <span className="font-mono text-ink">@{tgLink.botUsername}</span>. Apretá <b>INICIAR</b> y el bot te responderá confirmando tus alertas automáticamente en segundos.
                   </p>
+                  {tgLink.ordersBotUsername && tgLink.ordersDeepLink && (
+                    <a
+                      href={isMobileDevice ? (tgLink.ordersTgAppLink || tgLink.ordersDeepLink) : tgLink.ordersDeepLink}
+                      target={isMobileDevice ? undefined : "_blank"}
+                      rel={isMobileDevice ? undefined : "noopener noreferrer"}
+                      className="w-full justify-center !py-2.5 text-xs font-semibold rounded-xl border border-emerald-500/40 bg-emerald-600 text-white hover:bg-emerald-700 inline-flex items-center gap-2 transition-colors"
+                    >
+                      <ExternalLink size={14} />
+                      Abrir Bot de Pedidos (@{tgLink.ordersBotUsername})
+                    </a>
+                  )}
                   <a
                     href={isMobileDevice ? (tgLink.tgAppLink || tgLink.deepLink) : tgLink.deepLink}
                     target={isMobileDevice ? undefined : "_blank"}
@@ -597,7 +614,7 @@ export default function AppLayout() {
                     className="btn-primary w-full justify-center !py-2.5 text-xs rounded-xl inline-flex items-center gap-2"
                   >
                     <ExternalLink size={14} />
-                    Abrir Telegram (@{tgLink.botUsername})
+                    Abrir Bot de Atención (@{tgLink.botUsername})
                   </a>
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                     <a

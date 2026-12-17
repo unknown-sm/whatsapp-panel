@@ -22,7 +22,14 @@ import { MessageBatcher } from "./message-batcher.service";
 import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
 import { getParaguayClockNow } from "./dispatch.service";
 import { autoAssignAgent } from "./routing.service";
-import { notifyTelegramBotFailure, notifyTelegramEscalation, notifyTelegramHumanSla, notifyTelegramOrder, resolveAppUrl } from "./telegram.service";
+import {
+  clearConversationTelegramAlerts,
+  notifyTelegramBotFailure,
+  notifyTelegramEscalation,
+  notifyTelegramHumanSla,
+  notifyTelegramOrder,
+  resolveAppUrl,
+} from "./telegram.service";
 
 async function ensureContactTag(contactId: string, name: string, color: string) {
   const tag = await prisma.tag.upsert({
@@ -426,7 +433,7 @@ export async function processIncomingMessage(data: any, organizationId?: string)
           promoResumeHours: handoffPolicy.promoResumeHours,
         });
         if (decision.resume) {
-          const { humanTakeoverAt: _drop, ...restVars } = existingVars;
+          const { humanTakeoverAt: _drop, ...restVars } = clearConversationTelegramAlerts(existingVars);
           conversation = await prisma.conversation.update({
             where: { id: conversation.id },
             data: { status: "active", humanTakeover: false, contextVars: restVars },
@@ -1161,6 +1168,7 @@ export async function recoverUnansweredConversations(options?: {
   for (const conv of candidates) {
     const lastMsg = conv.messages[0];
     if (!lastMsg || lastMsg.direction !== "inbound") continue;
+    if ((lastMsg.content || "").trim().startsWith("/")) continue;
 
     const ageMs = nowMs - lastMsg.timestamp.getTime();
     if (ageMs < minAgeMs || ageMs > maxAgeMs) continue;
@@ -1230,21 +1238,20 @@ export async function recoverUnansweredConversations(options?: {
   return { checked, retried, alerted };
 }
 
-const humanSlaAlertedMsgs = new Map<string, number>();
+const humanSlaAlertedConvs = new Map<string, number>();
 
 export async function checkHumanSlaAlerts(
   now = new Date(),
-  thresholdMinutes = 15,
+  thresholdMinutes = 30,
 ): Promise<{ checked: number; alerted: number }> {
   const clock = getParaguayClockNow(now);
-  // Solo alertar demora humana en horario operativo de vendedoras (08:00–20:00 Paraguay, lun-sab)
-  if (clock.weekdayIndex === 0 || clock.hour < 8 || clock.hour >= 20) {
+  if (clock.weekdayIndex === 0) {
     return { checked: 0, alerted: 0 };
   }
 
   const nowMs = now.getTime();
-  for (const [msgId, ts] of humanSlaAlertedMsgs.entries()) {
-    if (nowMs - ts > 6 * 60 * 60 * 1000) humanSlaAlertedMsgs.delete(msgId);
+  for (const [convId, ts] of humanSlaAlertedConvs.entries()) {
+    if (nowMs - ts > 6 * 60 * 60 * 1000) humanSlaAlertedConvs.delete(convId);
   }
 
   const cutoffMax = new Date(nowMs - thresholdMinutes * 60 * 1000);
@@ -1272,14 +1279,21 @@ export async function checkHumanSlaAlerts(
     const lastMsg = conv.messages[0];
     if (!lastMsg || lastMsg.direction !== "inbound") continue;
     if (lastMsg.timestamp < cutoffMin || lastMsg.timestamp > cutoffMax) continue;
+
+    const orgId = conv.orgId || conv.contact.orgId || "";
+    const policy = await getHandoffPolicyConfig(orgId).catch(() => null);
+    const openHour = policy?.humanOpenHour ?? 8;
+    const closeHour = policy?.humanCloseHour ?? 19;
+    if (clock.hour < openHour || clock.hour >= closeHour) continue;
+
     checked += 1;
 
-    if (humanSlaAlertedMsgs.has(lastMsg.id)) continue;
-    humanSlaAlertedMsgs.set(lastMsg.id, nowMs);
+    if (humanSlaAlertedConvs.has(conv.id)) continue;
+    humanSlaAlertedConvs.set(conv.id, nowMs);
     alerted += 1;
 
     const waitingMinutes = Math.max(thresholdMinutes, Math.round((nowMs - lastMsg.timestamp.getTime()) / 60000));
-    await notifyTelegramHumanSla(conv.orgId || conv.contact.orgId || "", {
+    await notifyTelegramHumanSla(orgId, {
       contactName: conv.contact.name,
       contactPhone: conv.contact.phone,
       lastUserMessage: lastMsg.content,

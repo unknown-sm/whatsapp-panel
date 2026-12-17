@@ -2633,22 +2633,46 @@ function WebhookSettings() {
 function TelegramSettings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [detecting, setDetecting] = useState(false);
-  const [testing, setTesting] = useState(false);
+  const [detectingAlerts, setDetectingAlerts] = useState(false);
+  const [detectingOrders, setDetectingOrders] = useState(false);
+  const [testingAlerts, setTestingAlerts] = useState(false);
+  const [testingOrders, setTestingOrders] = useState(false);
   const [botToken, setBotToken] = useState("");
+  const [ordersBotToken, setOrdersBotToken] = useState("");
   const [showToken, setShowToken] = useState(false);
+  const [showOrdersToken, setShowOrdersToken] = useState(false);
   const [chatIdsText, setChatIdsText] = useState("");
+  const [ordersChatIdsText, setOrdersChatIdsText] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [notifyEscalations, setNotifyEscalations] = useState(true);
   const [notifyOrders, setNotifyOrders] = useState(true);
+  const [notifySla, setNotifySla] = useState(true);
+  const [alertCooldownMinutes, setAlertCooldownMinutes] = useState(60);
   const [meta, setMeta] = useState<{
     configured: boolean;
     hasToken: boolean;
     envTokenConfigured: boolean;
     tokenMasked: string;
     botUsername: string;
-  }>({ configured: false, hasToken: false, envTokenConfigured: false, tokenMasked: "", botUsername: "" });
-  const [detectedChats, setDetectedChats] = useState<
+    ordersConfigured: boolean;
+    ordersHasToken: boolean;
+    ordersTokenMasked: string;
+    ordersBotUsername: string;
+  }>({
+    configured: false,
+    hasToken: false,
+    envTokenConfigured: false,
+    tokenMasked: "",
+    botUsername: "",
+    ordersConfigured: false,
+    ordersHasToken: false,
+    ordersTokenMasked: "",
+    ordersBotUsername: "",
+  });
+  const [detectedAlertsChats, setDetectedAlertsChats] = useState<
+    { chatId: string; type: string; title: string; username?: string; lastText?: string }[]
+  >([]);
+  const [detectedOrdersChats, setDetectedOrdersChats] = useState<
     { chatId: string; type: string; title: string; username?: string; lastText?: string }[]
   >([]);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -2657,21 +2681,32 @@ function TelegramSettings() {
     loadConfig();
   }, []);
 
+  function applyConfigMeta(data: any) {
+    setMeta({
+      configured: !!data.configured,
+      hasToken: !!data.hasToken,
+      envTokenConfigured: !!data.envTokenConfigured,
+      tokenMasked: data.tokenMasked || "",
+      botUsername: data.botUsername || "",
+      ordersConfigured: !!data.ordersConfigured,
+      ordersHasToken: !!data.ordersHasToken,
+      ordersTokenMasked: data.ordersTokenMasked || "",
+      ordersBotUsername: data.ordersBotUsername || "",
+    });
+    setChatIdsText(Array.isArray(data.chatIds) ? data.chatIds.join(", ") : "");
+    setOrdersChatIdsText(Array.isArray(data.ordersChatIds) ? data.ordersChatIds.join(", ") : "");
+    setEnabled(data.enabled !== false);
+    setNotifyEscalations(data.notifyEscalations !== false);
+    setNotifyOrders(data.notifyOrders !== false);
+    setNotifySla(data.notifySla !== false);
+    setAlertCooldownMinutes(Number(data.alertCooldownMinutes) || 60);
+  }
+
   async function loadConfig() {
     setLoading(true);
     try {
       const { data } = await api.get("/api/telegram/config");
-      setMeta({
-        configured: !!data.configured,
-        hasToken: !!data.hasToken,
-        envTokenConfigured: !!data.envTokenConfigured,
-        tokenMasked: data.tokenMasked || "",
-        botUsername: data.botUsername || "",
-      });
-      setChatIdsText(Array.isArray(data.chatIds) ? data.chatIds.join(", ") : "");
-      setEnabled(data.enabled !== false);
-      setNotifyEscalations(data.notifyEscalations !== false);
-      setNotifyOrders(data.notifyOrders !== false);
+      applyConfigMeta(data);
     } catch {
       setNotice({ ok: false, text: "No se pudo cargar la configuracion de Telegram." });
     } finally {
@@ -2679,13 +2714,16 @@ function TelegramSettings() {
     }
   }
 
-  function appendChatId(chatId: string) {
-    const existing = chatIdsText
+  function appendChatId(chatId: string, target: "alerts" | "orders") {
+    const currentText = target === "orders" ? ordersChatIdsText : chatIdsText;
+    const existing = currentText
       .split(/[\s,;]+/)
       .map((s) => s.trim())
       .filter(Boolean);
     if (!existing.includes(chatId)) {
-      setChatIdsText([...existing, chatId].join(", "));
+      const next = [...existing, chatId].join(", ");
+      if (target === "orders") setOrdersChatIdsText(next);
+      else setChatIdsText(next);
     }
   }
 
@@ -2695,20 +2733,18 @@ function TelegramSettings() {
     try {
       const { data } = await api.put("/api/telegram/config", {
         ...(botToken.trim() ? { botToken: botToken.trim() } : {}),
+        ...(ordersBotToken.trim() ? { ordersBotToken: ordersBotToken.trim() } : {}),
         chatIds: chatIdsText,
+        ordersChatIds: ordersChatIdsText,
         enabled,
         notifyEscalations,
         notifyOrders,
+        notifySla,
+        alertCooldownMinutes,
       });
       setBotToken("");
-      setMeta({
-        configured: !!data.configured,
-        hasToken: !!data.hasToken,
-        envTokenConfigured: !!data.envTokenConfigured,
-        tokenMasked: data.tokenMasked || "",
-        botUsername: data.botUsername || "",
-      });
-      setChatIdsText(Array.isArray(data.chatIds) ? data.chatIds.join(", ") : "");
+      setOrdersBotToken("");
+      applyConfigMeta(data);
       setNotice({ ok: true, text: "Configuracion de Telegram guardada." });
     } catch (err: any) {
       setNotice({ ok: false, text: err.response?.data?.error || "Error al guardar Telegram" });
@@ -2717,43 +2753,57 @@ function TelegramSettings() {
     }
   }
 
-  async function handleDetectChats() {
-    setDetecting(true);
+  async function handleDetectChats(channel: "alerts" | "orders") {
+    const setDetect = channel === "orders" ? setDetectingOrders : setDetectingAlerts;
+    const tokenInput = channel === "orders" ? ordersBotToken.trim() : botToken.trim();
+    const fallbackUsername = channel === "orders" ? meta.ordersBotUsername : meta.botUsername;
+    setDetect(true);
     setNotice(null);
     try {
       const { data } = await api.post("/api/telegram/detect-chats", {
-        ...(botToken.trim() ? { botToken: botToken.trim() } : {}),
+        channel,
+        ...(tokenInput ? { botToken: tokenInput } : {}),
       });
       if (data.bot?.username) {
-        setMeta((prev) => ({ ...prev, botUsername: data.bot.username, hasToken: true }));
+        setMeta((prev) =>
+          channel === "orders"
+            ? { ...prev, ordersBotUsername: data.bot.username, ordersHasToken: true }
+            : { ...prev, botUsername: data.bot.username, hasToken: true },
+        );
       }
-      setDetectedChats(Array.isArray(data.chats) ? data.chats : []);
-      if (!data.chats?.length) {
+      const list = Array.isArray(data.chats) ? data.chats : [];
+      if (channel === "orders") setDetectedOrdersChats(list);
+      else setDetectedAlertsChats(list);
+      if (!list.length) {
         setNotice({
           ok: false,
-          text: `No se detectaron mensajes recientes. Escribele "hola" a @${data.bot?.username || meta.botUsername || "tu_bot"} desde Telegram y vuelve a intentar.`,
+          text: `No se detectaron mensajes recientes. Escribele "hola" a @${data.bot?.username || fallbackUsername || "tu_bot"} desde Telegram y vuelve a intentar.`,
         });
       }
     } catch (err: any) {
       setNotice({ ok: false, text: err.response?.data?.error || "No se pudieron detectar chats" });
     } finally {
-      setDetecting(false);
+      setDetect(false);
     }
   }
 
-  async function handleTest() {
-    setTesting(true);
+  async function handleTest(channel: "alerts" | "orders") {
+    const setTest = channel === "orders" ? setTestingOrders : setTestingAlerts;
+    const tokenInput = channel === "orders" ? ordersBotToken.trim() : botToken.trim();
+    const idsText = channel === "orders" ? (ordersChatIdsText.trim() || chatIdsText) : chatIdsText;
+    setTest(true);
     setNotice(null);
     try {
       const { data } = await api.post("/api/telegram/test", {
-        ...(botToken.trim() ? { botToken: botToken.trim() } : {}),
-        chatIds: chatIdsText,
+        channel,
+        ...(tokenInput ? { botToken: tokenInput } : {}),
+        chatIds: idsText,
       });
-      setNotice({ ok: true, text: `Alerta de prueba enviada a ${data.sent} chat(s).` });
+      setNotice({ ok: true, text: `Prueba (${channel === "orders" ? "Bot de Pedidos" : "Bot de Atencion"}) enviada a ${data.sent} chat(s).` });
     } catch (err: any) {
       setNotice({ ok: false, text: err.response?.data?.error || "No se pudo enviar la prueba" });
     } finally {
-      setTesting(false);
+      setTest(false);
     }
   }
 
@@ -2767,6 +2817,138 @@ function TelegramSettings() {
 
   return (
     <div className="max-w-2xl space-y-5">
+      {/* Card 1: Bot de Pedidos (Prioridad) */}
+      <div className="card rounded-2xl p-5 space-y-4 border border-emerald-500/30">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+              <Check className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-base font-semibold text-ink">Bot de Pedidos (Prioridad)</h3>
+              <p className="text-xs text-ink-3">Recibe unicamente pedidos confirmados y la planilla diaria de reparto, separado de las consultas.</p>
+            </div>
+          </div>
+          <span
+            className={`px-2.5 py-1 rounded-full text-xs font-medium ${
+              meta.ordersConfigured
+                ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                : meta.ordersHasToken
+                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                  : "bg-slate-500/15 text-ink-3"
+            }`}
+          >
+            {meta.ordersConfigured ? "Activo" : meta.ordersHasToken ? "Falta Chat ID (usa el general)" : "Sin configurar"}
+          </span>
+        </div>
+
+        {meta.ordersBotUsername && (
+          <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div>
+              <span className="text-ink-3">Bot de Pedidos: </span>
+              <span className="font-mono font-semibold text-ink">@{meta.ordersBotUsername}</span>
+              {meta.ordersTokenMasked && <span className="ml-2 font-mono text-ink-3">({meta.ordersTokenMasked})</span>}
+            </div>
+            <a
+              href={`https://t.me/${meta.ordersBotUsername}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
+            >
+              Abrir @{meta.ordersBotUsername} <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
+        )}
+
+        <div>
+          <label className="block text-xs font-medium text-ink-2 mb-1">
+            Token del Bot de Pedidos {meta.ordersHasToken ? "(ya configurado — dejar vacio para conservar)" : ""}
+          </label>
+          <div className="relative">
+            <input
+              type={showOrdersToken ? "text" : "password"}
+              value={ordersBotToken}
+              onChange={(e) => setOrdersBotToken(e.target.value)}
+              placeholder={meta.ordersHasToken ? `Token guardado (${meta.ordersTokenMasked})` : "9044568452:AAF..."}
+              className="input w-full rounded-xl font-mono text-sm pr-10"
+            />
+            <button
+              type="button"
+              onClick={() => setShowOrdersToken((v) => !v)}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-3 hover:text-ink"
+            >
+              {showOrdersToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="block text-xs font-medium text-ink-2">
+              Chat IDs de Pedidos (si queda vacio usa los chats generales)
+            </label>
+            <button
+              type="button"
+              onClick={() => handleDetectChats("orders")}
+              disabled={detectingOrders || (!meta.ordersHasToken && !ordersBotToken.trim())}
+              className="btn-secondary rounded-xl text-xs !py-1.5 !px-3 disabled:opacity-50 inline-flex items-center gap-1.5"
+            >
+              {detectingOrders ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Detectar chats (1 clic)
+            </button>
+          </div>
+          <input
+            value={ordersChatIdsText}
+            onChange={(e) => setOrdersChatIdsText(e.target.value)}
+            placeholder="Opcional: Chat IDs especificos para pedidos"
+            className="input w-full rounded-xl font-mono text-sm"
+          />
+          <p className="text-[11px] text-ink-3">
+            Tip: abri @{meta.ordersBotUsername || "tu_bot_pedidos"} en Telegram y envia "/start" o "hola"; luego toca "Detectar chats" y "+ Agregar".
+          </p>
+        </div>
+
+        {detectedOrdersChats.length > 0 && (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
+            <p className="text-xs font-semibold text-ink">Chats detectados en Bot de Pedidos</p>
+            <div className="space-y-1.5">
+              {detectedOrdersChats.map((ch) => (
+                <div key={ch.chatId} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 dark:bg-slate-900 px-3 py-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-medium text-ink truncate">
+                      {ch.title} {ch.username ? `(@${ch.username})` : ""}
+                    </p>
+                    <p className="font-mono text-[11px] text-ink-3">
+                      ID: {ch.chatId} · {ch.type}{ch.lastText ? ` · "${ch.lastText}"` : ""}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => appendChatId(ch.chatId, "orders")}
+                    className="btn-secondary rounded-lg text-xs !py-1 !px-2.5 flex-shrink-0"
+                  >
+                    + Agregar
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => handleTest("orders")}
+            disabled={testingOrders || (!meta.ordersHasToken && !ordersBotToken.trim())}
+            className="btn-secondary rounded-xl text-xs disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            <Send className="h-3.5 w-3.5" />
+            {testingOrders ? "Enviando..." : "Probar Bot de Pedidos"}
+          </button>
+        </div>
+      </div>
+
+      {/* Card 2: Bot de Atención y Control Anti-Spam */}
       <div className="card rounded-2xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
@@ -2774,8 +2956,8 @@ function TelegramSettings() {
               <Bell className="h-4 w-4" />
             </div>
             <div>
-              <h3 className="text-base font-semibold text-ink">Alertas instantaneas por Telegram</h3>
-              <p className="text-xs text-ink-3">Avisa al celular cuando el bot deriva a humana o confirma un pedido, con boton directo al chat en el CRM.</p>
+              <h3 className="text-base font-semibold text-ink">Bot de Atencion y Anti-Spam</h3>
+              <p className="text-xs text-ink-3">Avisa cuando un cliente necesita atencion humana, con enfriamiento anti-repeticion por cliente.</p>
             </div>
           </div>
           <span
@@ -2838,11 +3020,11 @@ function TelegramSettings() {
             </label>
             <button
               type="button"
-              onClick={handleDetectChats}
-              disabled={detecting || (!meta.hasToken && !botToken.trim())}
+              onClick={() => handleDetectChats("alerts")}
+              disabled={detectingAlerts || (!meta.hasToken && !botToken.trim())}
               className="btn-secondary rounded-xl text-xs !py-1.5 !px-3 disabled:opacity-50 inline-flex items-center gap-1.5"
             >
-              {detecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              {detectingAlerts ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
               Detectar chats (1 clic)
             </button>
           </div>
@@ -2857,11 +3039,11 @@ function TelegramSettings() {
           </p>
         </div>
 
-        {detectedChats.length > 0 && (
+        {detectedAlertsChats.length > 0 && (
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2">
             <p className="text-xs font-semibold text-ink">Chats detectados recientemente</p>
             <div className="space-y-1.5">
-              {detectedChats.map((ch) => (
+              {detectedAlertsChats.map((ch) => (
                 <div key={ch.chatId} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 dark:bg-slate-900 px-3 py-2 text-xs">
                   <div className="min-w-0">
                     <p className="font-medium text-ink truncate">
@@ -2873,7 +3055,7 @@ function TelegramSettings() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => appendChatId(ch.chatId)}
+                    onClick={() => appendChatId(ch.chatId, "alerts")}
                     className="btn-secondary rounded-lg text-xs !py-1 !px-2.5 flex-shrink-0"
                   >
                     + Agregar
@@ -2884,19 +3066,57 @@ function TelegramSettings() {
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
           <label className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs text-ink cursor-pointer">
             <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
             <span>Alertas activas</span>
           </label>
           <label className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs text-ink cursor-pointer">
             <input type="checkbox" checked={notifyEscalations} onChange={(e) => setNotifyEscalations(e.target.checked)} />
-            <span>Derivaciones a humana</span>
+            <span>Derivaciones a vendedora</span>
           </label>
           <label className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs text-ink cursor-pointer">
             <input type="checkbox" checked={notifyOrders} onChange={(e) => setNotifyOrders(e.target.checked)} />
             <span>Pedidos confirmados</span>
           </label>
+          <label className="flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs text-ink cursor-pointer">
+            <input type="checkbox" checked={notifySla} onChange={(e) => setNotifySla(e.target.checked)} />
+            <span>Recordatorio si demoran &gt;30 min</span>
+          </label>
+        </div>
+
+        {/* Anti-spam por cliente */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2">
+          <label className="block text-xs font-semibold text-ink-2">
+            Anti-spam por cliente (minutos entre alertas repetidas)
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="number"
+              min={5}
+              max={240}
+              value={alertCooldownMinutes}
+              onChange={(e) => setAlertCooldownMinutes(Math.max(5, Math.min(240, Number(e.target.value) || 60)))}
+              className="input w-24 rounded-xl font-mono text-sm"
+            />
+            {[15, 30, 60, 120].map((m) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setAlertCooldownMinutes(m)}
+                className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                  alertCooldownMinutes === m
+                    ? "border-violet-500 bg-violet-600 text-white"
+                    : "border-slate-200 dark:border-slate-700 text-ink-2 hover:border-violet-400"
+                }`}
+              >
+                {m} min
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-ink-3">
+            Maximo 1 alerta de atencion por cliente dentro de este tiempo, hasta que una vendedora responda.
+          </p>
         </div>
 
         {notice && (
@@ -2923,12 +3143,12 @@ function TelegramSettings() {
           </button>
           <button
             type="button"
-            onClick={handleTest}
-            disabled={testing || !chatIdsText.trim()}
+            onClick={() => handleTest("alerts")}
+            disabled={testingAlerts || !chatIdsText.trim()}
             className="btn-secondary rounded-xl text-sm disabled:opacity-50 inline-flex items-center gap-1.5"
           >
             <Send className="h-4 w-4" />
-            {testing ? "Enviando..." : "Enviar alerta de prueba"}
+            {testingAlerts ? "Enviando..." : "Probar bot de atencion"}
           </button>
         </div>
       </div>

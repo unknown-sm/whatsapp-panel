@@ -4,6 +4,7 @@ import {
   escapeTelegramHtml,
   getRawTelegramConfig,
   resolveAppUrl,
+  resolveOrdersDeliveryTarget,
   sendTelegramHtml,
   type TelegramInlineButton,
 } from "./telegram.service";
@@ -457,23 +458,24 @@ export async function sendDailyDispatchNow(
     };
   }
 
-  if (!tgCfg.botToken) {
+  const ordersTarget = resolveOrdersDeliveryTarget(tgCfg);
+  if (!ordersTarget.botToken) {
     throw new Error("Falta configurar el bot de Telegram.");
   }
-  if (tgCfg.chatIds.length === 0) {
+  if (ordersTarget.chatIds.length === 0) {
     throw new Error("No hay chats de Telegram vinculados para recibir la planilla.");
   }
 
   let sentCount = 0;
   const errors: string[] = [];
 
-  for (const chatId of tgCfg.chatIds) {
+  for (const chatId of ordersTarget.chatIds) {
     let chatOk = true;
     for (let i = 0; i < formatted.telegramParts.length; i += 1) {
       const part = formatted.telegramParts[i];
       const isLast = i === formatted.telegramParts.length - 1;
       const res = await sendTelegramHtml(
-        tgCfg.botToken,
+        ordersTarget.botToken,
         chatId,
         part,
         isLast ? formatted.buttons : undefined,

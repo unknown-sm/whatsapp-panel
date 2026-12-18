@@ -1021,10 +1021,10 @@ async function processBotFlow(conversation: any, userMessage: string) {
               formatActivePromoPrompt(activePromo),
               sentLead,
               "NO repitas la lista larga de características ni precios que ya están en la imagen/texto.",
-              "Envia SOLO 2 líneas amables aplicando activamente la Estrategia de venta activa (Playbook) y el enfoque del nicho:",
-              "- Si el Playbook activo es AIDA (directo): destaca en 1 frase corta un beneficio clave del producto o el ahorro de llevar 2+ unidades, y pregunta cuántas unidades desea llevar y de qué ciudad escribe (si el texto inicial no incluyó precio, indícalo brevemente).",
-              "- Si el Playbook activo es SPIN (consultivo): conecta con 1 frase breve de valor del producto y haz 1 pregunta consultiva corta según el nicho (en Suplementos: objetivo de bienestar o si ya lo probó; en Hogar: qué busca resolver o cuántas puertas/ambientes) ANTES de empujar cantidad.",
-              "- Si el cliente ya hizo una pregunta concreta en su primer mensaje, respóndela primero brevemente con el beneficio principal.",
+              "Envia SOLO 2 líneas cálidas y consultivas (sin sonar apurado ni presionar la compra):",
+              "- Resaltá en 1 frase corta un beneficio práctico o de bienestar del producto y hacé **1 sola pregunta breve sobre la necesidad o uso del cliente** (en Suplementos: qué objetivo busca mejorar o si ya lo probó antes; en Hogar: para qué uso en casa lo busca o qué quiere resolver).",
+              "- **PROHIBIDO** pedir '¿cuántas unidades te llevás?' o '¿de qué ciudad escribís?' en este primer mensaje, salvo que el cliente ya haya pedido comprar una cantidad o preguntado explícitamente por envío en su primer mensaje.",
+              "- Si el cliente ya hizo una pregunta concreta en su primer mensaje, respóndela primero con amabilidad y cerrá con esa 1 pregunta consultiva.",
             ].join("\n");
             const openerMessages: { role: string; content: string }[] = [];
             const sys = bot.systemPrompt || cfg.systemPrompt;

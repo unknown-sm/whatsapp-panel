@@ -75,3 +75,64 @@ export function pruneSystemPromptForZone(prompt: string, zone: ConversationZone)
   }
   return out.join("\n");
 }
+
+const BUYING_INTENT_RE =
+  /\b(?:quiero\s*\d+|llevo\s*\d+|\d+\s*(?:quiero|llevo|unidad|unidades)|voy\s+a\s+llevar|mandame|enviame|agendame|confirm[oa]|resumen|pasame\s+tu|cu[aá]nto\s+(?:cuesta|sale|vale|es)\s*(?:el|la|los|las|con|todo)?|precio|para\s+(?:asuncion|san\s+lorenzo|luque|lambare|fernando|capiata|ypane|itaugua|itagua|aregua|limpio|encarnacion|ciudad\s+del\s+este|concepcion|pedro\s+juan|villarrica|coronel\s+oviedo|caaguazu|pilar|caacupe|paraguari))\b/i;
+
+const SHORT_QTY_OR_CONFIRM_RE = /^\s*(?:\d{1,2}|uno|una|dos|tres|si|sí|dale|ok|confirmo|listo)\b/i;
+
+/**
+ * Devuelve true cuando el cliente está consultando, saludando o preguntando dudas sin haber
+ * expresado todavía intención directa de cerrar/cotizar cantidad o envío.
+ */
+export function isConsultativeDiscoveryTurn(
+  messages: { role: string; content: string }[],
+  hasActivePromo = false,
+): boolean {
+  const userMsgs = messages.filter((m) => m.role === "user" && m.content?.trim());
+  if (!userMsgs.length) return false;
+  const lastUser = normalizeCityText(userMsgs[userMsgs.length - 1].content || "");
+  if (!lastUser) return false;
+
+  // Si ya envió pin GPS o tiene intención explícita de compra/ciudad/cotización, no frenar el cierre
+  if (/ubicacion gps de whatsapp recibida/i.test(lastUser)) return false;
+  if (BUYING_INTENT_RE.test(lastUser)) return false;
+
+  const { stage, zone } = detectStageAndZone(messages);
+  if (stage === "closing" || zone !== "unknown") return false;
+
+  // Respuesta corta numérica o confirmación después de que el bot preguntó algo concreto
+  if (userMsgs.length >= 2 && SHORT_QTY_OR_CONFIRM_RE.test(lastUser) && !/\?/.test(lastUser)) {
+    return false;
+  }
+
+  // Preguntas de uso, beneficios, repuestos, ingredientes, cómo funciona, etc.
+  if (
+    /\?|sirve|funciona|beneficio|como\s+(?:se\s+usa|se\s+instala|tomo|toma)|repuesto|material|dura|garant|recomiend|ayuda|sirve\s+para|quiero\s+saber|info/i.test(
+      lastUser,
+    )
+  ) {
+    return true;
+  }
+
+  // Primer mensaje neutro/saludo o llegada desde promo sin especificar cantidad ni compra
+  if (userMsgs.length === 1 && (hasActivePromo || userMsgs[0].content.trim().length < 80)) {
+    return true;
+  }
+
+  return false;
+}
+
+export function buildConsultativeSalesGuidance(
+  messages: { role: string; content: string }[],
+  hasActivePromo = false,
+): string {
+  if (!isConsultativeDiscoveryTurn(messages, hasActivePromo)) return "";
+  return [
+    "## Ritmo de conversación consultiva (PRIORIDAD — NO sonar desesperado)",
+    "- El cliente recién consulta o tiene dudas: todavía NO definió compra ni dio cantidad/ciudad.",
+    "- Primero respondé su pregunta o necesidad con calidez y 1 beneficio práctico claro.",
+    "- Luego hacé **1 sola pregunta amable sobre su necesidad, objetivo o uso** (ej. en suplementos: *'¿Qué objetivo buscás mejorar hoy o ya lo probaste antes?'*; en hogar/filtro: *'¿Lo buscás para uso diario en tu cocina o querés resolver algún tema puntual del agua?'*).",
+    "- **PROHIBIDO** en esta respuesta pedirle *'¿cuántas unidades te llevás?'* o *'¿de qué ciudad nos escribís?'*: escuchá primero su necesidad antes de empujar el cierre.",
+  ].join("\n");
+}

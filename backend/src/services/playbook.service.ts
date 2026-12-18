@@ -249,20 +249,18 @@ export async function selectPlaybookForContact(contactId: string, source?: strin
     return variant === "A" ? runningTest.playbookAId : runningTest.playbookBId;
   }
 
-  // Select based on source
-  if (source === "ad" || source === "facebook" || source === "instagram") {
-    // For ad traffic, prefer AIDA (quick conversion)
-    const aida = await prisma.salesPlaybook.findFirst({
-      where: { methodology: "AIDA", isActive: true },
-    });
-    if (aida) return aida.id;
-  }
-
-  // Default playbook
+  // Select based on default consultative playbook first (avoid aggressive AIDA push on cold ad leads)
   const defaultPlaybook = await prisma.salesPlaybook.findFirst({
     where: { isDefault: true, isActive: true },
   });
   if (defaultPlaybook) return defaultPlaybook.id;
+
+  if (source === "ad" || source === "facebook" || source === "instagram") {
+    const spin = await prisma.salesPlaybook.findFirst({
+      where: { methodology: "SPIN", isActive: true },
+    });
+    if (spin) return spin.id;
+  }
 
   // Any active playbook
   const anyPlaybook = await prisma.salesPlaybook.findFirst({
@@ -285,7 +283,7 @@ export function formatPlaybookPrompt(playbook: {
   return [
     `## Estrategia de venta activa (${playbook.methodology} — ${playbook.name})`,
     ...(playbook.description ? [playbook.description] : []),
-    "Aplica esta guía de forma natural y breve en WhatsApp (máximo 2–4 líneas, sin sonar robótico ni hacer muchas preguntas juntas), destacando de forma proactiva beneficios concretos del producto y el ahorro por cantidad (sin esperar a que el cliente lo pregunte):",
+    "Aplica esta guía de forma natural, cálida y breve en WhatsApp (máximo 2–4 líneas, sin sonar robótico, apurado ni hacer muchas preguntas juntas), primero entendiendo la necesidad del cliente y destacando de forma proactiva beneficios concretos del producto y el ahorro por cantidad cuando corresponda (sin esperar a que el cliente lo pregunte):",
     ...stageLines,
   ].join("\n");
 }
@@ -306,25 +304,25 @@ export async function getPlaybookPromptForContact(contactId: string, source?: st
 export async function seedPlaybooks() {
   const ecommercePlaybooks = [
     {
-      name: "AIDA - Venta Suplementos",
-      description: "Venta directa por WhatsApp (suplementos u hogar): respuesta rápida, promo por cantidad y cierre ágil.",
-      methodology: "AIDA",
+      name: "SPIN - Venta Consultiva Suplementos",
+      description: "Venta consultiva por WhatsApp (suplementos u hogar): primero entiende la necesidad antes de empujar cantidad ni ciudad.",
+      methodology: "SPIN",
       stages: [
-        { order: 1, name: "Atencion", prompt: "Confirma disponibilidad y precio real al instante con el beneficio principal del producto (suplemento o artículo del hogar)." },
-        { order: 2, name: "Interes", prompt: "Destaca el ahorro si tiene promo por cantidad (ej. llevando 2 o más unidades) o delivery gratis en Asunción y alrededores." },
-        { order: 3, name: "Deseo", prompt: "Conecta el producto con el objetivo del cliente y pregunta cuántas unidades o frascos desea (1, 2 o 3+), aplicando la regla de delivery gratis (>= 150.000 Gs. o promo incluida)." },
-        { order: 4, name: "Accion", prompt: "NO pidas datos personales todavía. Primero confirma la cantidad deseada, aclara si califica para delivery gratis o encomienda según ciudad, y pregunta si tiene alguna otra duda antes de pedir sus datos." },
+        { order: 1, name: "Situacion", prompt: "Primero escuchá y hacé 1 pregunta amable sobre su necesidad o uso (en suplementos: objetivo de bienestar o si ya lo probó; en hogar: qué quiere resolver en su casa). NO pidas cantidad ni ciudad todavía." },
+        { order: 2, name: "Problema", prompt: "Respondé sus dudas con calidez conectando 1 beneficio real con lo que busca mejorar (sin hacer afirmaciones médicas en suplementos)." },
+        { order: 3, name: "Implicacion", prompt: "Recién cuando ya entendiste su necesidad o preguntó precio, recomendá la presentación ideal mostrando el ahorro por cantidad o promo de 2+ unidades." },
+        { order: 4, name: "Necesidad-Cierre", prompt: "Pedí un solo dato por vez (ej. primero ciudad para confirmar delivery/encomienda, luego cantidad o nombre) sin presionar." },
       ],
     },
     {
-      name: "SPIN - Venta Consultiva Suplementos",
-      description: "Venta consultiva por WhatsApp (suplementos u hogar): primero entiende la necesidad antes de empujar cantidad.",
-      methodology: "SPIN",
+      name: "AIDA - Venta Suplementos",
+      description: "Venta directa amable por WhatsApp (suplementos u hogar): resuelve dudas primero y cierra paso a paso.",
+      methodology: "AIDA",
       stages: [
-        { order: 1, name: "Situacion", prompt: "Haz máximo 1 pregunta corta para entender su situación (en suplementos: objetivo de bienestar; en hogar: cuántas puertas/ambientes o qué problema busca resolver)." },
-        { order: 2, name: "Problema", prompt: "Identifica qué le preocupa o qué necesita mejorar (sin hacer afirmaciones médicas en suplementos)." },
-        { order: 3, name: "Implicacion", prompt: "Explica brevemente cómo el producto adecuado y la cantidad correcta resuelven mejor su necesidad (constancia en suplementos o cobertura completa en hogar)." },
-        { order: 4, name: "Necesidad-Cierre", prompt: "Recomienda la mejor opción disponible con promo por cantidad, pregunta cuántas unidades o frascos desea (1, 2 o 3+) y si tiene otra duda ANTES de pedir datos para el envío." },
+        { order: 1, name: "Atencion", prompt: "Respondé la consulta con 1 beneficio principal del producto y preguntá brevemente para qué objetivo o uso lo busca (sin apurar compra en el primer saludo)." },
+        { order: 2, name: "Interes", prompt: "Cuando muestre interés o pida precio, presentá la opción disponible y destacá el ahorro por cantidad (2+ unidades) o delivery gratis si aplica." },
+        { order: 3, name: "Deseo", prompt: "Resolvé cualquier duda pendiente (uso, repuestos, pago) y preguntá **un solo dato a la vez** (ej. ciudad para confirmar entrega, o cuántas unidades prefiere si ya dio ciudad)." },
+        { order: 4, name: "Accion", prompt: "Con cantidad y ciudad claras, pedí nombre y apellido para armar el resumen antes de pedir la ubicación." },
       ],
     },
   ];
@@ -342,7 +340,7 @@ export async function seedPlaybooks() {
   }
 
   // Asegurar que existan los playbooks e-commerce en instalaciones ya existentes
-  let aidaSupId: string | null = null;
+  let spinSupId: string | null = null;
   for (const pb of ecommercePlaybooks) {
     const found = await prisma.salesPlaybook.findFirst({
       where: { name: pb.name },
@@ -350,15 +348,18 @@ export async function seedPlaybooks() {
     });
     if (!found) {
       const created = await createPlaybook(pb);
-      if (pb.methodology === "AIDA") aidaSupId = created.id;
+      if (pb.methodology === "SPIN") spinSupId = created.id;
     } else {
-      if (pb.methodology === "AIDA") aidaSupId = found.id;
+      if (pb.methodology === "SPIN") spinSupId = found.id;
       const hasOldSeedPrompt = found.stages.some(
         (s) =>
           s.prompt === "Cierra con una pregunta concreta: cantidad deseada, zona/ciudad de envío y forma de pago." ||
           s.prompt === "Recomienda la mejor opción disponible con foto, promo por cantidad y pide zona de envío para cerrar." ||
           s.prompt === "Confirma disponibilidad y precio real al instante con el beneficio principal del suplemento." ||
-          s.prompt === "Haz máximo 1 pregunta corta para entender su objetivo (energía, descanso, digestión, control metabólico, etc.).",
+          s.prompt === "Confirma disponibilidad y precio real al instante con el beneficio principal del producto (suplemento o artículo del hogar)." ||
+          s.prompt === "Conecta el producto con el objetivo del cliente y pregunta cuántas unidades o frascos desea (1, 2 o 3+), aplicando la regla de delivery gratis (>= 150.000 Gs. o promo incluida)." ||
+          s.prompt === "Haz máximo 1 pregunta corta para entender su objetivo (energía, descanso, digestión, control metabólico, etc.)." ||
+          s.prompt === "Haz máximo 1 pregunta corta para entender su situación (en suplementos: objetivo de bienestar; en hogar: cuántas puertas/ambientes o qué problema busca resolver).",
       );
       if (hasOldSeedPrompt) {
         for (const st of pb.stages) {
@@ -374,12 +375,15 @@ export async function seedPlaybooks() {
     }
   }
 
-  // Si el default actual seguia siendo el template viejo de demos B2B, pasar a AIDA Suplementos
-  const oldB2BDefault = await prisma.salesPlaybook.findFirst({
-    where: { name: "AIDA - Conversion Rapida", isDefault: true },
+  // Pasar default al SPIN Consultivo si seguía en los seeds viejos (B2B o AIDA agresivo)
+  const oldAggressiveDefault = await prisma.salesPlaybook.findFirst({
+    where: {
+      name: { in: ["AIDA - Conversion Rapida", "AIDA - Venta Suplementos"] },
+      isDefault: true,
+    },
   });
-  if (oldB2BDefault && aidaSupId) {
-    await prisma.salesPlaybook.update({ where: { id: oldB2BDefault.id }, data: { isDefault: false } });
-    await prisma.salesPlaybook.update({ where: { id: aidaSupId }, data: { isDefault: true } });
+  if (oldAggressiveDefault && spinSupId) {
+    await prisma.salesPlaybook.update({ where: { id: oldAggressiveDefault.id }, data: { isDefault: false } });
+    await prisma.salesPlaybook.update({ where: { id: spinSupId }, data: { isDefault: true } });
   }
 }

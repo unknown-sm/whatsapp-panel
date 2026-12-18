@@ -204,8 +204,8 @@ export function quoteOrder(
       deliveryType = "city_required";
       entrega = "Falta la ciudad";
       instr = qualifies
-        ? "Preguntá la ciudad. Este producto/pedido YA tiene delivery gratis en Asunción y alrededores desde 1 unidad (PROHIBIDO decir 'desde 150.000 Gs.')."
-        : "Preguntá la ciudad. Mientras tanto podés decir 'delivery gratis en Asunción y alrededores desde 150.000 Gs.'.";
+        ? "Si el cliente ya está por confirmar o preguntó envío, preguntale recién su ciudad (ya tiene delivery gratis en Asunción y alrededores desde 1 unidad; PROHIBIDO decir 'desde 150.000 Gs.'). Si solo consultó dudas/uso, no pidas ciudad ni cantidad todavía."
+        : "Si el cliente ya pidió cotizar envío o comprar, preguntale su ciudad (delivery gratis en Asunción y alrededores desde 150.000 Gs.). Si solo consultó beneficios/uso, respondé primero sin apurar ciudad ni cantidad.";
       break;
     case "daily":
       if (qualifies) {

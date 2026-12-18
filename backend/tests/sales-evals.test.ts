@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { quoteOrder, searchProductsTool, executeSalesTool, classifyCity } from "../src/services/sales-tools.service";
-import { detectStageAndZone, pruneSystemPromptForZone } from "../src/services/prompt-context.service";
+import { buildConsultativeSalesGuidance, detectStageAndZone, isConsultativeDiscoveryTurn, pruneSystemPromptForZone } from "../src/services/prompt-context.service";
 import type { StoreProduct } from "../src/services/store-inventory.service";
 
 const UE = { marca_nombre: "UniErvas", min_cantidad: 2, tipo_descuento: "monto_fijo", valor: 10000 };
@@ -215,4 +215,42 @@ test("sanitizeLiveInventoryForPromoFreeDelivery reemplaza lineas de minimo 150.0
   assert.doesNotMatch(sanitized, /1 unidad no tiene delivery gratis/);
   assert.doesNotMatch(sanitized, /en pedidos desde 150\.000 Gs\./);
   assert.match(sanitized, /delivery GRATIS en Asunción y alrededores desde 1 unidad/);
+});
+
+test("Ritmo consultivo: frena cierre apurado cuando el cliente duda o consulta uso/repuestos", () => {
+  assert.equal(
+    isConsultativeDiscoveryTurn([{ role: "user", content: "Hola, como se instala y tienen repuestos?" }], true),
+    true,
+  );
+  assert.equal(
+    isConsultativeDiscoveryTurn([{ role: "user", content: "Para que sirve el magnesio citrato?" }], false),
+    true,
+  );
+  const guide = buildConsultativeSalesGuidance(
+    [{ role: "user", content: "Hola, quiero saber del filtro" }],
+    true,
+  );
+  assert.match(guide, /Ritmo de conversación consultiva/);
+  assert.match(guide, /PROHIBIDO.*cuántas unidades te llevás/i);
+
+  // Via rapida: no frena si ya pide comprar, dice ciudad o pregunta precio directo
+  assert.equal(
+    isConsultativeDiscoveryTurn([{ role: "user", content: "Quiero 2 filtros para San Lorenzo" }], true),
+    false,
+  );
+  assert.equal(
+    isConsultativeDiscoveryTurn([{ role: "user", content: "Cuanto cuesta el magnesio?" }], false),
+    false,
+  );
+  assert.equal(
+    isConsultativeDiscoveryTurn(
+      [
+        { role: "user", content: "Hola, soy de Luque" },
+        { role: "assistant", content: "Llevarías 1 o 2?" },
+        { role: "user", content: "1 quiero" },
+      ],
+      true,
+    ),
+    false,
+  );
 });

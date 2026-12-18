@@ -506,7 +506,7 @@ export async function applyDealOutcomeSideEffects(
       if (!conv.humanTakeover && conv.status !== "waiting_agent") continue;
       const vars =
         conv.contextVars && typeof conv.contextVars === "object" ? (conv.contextVars as Record<string, any>) : {};
-      const { humanTakeoverAt: _drop, ...restVars } = vars;
+      const { humanTakeoverAt: _drop, unattendedTagAppliedAt: _dropU, ...restVars } = vars;
       await prisma.conversation.update({
         where: { id: conv.id },
         data: { status: "active", humanTakeover: false, contextVars: restVars },
@@ -514,7 +514,7 @@ export async function applyDealOutcomeSideEffects(
       getIo().emit("conversation:updated", { id: conv.id, status: "active", humanTakeover: false });
     }
     await prisma.contactTags.deleteMany({
-      where: { contactId: deal.contactId, tag: { name: "Atender humano" } },
+      where: { contactId: deal.contactId, tag: { name: { in: ["Atender humano", "Cliente desatendido"] } } },
     });
   } catch (releaseErr) {
     console.warn("[PIPELINE] No se pudo liberar takeover al cerrar deal:", (releaseErr as Error).message);

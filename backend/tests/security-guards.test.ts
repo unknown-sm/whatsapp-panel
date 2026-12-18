@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { sanitizeUserPromptContent } from "../src/services/ai.service";
-import { buildReturningCustomerPrompt, canUseChatReset, extractSmbMessageEchoes, shouldAutoResumeAI } from "../src/services/whatsapp.service";
+import { buildReturningCustomerPrompt, canUseChatReset, evaluateHumanHandoffTimeout, extractSmbMessageEchoes, shouldAutoResumeAI } from "../src/services/whatsapp.service";
 
 describe("bot security guards", () => {
   it("recorta mensajes excesivamente largos y neutraliza marcadores de imagen inyectados", () => {
@@ -198,5 +198,78 @@ describe("bot security guards", () => {
         },
       },
     ]);
+  });
+
+  it("evalua timeout de atencion humana: libera a IA si ya atendio vendedora o marca Cliente desatendido si no respondio", () => {
+    const base = new Date("2026-12-18T14:00:00Z");
+    const fiveHoursAgo = new Date(base.getTime() - 5 * 60 * 60 * 1000);
+    const twoHoursAgo = new Date(base.getTime() - 2 * 60 * 60 * 1000);
+
+    // Antes de las 4h no toca nada
+    assert.equal(
+      evaluateHumanHandoffTimeout({
+        status: "waiting_agent",
+        humanTakeover: true,
+        lastMessageDirection: "outbound",
+        lastActivityAt: twoHoursAgo,
+        now: base,
+        inactivityHours: 4,
+      }),
+      "keep",
+    );
+
+    // Vendedora respondio (outbound) y pasaron 5h sin respuesta -> devuelve a la IA
+    assert.equal(
+      evaluateHumanHandoffTimeout({
+        status: "waiting_agent",
+        humanTakeover: true,
+        lastMessageDirection: "outbound",
+        lastActivityAt: fiveHoursAgo,
+        now: base,
+        inactivityHours: 4,
+      }),
+      "release_to_ai",
+    );
+
+    // Cliente escribio ultimo (inbound) y ninguna vendedora respondio en 5h -> Cliente desatendido
+    assert.equal(
+      evaluateHumanHandoffTimeout({
+        status: "waiting_agent",
+        humanTakeover: true,
+        lastMessageDirection: "inbound",
+        lastActivityAt: fiveHoursAgo,
+        now: base,
+        inactivityHours: 4,
+        alreadyTaggedUnattended: false,
+      }),
+      "mark_unattended",
+    );
+
+    // Si ya tiene etiqueta Cliente desatendido, no repite accion
+    assert.equal(
+      evaluateHumanHandoffTimeout({
+        status: "waiting_agent",
+        humanTakeover: true,
+        lastMessageDirection: "inbound",
+        lastActivityAt: fiveHoursAgo,
+        now: base,
+        inactivityHours: 4,
+        alreadyTaggedUnattended: true,
+      }),
+      "keep",
+    );
+
+    // Respeta chats silenciados o autoResume desactivado
+    assert.equal(
+      evaluateHumanHandoffTimeout({
+        status: "silenced",
+        humanTakeover: true,
+        lastMessageDirection: "outbound",
+        lastActivityAt: fiveHoursAgo,
+        now: base,
+        inactivityHours: 4,
+      }),
+      "keep",
+    );
   });
 });

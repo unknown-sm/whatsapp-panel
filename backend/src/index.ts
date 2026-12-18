@@ -38,7 +38,7 @@ import userRoutes from "./routes/user.routes";
 import dispatchRoutes from "./routes/dispatch.routes";
 import encomiendaProofRoutes from "./routes/encomienda-proof.routes";
 import { runPendingWebhookEvents } from "./services/webhook-event.service";
-import { checkHumanSlaAlerts, recoverUnansweredConversations } from "./services/whatsapp.service";
+import { checkHumanHandoffTimeouts, checkHumanSlaAlerts, recoverUnansweredConversations } from "./services/whatsapp.service";
 import { checkScheduledDailyDispatches, getParaguayClockNow } from "./services/dispatch.service";
 import { checkScheduledPostSaleMessages } from "./services/post-sale.service";
 import { checkAutoWinConfirmedOrders } from "./services/order-auto-win.service";
@@ -645,6 +645,11 @@ const humanSlaInterval = setInterval(() => {
   checkHumanSlaAlerts().catch(() => {});
 }, 2 * 60 * 1000);
 
+// Limpieza automática de atención humana: libera a IA si ya atendió y pasaron Xh, o etiqueta "Cliente desatendido" (cada 10 min)
+const handoffTimeoutInterval = setInterval(() => {
+  checkHumanHandoffTimeouts().catch((err) => console.error("[HANDOFF_TIMEOUT] Error:", err));
+}, 10 * 60 * 1000);
+
 // Post-venta automático 24h y recompra suplementos 25 días (cada 15 min)
 const postSaleInterval = setInterval(() => {
   checkScheduledPostSaleMessages().catch(() => {});
@@ -667,6 +672,7 @@ function gracefulShutdown(signal: string) {
   clearTimeout(initialTelegramPollTimer);
   clearInterval(dispatchInterval);
   clearInterval(humanSlaInterval);
+  clearInterval(handoffTimeoutInterval);
   clearInterval(postSaleInterval);
   clearInterval(autoWinInterval);
 

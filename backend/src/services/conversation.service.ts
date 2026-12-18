@@ -144,7 +144,7 @@ export async function sendMessage(conversationId: string, content: string, direc
     },
   });
 
-  const cleanVars = clearConversationTelegramAlerts(conv.contextVars);
+  const { unattendedTagAppliedAt: _dropUnattended, ...cleanVars } = clearConversationTelegramAlerts(conv.contextVars);
 
   await prisma.conversation.update({
     where: { id: conversationId },
@@ -162,8 +162,11 @@ export async function sendMessage(conversationId: string, content: string, direc
     },
   });
 
-  // Reprogramar follow-ups a partir de esta actividad
+  // Si una vendedora respondió desde el CRM, limpiar etiqueta de desatendido y reprogramar follow-ups
   if (direction === "outbound") {
+    prisma.contactTags
+      .deleteMany({ where: { contactId: conv.contactId, tag: { name: "Cliente desatendido" } } })
+      .catch(() => {});
     import("./followup.service").then((m) => m.refreshFollowUpSchedule(conversationId)).catch(() => {});
   }
 
@@ -222,7 +225,7 @@ export async function resetBotMemory(
     await prisma.contactTags.deleteMany({
       where: {
         contactId: conversation.contactId,
-        tag: { name: { in: ["Pedido confirmado", "Atender humano", "Falta GPS", "GPS recibido"] } },
+        tag: { name: { in: ["Pedido confirmado", "Atender humano", "Cliente desatendido", "Falta GPS", "GPS recibido"] } },
       },
     });
     await prisma.contact.update({
@@ -252,7 +255,7 @@ export async function updateStatus(conversationId: string, status: string) {
   const releasingTakeover = status === "active" || status === "closed";
   let nextVars: Record<string, any> | undefined;
   if (releasingTakeover && existing?.contextVars && typeof existing.contextVars === "object") {
-    const { humanTakeoverAt: _drop, ...rest } = clearConversationTelegramAlerts(existing.contextVars);
+    const { humanTakeoverAt: _drop, unattendedTagAppliedAt: _dropU, ...rest } = clearConversationTelegramAlerts(existing.contextVars);
     nextVars = rest;
   }
 
@@ -269,7 +272,12 @@ export async function updateStatus(conversationId: string, status: string) {
 
   if (status === "active" && existing?.contactId) {
     await prisma.contactTags
-      .deleteMany({ where: { contactId: existing.contactId, tag: { name: "Atender humano" } } })
+      .deleteMany({
+        where: {
+          contactId: existing.contactId,
+          tag: { name: { in: ["Atender humano", "Cliente desatendido"] } },
+        },
+      })
       .catch(() => {});
   }
 

@@ -347,7 +347,7 @@ export async function processIncomingMessage(data: any, organizationId?: string)
             transcription: echoTranscription,
           },
         });
-        const cleanVars = clearConversationTelegramAlerts(conv.contextVars);
+        const { unattendedTagAppliedAt: _u, ...cleanVars } = clearConversationTelegramAlerts(conv.contextVars);
         await prisma.conversation.update({
           where: { id: conv.id },
           data: {
@@ -356,6 +356,7 @@ export async function processIncomingMessage(data: any, organizationId?: string)
             contextVars: { ...cleanVars, humanTakeoverAt: now.toISOString() },
           },
         });
+        removeContactTagByName(contact.id, "Cliente desatendido").catch(() => {});
         sessionService.trackOutbound(contact.id).catch(() => {});
         import("./followup.service").then((m) => m.refreshFollowUpSchedule(conv.id)).catch(() => {});
         getIo().emit("message:new", { ...echoMsg, timestamp: echoMsg.timestamp.toISOString() });
@@ -1837,4 +1838,140 @@ export async function checkHumanSlaAlerts(
   }
 
   return { checked, alerted };
+}
+
+export type HumanHandoffTimeoutAction = "release_to_ai" | "mark_unattended" | "keep";
+
+/**
+ * Decide qué hacer con una conversación en atención humana tras la ventana de inactividad:
+ * - Si el último mensaje fue de la vendedora ("outbound") y el cliente ya no contestó -> libera a IA ("release_to_ai").
+ * - Si el último mensaje fue del cliente ("inbound") y ninguna vendedora respondió -> marca "Cliente desatendido".
+ */
+export function evaluateHumanHandoffTimeout(params: {
+  status: string;
+  humanTakeover: boolean;
+  lastMessageDirection: "inbound" | "outbound" | null;
+  lastActivityAt: Date | null;
+  now?: Date;
+  autoResumeEnabled?: boolean;
+  inactivityHours?: number;
+  alreadyTaggedUnattended?: boolean;
+}): HumanHandoffTimeoutAction {
+  if (params.autoResumeEnabled === false) return "keep";
+  if (params.status === "silenced" || params.status === "closed") return "keep";
+  if (!params.humanTakeover && params.status !== "waiting_agent") return "keep";
+  if (!params.lastActivityAt) return "keep";
+
+  const nowMs = (params.now || new Date()).getTime();
+  const hours = params.inactivityHours ?? DEFAULT_AI_AUTO_RESUME_HOURS;
+  const elapsedMs = Math.max(0, nowMs - params.lastActivityAt.getTime());
+  if (elapsedMs < hours * 60 * 60 * 1000) return "keep";
+
+  if (params.lastMessageDirection === "outbound") {
+    return "release_to_ai";
+  }
+  if (params.lastMessageDirection === "inbound" && !params.alreadyTaggedUnattended) {
+    return "mark_unattended";
+  }
+  return "keep";
+}
+
+/**
+ * Cron periódico en segundo plano:
+ * - Libera a la IA las conversaciones donde la vendedora ya atendió y pasaron X horas sin respuesta.
+ * - Etiqueta como "Cliente desatendido" las que pasaron X horas esperando sin respuesta de vendedora.
+ */
+export async function checkHumanHandoffTimeouts(
+  now = new Date(),
+): Promise<{ checked: number; releasedToAi: number; markedUnattended: number }> {
+  const candidates = await prisma.conversation.findMany({
+    where: {
+      status: { notIn: ["silenced", "closed"] },
+      OR: [{ status: "waiting_agent" }, { humanTakeover: true }],
+    },
+    include: {
+      contact: { select: { id: true, orgId: true } },
+      messages: {
+        orderBy: { timestamp: "desc" },
+        take: 1,
+        select: { direction: true, timestamp: true },
+      },
+    },
+    take: 100,
+  });
+
+  const policyCache = new Map<string, Awaited<ReturnType<typeof getHandoffPolicyConfig>>>();
+  let releasedToAi = 0;
+  let markedUnattended = 0;
+
+  for (const conv of candidates) {
+    const orgId = conv.orgId || conv.contact.orgId || "";
+    let policy = policyCache.get(orgId);
+    if (!policy) {
+      policy = await getHandoffPolicyConfig(orgId);
+      policyCache.set(orgId, policy);
+    }
+
+    const vars =
+      conv.contextVars && typeof conv.contextVars === "object"
+        ? (conv.contextVars as Record<string, any>)
+        : {};
+    const lastMsg = conv.messages[0];
+    const lastDir =
+      lastMsg?.direction === "outbound"
+        ? "outbound"
+        : lastMsg?.direction === "inbound"
+          ? "inbound"
+          : null;
+    const lastActivityAt = lastMsg?.timestamp || conv.updatedAt;
+
+    const action = evaluateHumanHandoffTimeout({
+      status: conv.status,
+      humanTakeover: conv.humanTakeover,
+      lastMessageDirection: lastDir,
+      lastActivityAt,
+      now,
+      autoResumeEnabled: policy.autoResumeEnabled,
+      inactivityHours: policy.inactivityHours,
+      alreadyTaggedUnattended: Boolean(vars.unattendedTagAppliedAt),
+    });
+
+    if (action === "release_to_ai") {
+      const { humanTakeoverAt: _h, unattendedTagAppliedAt: _u, ...restVars } = clearConversationTelegramAlerts(vars);
+      await prisma.conversation.update({
+        where: { id: conv.id },
+        data: {
+          status: "active",
+          humanTakeover: false,
+          contextVars: restVars,
+        },
+      });
+      await Promise.all([
+        removeContactTagByName(conv.contactId, "Atender humano").catch(() => {}),
+        removeContactTagByName(conv.contactId, "Cliente desatendido").catch(() => {}),
+      ]);
+      getIo().emit("conversation:updated", {
+        id: conv.id,
+        contactId: conv.contactId,
+        status: "active",
+        humanTakeover: false,
+      });
+      releasedToAi += 1;
+    } else if (action === "mark_unattended") {
+      await ensureContactTag(conv.contactId, "Cliente desatendido", "#F97316").catch(() => {});
+      await prisma.conversation.update({
+        where: { id: conv.id },
+        data: {
+          contextVars: { ...vars, unattendedTagAppliedAt: now.toISOString() },
+        },
+      });
+      getIo().emit("conversation:updated", {
+        id: conv.id,
+        contactId: conv.contactId,
+      });
+      markedUnattended += 1;
+    }
+  }
+
+  return { checked: candidates.length, releasedToAi, markedUnattended };
 }

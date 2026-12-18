@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { buildBusinessMessagingPayload } from "../src/services/meta-conversions.service";
+import { buildBusinessMessagingPayload, isExcludedTestContact, isTestPhoneExcludedFromMeta, sendPurchaseEvent } from "../src/services/meta-conversions.service";
 import { extractWabaIdFromWebhookPayload, extractWabaIdsFromDebugToken } from "../src/services/meta-oauth.service";
 import { inferStageKind } from "../src/services/pipeline.service";
 
@@ -114,5 +114,28 @@ describe("meta-conversions.service (Business Messaging CAPI)", () => {
       "103172896143334",
     );
     assert.equal(extractWabaIdFromWebhookPayload({}), null);
+  });
+
+  it("excluye el numero personal de pruebas de Luis Salazar (+595983118784) y telefonos configurados de eventos Meta", async () => {
+    assert.equal(isTestPhoneExcludedFromMeta("+595 983 118784"), true);
+    assert.equal(isTestPhoneExcludedFromMeta("595983118784"), true);
+    assert.equal(isTestPhoneExcludedFromMeta("0983118784"), true);
+    assert.equal(isTestPhoneExcludedFromMeta("595981222333"), false);
+    assert.equal(
+      isTestPhoneExcludedFromMeta("595971000111", { META_EXCLUDED_PHONES: "595971000111" }),
+      true,
+    );
+    assert.equal(
+      isExcludedTestContact({ phone: "595981222333", customFields: { excludeFromMeta: true } }),
+      true,
+    );
+
+    const res = await sendPurchaseEvent({
+      ctwaClid: "clid-test-luis",
+      wabaId: "103172896143334",
+      dealValue: 120000,
+      contactPhone: "+595983118784",
+    });
+    assert.deepEqual(res, { sent: false, eventName: "Purchase", reason: "test_contact_excluded" });
   });
 });

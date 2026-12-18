@@ -17,6 +17,47 @@ export interface MetaEventResult {
   error?: string;
 }
 
+const DEFAULT_TEST_PHONES = ["595983118784"];
+
+function normalizeComparablePhone(raw: string): string {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (!digits) return "";
+  // Paraguay: 595983118784 y 0983118784 comparten los ultimos 9 digitos (983118784)
+  return digits.length >= 9 ? digits.slice(-9) : digits;
+}
+
+/**
+ * Devuelve true si el telefono corresponde a un numero de pruebas (Luis Salazar +595983118784
+ * o configurados en META_EXCLUDED_PHONES / RESET_ALLOWED_PHONES) que NO debe enviarse a Meta ni contar como venta.
+ */
+export function isTestPhoneExcludedFromMeta(
+  phone?: string | null,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const target = normalizeComparablePhone(phone || "");
+  if (!target) return false;
+  const extraRaw = [env.META_EXCLUDED_PHONES, env.RESET_ALLOWED_PHONES].filter(Boolean).join(",");
+  const all = [
+    ...DEFAULT_TEST_PHONES,
+    ...extraRaw.split(",").map((s) => s.trim()).filter(Boolean),
+  ];
+  return all.some((candidate) => {
+    const norm = normalizeComparablePhone(candidate);
+    return Boolean(norm) && norm === target;
+  });
+}
+
+export function isExcludedTestContact(
+  contact?: { phone?: string | null; customFields?: any } | null,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (!contact) return false;
+  if (contact.customFields && typeof contact.customFields === "object" && (contact.customFields as any).excludeFromMeta === true) {
+    return true;
+  }
+  return isTestPhoneExcludedFromMeta(contact.phone, env);
+}
+
 export interface BusinessMessagingEventParams {
   eventName: BusinessMessagingEventName;
   ctwaClid?: string | null;
@@ -28,6 +69,7 @@ export interface BusinessMessagingEventParams {
   eventTime?: number;
   testEventCode?: string;
   orgId?: string | null;
+  contactPhone?: string | null;
 }
 
 function unwrapToken(raw?: string | null): string {
@@ -168,6 +210,11 @@ export function buildBusinessMessagingPayload(params: BusinessMessagingEventPara
 export async function sendBusinessMessagingEvent(
   params: BusinessMessagingEventParams,
 ): Promise<MetaEventResult> {
+  if (isTestPhoneExcludedFromMeta(params.contactPhone)) {
+    console.log(`[Meta] Evento ${params.eventName} omitido (numero de pruebas: ${params.contactPhone})`);
+    return { sent: false, eventName: params.eventName, reason: "test_contact_excluded" };
+  }
+
   const creds = await resolveMetaCapiCredentials(params.orgId);
 
   if (!creds.datasetId || !creds.accessToken) {
@@ -206,6 +253,7 @@ export interface OutcomeEventInput {
   dealName?: string;
   currency?: string;
   orgId?: string | null;
+  contactPhone?: string | null;
 }
 
 export async function sendOrderCreatedEvent(input: OutcomeEventInput): Promise<MetaEventResult> {
@@ -218,6 +266,7 @@ export async function sendOrderCreatedEvent(input: OutcomeEventInput): Promise<M
     currency: input.currency || "PYG",
     contentName: input.dealName,
     orgId: input.orgId,
+    contactPhone: input.contactPhone,
   });
 }
 
@@ -231,6 +280,7 @@ export async function sendPurchaseEvent(input: OutcomeEventInput): Promise<MetaE
     currency: input.currency || "PYG",
     contentName: input.dealName,
     orgId: input.orgId,
+    contactPhone: input.contactPhone,
   });
 }
 
@@ -244,6 +294,7 @@ export async function sendOrderCanceledEvent(input: OutcomeEventInput): Promise<
     currency: input.currency || "PYG",
     contentName: input.dealName,
     orgId: input.orgId,
+    contactPhone: input.contactPhone,
   });
 }
 
@@ -254,6 +305,7 @@ export async function sendLeadEvent(input: {
   dealName?: string;
   currency?: string;
   orgId?: string | null;
+  contactPhone?: string | null;
 }): Promise<MetaEventResult> {
   return sendBusinessMessagingEvent({
     eventName: "LeadSubmitted",
@@ -263,5 +315,6 @@ export async function sendLeadEvent(input: {
     currency: input.currency || "PYG",
     contentName: input.dealName,
     orgId: input.orgId,
+    contactPhone: input.contactPhone,
   });
 }

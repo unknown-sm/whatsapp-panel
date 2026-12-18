@@ -82,5 +82,13 @@ describe("order-auto-win.service", () => {
       ),
       false,
     );
+    assert.equal(
+      isDealEligibleForAutoWin(
+        { ...baseDeal, contact: { phone: "+595983118784" } },
+        afterDeadline,
+        DEFAULT_ORDER_AUTO_WIN_CONFIG,
+      ),
+      false,
+    );
   });
 });

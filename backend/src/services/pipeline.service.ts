@@ -6,6 +6,7 @@ import { markContactConversion } from "./playbook.service";
 import * as attributionService from "./attribution.service";
 import { schedulePostSaleForWonDeal } from "./post-sale.service";
 import {
+  isExcludedTestContact,
   sendOrderCreatedEvent,
   sendPurchaseEvent,
   sendOrderCanceledEvent,
@@ -350,6 +351,14 @@ export async function dispatchOrderCreatedToMeta(deal: {
   if (!deal.contactId) {
     return { sent: false, eventName: "OrderCreated", reason: "missing_contact" };
   }
+  const contact = await prisma.contact.findUnique({
+    where: { id: deal.contactId },
+    select: { phone: true },
+  });
+  if (isExcludedTestContact(contact)) {
+    console.log(`[Meta] OrderCreated omitido (contacto de pruebas: ${contact?.phone})`);
+    return { sent: false, eventName: "OrderCreated", reason: "test_contact_excluded" };
+  }
   const attribution = await prisma.adAttribution.findFirst({
     where: { contactId: deal.contactId },
     orderBy: { createdAt: "desc" },
@@ -362,6 +371,7 @@ export async function dispatchOrderCreatedToMeta(deal: {
     dealName: deal.name,
     currency: deal.currency || "PYG",
     orgId: deal.orgId,
+    contactPhone: contact?.phone,
   });
   if (result.sent) {
     await prisma.deal.update({
@@ -392,6 +402,14 @@ export async function dispatchDealOutcomeToMeta(
   if (!deal.contactId) {
     return { sent: false, eventName, reason: "missing_contact" };
   }
+  const contact = await prisma.contact.findUnique({
+    where: { id: deal.contactId },
+    select: { phone: true },
+  });
+  if (isExcludedTestContact(contact)) {
+    console.log(`[Meta] ${eventName} omitido (contacto de pruebas: ${contact?.phone})`);
+    return { sent: false, eventName, reason: "test_contact_excluded" };
+  }
   const attribution = await prisma.adAttribution.findFirst({
     where: { contactId: deal.contactId },
     orderBy: { createdAt: "desc" },
@@ -404,6 +422,7 @@ export async function dispatchDealOutcomeToMeta(
     dealName: deal.name,
     currency: deal.currency || "PYG",
     orgId: deal.orgId,
+    contactPhone: contact?.phone,
   };
   const result = outcome === "WON" ? await sendPurchaseEvent(payload) : await sendOrderCanceledEvent(payload);
   if (result.sent) {
@@ -435,18 +454,21 @@ export async function applyDealOutcomeSideEffects(
   }
 
   const contact = deal.contact || (await prisma.contact.findUnique({ where: { id: deal.contactId } }));
+  const isTestContact = isExcludedTestContact(contact);
 
   if (outcome === "WON") {
     addScoreByCondition(deal.orgId || "", deal.contactId, "DEAL_WON", `Deal ganado: ${deal.name}`).catch(() => {});
-    markContactConversion(deal.contactId, deal.value).catch(() => {});
-    attributionService.markConversion(deal.contactId, deal.value).catch(() => {});
-    schedulePostSaleForWonDeal({
-      id: deal.id,
-      name: deal.name,
-      contactId: deal.contactId,
-      orgId: deal.orgId,
-      contact: contact ? { name: contact.name, phone: contact.phone } : null,
-    }).catch(() => {});
+    if (!isTestContact) {
+      markContactConversion(deal.contactId, deal.value).catch(() => {});
+      attributionService.markConversion(deal.contactId, deal.value).catch(() => {});
+      schedulePostSaleForWonDeal({
+        id: deal.id,
+        name: deal.name,
+        contactId: deal.contactId,
+        orgId: deal.orgId,
+        contact: contact ? { name: contact.name, phone: contact.phone } : null,
+      }).catch(() => {});
+    }
     emitN8nEvent(
       "deal.won",
       {

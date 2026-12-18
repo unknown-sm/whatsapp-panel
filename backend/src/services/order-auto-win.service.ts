@@ -1,5 +1,6 @@
 import prisma from "../lib/prisma";
 import { getIo } from "../lib/socket";
+import { isExcludedTestContact } from "./meta-conversions.service";
 import { resolveContactSaleOutcome } from "./pipeline.service";
 
 export interface OrderAutoWinConfig {
@@ -88,6 +89,7 @@ export function isDealEligibleForAutoWin(
     tags?: string[] | null;
     createdAt: Date;
     contactId?: string | null;
+    contact?: { phone?: string | null; customFields?: any } | null;
   },
   now: Date,
   config: OrderAutoWinConfig,
@@ -95,6 +97,7 @@ export function isDealEligibleForAutoWin(
   if (!config.enabled) return false;
   if (deal.status !== "OPEN") return false;
   if (!deal.contactId) return false;
+  if (isExcludedTestContact(deal.contact)) return false;
 
   const tags = Array.isArray(deal.tags) ? deal.tags : [];
   const isBotOrder =
@@ -159,6 +162,7 @@ export async function checkAutoWinConfirmedOrders(
       tags: true,
       createdAt: true,
       contactId: true,
+      contact: { select: { phone: true } },
     },
   });
 

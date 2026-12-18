@@ -2,7 +2,7 @@ import { Request, Response } from "express";
 import * as pipelineService from "../services/pipeline.service";
 import { addScoreByCondition } from "../services/leadscore.service";
 import { emitN8nEvent } from "../services/n8n.service";
-import { sendLeadEvent } from "../services/meta-conversions.service";
+import { isExcludedTestContact, sendLeadEvent } from "../services/meta-conversions.service";
 import prisma from "../lib/prisma";
 
 function getOrgId(req: Request): string | undefined {
@@ -107,14 +107,17 @@ export async function createDeal(req: Request, res: Response) {
       agentId: deal.assignedToId,
     }, deal.orgId || undefined);
 
-    // Enviar evento LeadSubmitted a Meta Business Messaging CAPI (solo si hay atribución CTWA)
+    // Enviar evento LeadSubmitted a Meta Business Messaging CAPI (solo si hay atribución CTWA y no es contacto de pruebas)
     try {
       if (deal.contactId) {
-        const attribution = await prisma.adAttribution.findFirst({
-          where: { contactId: deal.contactId },
-          orderBy: { createdAt: "desc" },
-        });
-        if (attribution?.ctwaClid || attribution?.refParameter) {
+        const [contact, attribution] = await Promise.all([
+          prisma.contact.findUnique({ where: { id: deal.contactId }, select: { phone: true } }),
+          prisma.adAttribution.findFirst({
+            where: { contactId: deal.contactId },
+            orderBy: { createdAt: "desc" },
+          }),
+        ]);
+        if (!isExcludedTestContact(contact) && (attribution?.ctwaClid || attribution?.refParameter)) {
           sendLeadEvent({
             ctwaClid: attribution.ctwaClid || attribution.refParameter,
             wabaId: attribution.wabaId,
@@ -122,6 +125,7 @@ export async function createDeal(req: Request, res: Response) {
             dealName: deal.name,
             currency: deal.currency || "PYG",
             orgId: deal.orgId,
+            contactPhone: contact?.phone,
           }).catch(() => {});
         }
       }

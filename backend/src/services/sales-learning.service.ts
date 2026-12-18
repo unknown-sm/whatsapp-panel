@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import prisma from "../lib/prisma";
 import { generateResponse } from "./ai.service";
+import { isExcludedTestContact } from "./meta-conversions.service";
 import { getRawTelegramConfig, notifyTelegramWeeklyLearning, resolveAppUrl } from "./telegram.service";
 
 export type SalesLearningNiche = "all" | "suplementos" | "hogar";
@@ -271,6 +272,7 @@ async function collectSampleChats(
 
   for (const deal of deals) {
     if (!deal.contactId || handledContactIds.has(deal.contactId)) continue;
+    if (isExcludedTestContact(deal.contact)) continue;
     const conv = deal.contact?.conversations?.[0];
     if (!conv || conv.messages.length === 0) continue;
 

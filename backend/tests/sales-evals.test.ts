@@ -6,6 +6,7 @@ import {
   detectStageAndZone,
   hasExplicitOrderOrDeliverySignal,
   isConsultativeDiscoveryTurn,
+  pruneSystemPromptForDiscovery,
   pruneSystemPromptForZone,
 } from "../src/services/prompt-context.service";
 import type { StoreProduct } from "../src/services/store-inventory.service";
@@ -13,7 +14,7 @@ import type { StoreProduct } from "../src/services/store-inventory.service";
 const UE = { marca_nombre: "UniErvas", min_cantidad: 2, tipo_descuento: "monto_fijo", valor: 10000 };
 
 const catalog: StoreProduct[] = [
-  { id: 1, nombre: "Filtro Purificador de Agua", precio: 120000, stock: 10, activo: true, price_tiers: [{ min_cantidad: 2, descuento: 20000 }] },
+  { id: 1, nombre: "Filtro Purificador de Agua", precio: 120000, stock: 10, activo: true, price_tiers: [{ min_cantidad: 2, descuento: 20000 }], variantes: [{ nombre: "Filtro de Repuesto para el purificador", precio: 40000, stock: 20 }] },
   { id: 26, nombre: "Magnesio citrato 120caps + Potasio 120caps combo", precio: 150000, stock: 5, activo: true, price_tiers: [{ min_cantidad: 2, descuento: 10000 }], marca_descuento: UE },
   { id: 27, nombre: "Potasio citrato 120 caps UE", precio: 85000, stock: 5, activo: true, price_tiers: [{ min_cantidad: 2, descuento: 10000 }], marca_descuento: UE },
   { id: 28, nombre: "Magnesio citrato 120 caps UE", precio: 85000, stock: 5, activo: true, marca_descuento: UE },
@@ -158,6 +159,8 @@ test("Delivery pago: instruye a no repreguntar cantidad", () => {
 });
 
 import { buildConversationStateGuard, sanitizeLiveInventoryForPromoFreeDelivery } from "../src/services/ai.service";
+import { adaptFollowUpMessageForContext, getNextFollowUpAllowedTime } from "../src/services/followup.service";
+import { formatMatchingInventory } from "../src/services/store-inventory.service";
 
 test("Escalera de entrega: encargado -> MotoBolt -> vendedora", () => {
   const base = [
@@ -204,8 +207,8 @@ test("Promo con delivery gratis sin ciudad: instruye delivery gratis desde 1 uni
   assert.match(q.instruccionParaElBot, /PROHIBIDO decir 'desde 150\.000 Gs\.'/i);
 });
 
-test("Busqueda de repuestos sin match en web remite a Promocion activa y Conocimiento", () => {
-  const r: any = searchProductsTool(catalog, "repuestos", "", { promoFreeDelivery: true });
+test("Busqueda de accesorio sin match en web remite a Promocion activa y Conocimiento", () => {
+  const r: any = searchProductsTool(catalog, "accesorio inexistente", "", { promoFreeDelivery: true });
   assert.equal(r.resultados.length, 0);
   assert.match(r.nota, /Promoción activa|Conocimiento del negocio/);
   assert.doesNotMatch(r.nota, /Preguntale al cliente qué producto busca/);
@@ -237,9 +240,29 @@ test("Ritmo consultivo: frena cierre apurado cuando el cliente duda o consulta u
     true,
   );
   assert.match(guide, /Ritmo de conversación consultiva/);
-  assert.match(guide, /PROHIBIDO.*pack de 2.*cuántos te llevás/is);
+  assert.match(guide, /ESTRICTAMENTE PROHIBIDO.*zona o dirección/is);
   assert.equal(hasExplicitOrderOrDeliverySignal("FILTRO quiero más info"), false);
+  assert.equal(hasExplicitOrderOrDeliverySignal("FILTRO ¡Hola! Quiero hacer un pedido con delivery gratis"), false);
+  assert.equal(
+    isConsultativeDiscoveryTurn([{ role: "user", content: "FILTRO ¡Hola! Quiero hacer un pedido con delivery gratis" }], true),
+    true,
+  );
   assert.equal(hasExplicitOrderOrDeliverySignal("Quiero 2 filtros para San Lorenzo"), true);
+
+  const fullPrompt = [
+    "## Estrategia comercial",
+    "- beneficios",
+    "## Reglas de horarios de delivery y MotoBolt",
+    "- motobolt",
+    "## Secuencia obligatoria de cierre (RESUMEN -> CONFIRMACION)",
+    "- pedir direccion",
+    "## Reglas de seguridad",
+    "- ok",
+  ].join("\n");
+  const pruned = pruneSystemPromptForDiscovery(fullPrompt);
+  assert.doesNotMatch(pruned, /MotoBolt|Secuencia obligatoria de cierre|pedir direccion/);
+  assert.match(pruned, /Estrategia comercial/);
+  assert.match(pruned, /Reglas de seguridad/);
 
   // Via rapida: no frena si ya pide comprar, dice ciudad o pregunta precio directo
   assert.equal(
@@ -281,4 +304,32 @@ test("Pedido de foto real sin IA deriva a vendedora con horario y prohibe seguir
     isConsultativeDiscoveryTurn([{ role: "user", content: "quiero foto real sin ia" }], true),
     false,
   );
+});
+
+test("Variantes en API web: filtro de repuesto aparece en busqueda/inventario y cotiza a 40.000 Gs.", () => {
+  const search: any = searchProductsTool(catalog, "filtro de repuesto");
+  assert.equal(search.resultados.length, 1);
+  assert.equal(search.resultados[0].variantes[0].nombre, "Filtro de Repuesto para el purificador");
+  assert.equal(search.resultados[0].variantes[0].precioGs, 40000);
+
+  const inv = formatMatchingInventory(catalog, [{ role: "user", content: "tienen filtro de repuesto?" }]);
+  assert.match(inv, /Filtro de Repuesto para el purificador \(40\.000 Gs\., DISPONIBLE\)/);
+
+  const q = quoteOrder(catalog, [{ producto: "Filtro de Repuesto para el purificador", cantidad: 1 }], "Luque");
+  assert.equal(q.lineas[0].precioUnitarioAplicadoGs, 40000);
+  assert.equal(q.subtotalGs, 40000);
+});
+
+test("Follow-up adapta 'suplementos' a Filtro Purificador y evita enviar de madrugada", () => {
+  const adapted = adaptFollowUpMessageForContext(
+    "Hola! Quedaste con alguna duda sobre nuestros suplementos? Contame en que te puedo ayudar.",
+    { activePromo: { name: "Filtro Purificador", category: "hogar" }, recentText: "purificador de agua" },
+  );
+  assert.doesNotMatch(adapted, /suplementos/i);
+  assert.match(adapted, /Filtro Purificador de Agua/);
+
+  const twoAmPy = new Date("2026-12-18T05:39:00Z"); // 02:39 PY
+  assert.notEqual(getNextFollowUpAllowedTime(twoAmPy), null);
+  const elevenAmPy = new Date("2026-12-18T14:00:00Z"); // 11:00 PY
+  assert.equal(getNextFollowUpAllowedTime(elevenAmPy), null);
 });

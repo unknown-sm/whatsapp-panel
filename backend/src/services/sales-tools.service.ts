@@ -1,5 +1,6 @@
 import {
   fetchStoreProducts,
+  getStoreProductVariants,
   isComboProduct,
   resolveProductImageUrl,
   searchStoreProducts,
@@ -108,6 +109,25 @@ export function resolveProduct(products: StoreProduct[], ref: string): StoreProd
   const nq = norm(q);
   const exact = active.find((p) => norm(p.nombre) === nq || (p.sku && norm(p.sku) === nq));
   if (exact) return exact;
+
+  // Si coincide específicamente con una variante (ej. "Filtro de Repuesto para el purificador" o "repuesto"),
+  // y la consulta menciona términos propios de la variante que NO están en el nombre del producto padre,
+  // devolvemos un producto virtual con el nombre, precio y stock de esa variante.
+  const qTokens = nq.split(/\s+/).filter((t) => t.length >= 3);
+  for (const p of active) {
+    const np = norm(p.nombre);
+    for (const v of getStoreProductVariants(p)) {
+      const nv = norm(v.nombre);
+      if (nv === nq) {
+        return { ...p, nombre: v.nombre, precio: v.precio, stock: v.stock, price_tiers: [], variantes: [] };
+      }
+      const hasVariantSpecificToken = qTokens.some((t) => nv.includes(t) && !np.includes(t));
+      if (hasVariantSpecificToken && qTokens.every((t) => nv.includes(t) || np.includes(t))) {
+        return { ...p, nombre: v.nombre, precio: v.precio, stock: v.stock, price_tiers: [], variantes: [] };
+      }
+    }
+  }
+
   return searchStoreProducts(active, q, { limit: 1, includeOutOfStock: true, hitsFirst: true }).results[0]?.product ?? null;
 }
 
@@ -287,12 +307,19 @@ export function searchProductsTool(
         .filter((t) => Number(t.descuento) > 0)
         .map((t) => `${t.min_cantidad}+ u: ${fmt(Number(p.precio) - Number(t.descuento))} c/u`);
       const bu = brandUnitPrice(p);
+      const variants = getStoreProductVariants(p).map((v) => ({
+        nombre: v.nombre,
+        precioGs: v.precio,
+        disponible: v.stock > 0,
+      }));
       return {
         id: p.id,
         nombre: p.nombre,
         precioGs: Number(p.precio) || 0,
         disponible: Number(p.stock ?? 0) > 0,
         esCombo: isComboProduct(p.nombre),
+        ...(p.descripcion?.trim() ? { descripcion: p.descripcion.trim().slice(0, 180) } : {}),
+        ...(variants.length ? { variantes: variants } : {}),
         promosPorCantidad: tiers,
         descuentoMarca:
           bu !== null && p.marca_descuento

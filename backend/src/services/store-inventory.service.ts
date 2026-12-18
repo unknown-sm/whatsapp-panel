@@ -15,6 +15,12 @@ export interface StoreBrandDiscount {
   etiqueta?: string | null;
 }
 
+export interface StoreVariant {
+  nombre: string;
+  precio: number;
+  stock: number;
+}
+
 export interface StoreProduct {
   id: number;
   nombre: string;
@@ -28,12 +34,25 @@ export interface StoreProduct {
   subcategoria?: string | null;
   slug?: string | null;
   imagen?: string | null;
+  descripcion?: string | null;
   delivery_gratis?: boolean | number;
   etiquetas?: string[];
   price_tiers?: StorePriceTier[];
   marca_descuento?: StoreBrandDiscount | null;
+  variantes?: StoreVariant[] | null;
   crosssell?: number[];
   upsell?: number[];
+}
+
+export function getStoreProductVariants(p: StoreProduct): StoreVariant[] {
+  if (!Array.isArray(p.variantes)) return [];
+  return p.variantes
+    .filter((v) => v && typeof v.nombre === "string" && v.nombre.trim())
+    .map((v) => ({
+      nombre: v.nombre.trim(),
+      precio: Number(v.precio) || 0,
+      stock: Number(v.stock ?? 0),
+    }));
 }
 
 const CACHE_TTL_MS = 30_000;
@@ -80,8 +99,11 @@ function scoreMatchingProducts(products: StoreProduct[], terms: string[]) {
   return products
     .filter((p) => p && p.activo !== false && typeof p.nombre === "string")
     .map((p) => {
+      const variantText = getStoreProductVariants(p)
+        .map((v) => v.nombre)
+        .join(" ");
       const haystack = normalize(
-        `${p.nombre} ${p.sku || ""} ${p.marca || ""} ${p.categoria || ""} ${p.subcategoria || ""} ${p.slug || ""}`,
+        `${p.nombre} ${p.sku || ""} ${p.marca || ""} ${p.categoria || ""} ${p.subcategoria || ""} ${p.slug || ""} ${variantText}`,
       );
       const hits = terms.reduce((acc, term) => acc + (termMatches(term, haystack) ? 1 : 0), 0);
       return { product: p, hits };
@@ -422,6 +444,16 @@ export function formatMatchingInventory(
     }
     for (const promo of formatPromotions(p)) {
       parts.push(`  ${promo}`);
+    }
+    const variants = getStoreProductVariants(p);
+    if (variants.length) {
+      const varText = variants
+        .map((v) => `${v.nombre} (${formatPriceGs(v.precio)}, ${v.stock > 0 ? "DISPONIBLE" : "AGOTADO"})`)
+        .join("; ");
+      parts.push(`  Variantes / repuestos / presentaciones: ${varText}`);
+    }
+    if (p.descripcion?.trim()) {
+      parts.push(`  Descripción: ${p.descripcion.trim().slice(0, 200)}`);
     }
     const relatedIds = [...new Set([...(p.upsell || []), ...(p.crosssell || [])])].filter((id) => id !== p.id);
     const relatedAvailable = relatedIds

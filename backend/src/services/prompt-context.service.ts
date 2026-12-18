@@ -76,6 +76,32 @@ export function pruneSystemPromptForZone(prompt: string, zone: ConversationZone)
   return out.join("\n");
 }
 
+const DROP_SECTIONS_IN_DISCOVERY = [
+  "## Reglas de horarios de delivery y MotoBolt",
+  "## Secuencia obligatoria de cierre",
+  "## Reglas de pago y dirección para el cierre",
+  "## Registro automático de pedido confirmado",
+];
+
+/** En etapa de consulta inicial (sin señal de compra), quita bloques de cierre/GPS/delivery para evitar que el bot empuje la venta antes de tiempo. */
+export function pruneSystemPromptForDiscovery(prompt: string): string {
+  const lines = prompt.split(/\r?\n/);
+  const out: string[] = [];
+  let skipping = false;
+  for (const line of lines) {
+    if (skipping) {
+      if (line.startsWith("## ")) skipping = false;
+      else continue;
+    }
+    if (DROP_SECTIONS_IN_DISCOVERY.some((h) => line.startsWith(h))) {
+      skipping = true;
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
 const BUYING_INTENT_RE =
   /\b(?:quiero\s*\d+|llevo\s*\d+|dame\s*\d+|\d+\s*(?:quiero|llevo|unidad|unidades|frasco|frascos)|el\s+de\s+\d+|pack\s+de\s+\d+|voy\s+a\s+llevar|me\s+(?:llevo|interesa\s+llevar)|quiero\s+(?:comprar|pedir|el\s+combo|uno|una)|hacer\s+(?:un|el)\s+pedido|c[oó]mo\s+(?:hago\s+para\s+pedir|pido|hacemos|se\s+pide|compro)|mandame|enviame|agendame|pasame\s+(?:uno|una|tu)|confirm[oa]|resumen|dale\s+me\s+sirve|hacen\s+(?:env[ií]o|delivery)|cu[aá]nto\s+(?:cuesta|sale|vale|es)|(?:qu[eé]\s+)?precio|se\s+paga\s+al\s+recibir|formas?\s+de\s+pago|para\s+(?:asuncion|san\s+lorenzo|luque|lambare|fernando|capiata|ypane|itaugua|itagua|aregua|limpio|encarnacion|ciudad\s+del\s+este|concepcion|pedro\s+juan|villarrica|coronel\s+oviedo|caaguazu|pilar|caacupe|paraguari))\b/i;
 
@@ -104,11 +130,23 @@ export function isConsultativeDiscoveryTurn(
   const lastUser = normalizeCityText(userMsgs[userMsgs.length - 1].content || "");
   if (!lastUser) return false;
 
-  // Si ya envió pin GPS, pide foto real (debe derivar a vendedora) o tiene intención explícita de compra/ciudad/cotización, no aplicar fase consultiva
+  // Si ya envió pin GPS o pide foto real (debe derivar a vendedora), no aplicar fase consultiva
   if (/ubicacion gps de whatsapp recibida/i.test(lastUser)) return false;
   if (/\b(?:foto|fotos|imagen|video)\s+(?:real|reales|casera|propia)|\bsin\s+(?:ia|inteligencia\s+artificial)\b/i.test(lastUser)) {
     return false;
   }
+
+  // En el primer mensaje (cuando recién toca el anuncio o saluda con plantilla de Meta tipo
+  // "quiero hacer un pedido con delivery"), solo salimos de consulta si ya dijo ciudad, cantidad numérica o preguntó cómo pedir/comprar.
+  if (userMsgs.length === 1) {
+    if (hasExplicitOrderOrDeliverySignal(lastUser)) return false;
+    if (/\b(?:c[oó]mo\s+(?:hago\s+para\s+pedir|pido|hacemos|se\s+pide|compro)|dale\s+me\s+sirve|quiero\s+comprar)\b/i.test(lastUser)) {
+      return false;
+    }
+    if (!hasActivePromo && /\b(?:cu[aá]nto\s+(?:cuesta|sale|vale)|precio)\b/i.test(lastUser)) return false;
+    return true;
+  }
+
   if (BUYING_INTENT_RE.test(lastUser)) return false;
 
   const { stage, zone } = detectStageAndZone(messages);
@@ -128,11 +166,6 @@ export function isConsultativeDiscoveryTurn(
     return true;
   }
 
-  // Primer mensaje neutro/saludo o llegada desde promo sin especificar cantidad ni compra
-  if (userMsgs.length === 1 && (hasActivePromo || userMsgs[0].content.trim().length < 80)) {
-    return true;
-  }
-
   return false;
 }
 
@@ -142,10 +175,10 @@ export function buildConsultativeSalesGuidance(
 ): string {
   if (!isConsultativeDiscoveryTurn(messages, hasActivePromo)) return "";
   return [
-    "## Ritmo de conversación consultiva (PRIORIDAD — NO desesperar por vender)",
-    "- El cliente todavía NO dio señal de querer comprar ahora: está consultando o evaluando si le sirve.",
-    "- Respondé su duda o necesidad con calidez y explicá **1 o 2 beneficios concretos y útiles** (practicidad, ahorro en casa o bienestar diario sin afirmaciones médicas).",
-    "- Preguntale con naturalidad qué necesita saber, cómo lo piensa usar o **en qué lo podés ayudar** (ej.: *'¿Tenés alguna duda de cómo se usa o qué te gustaría saber?'*).",
-    "- **PROHIBIDO** en esta etapa ofrecer el pack de 2, hablar de ahorro por cantidad, ni preguntar *'¿cuántos te llevás?'*, *'¿1 o 2?'* o *'¿de qué ciudad sos?'*: recién entrá en venta cuando el cliente pida precio, envío, ciudad o diga que quiere llevar.",
+    "## Ritmo de conversación consultiva (PRIORIDAD ABSOLUTA — NO desesperar por vender)",
+    "- El cliente todavía NO dijo si quiere comprar ni pidió coordinar entrega: recién está consultando o mirando.",
+    "- Respondé cualquier duda que tenga con calidez y explicá **1 o 2 beneficios concretos y útiles** del producto (practicidad, facilidad de uso o bienestar diario sin afirmaciones médicas).",
+    "- Preguntale con naturalidad qué necesita saber, cómo lo piensa usar o **en qué lo podés ayudar** (ej.: *'¿Tenés alguna duda sobre cómo funciona o en qué te puedo ayudar?'*).",
+    "- **ESTRICTAMENTE PROHIBIDO** en este mensaje pedir *'decime tu zona o dirección'*, *'¿de qué ciudad sos?'*, *'¿cuántos te llevás?'*, ofrecer pack de 2, o decir *'lo coordinamos para el envío'*: recién entrá en venta cuando el cliente pida precio, envío, ciudad o diga que quiere llevar.",
   ].join("\n");
 }

@@ -239,13 +239,13 @@ function stripTrailingSalesPushOnHandoff(text: string, escalateToHuman: boolean)
 }
 
 const OPENER_PUSH_SENTENCE_RE =
-  /(?:el\s+delivery\s+gratis\s+ya\s+va\s+incluido[^.\n!?]*[.!?]?|delivery\s+gratis\s+(?:desde\s+1|en\s+asunci[oó]n)[^.\n!?]*[.!?]?|¡?qu[eé]\s+bueno\s+que\s+quer[eé]s\s+llevarte[^.\n!?]*[.!?]?|\([^)]*(?:pack\s+de\s+2|1\s+o\s+(?:el\s+)?(?:pack\s+de\s+)?2|ahorro)[^)]*\))/gi;
+  /(?:el\s+delivery\s+gratis\s+ya\s+va\s+incluido[^.\n!?]*[.!?]?|delivery\s+gratis\s+(?:desde\s+1|en\s+asunci[oó]n)[^.\n!?]*[.!?]?|¡?qu[eé]\s+bueno(?:,\s*|\s+que\s+)(?:quer[eé]s\s+llevarte|lo\s+coordinamos)[^.\n!?]*[.!?]?|(?:decime|pasame|indicame|mandame)\s+tu\s+(?:zona|direcci[oó]n|ciudad|ubicaci[oó]n)[^.\n!?]*[.!?]?|[^.\n!?]*\b(?:te\s+confirmo\s+todo\s+para\s+el\s+env[ií]o|coordinamos\s+al\s+toque)\b[^.\n!?]*[.!?]?|\([^)]*(?:pack\s+de\s+2|1\s+o\s+(?:el\s+)?(?:pack\s+de\s+)?2|ahorro)[^)]*\))/gi;
 const OPENER_PUSH_QUESTION_RE =
-  /¿[^?]*\b(?:cu[aá]ntos?|cu[aá]ntas?|te\s+gustar[ií]a\s+llevar|te\s+llev[aá]s|quer[eé]s\s+llevar|1\s+o\s+2|pack\s+de\s+2|de\s+qu[eé]\s+ciudad|desde\s+qu[eé]\s+ciudad)\b[^?]*\?/gi;
+  /¿[^?]*\b(?:cu[aá]ntos?|cu[aá]ntas?|te\s+gustar[ií]a\s+llevar|te\s+llev[aá]s|quer[eé]s\s+llevar|1\s+o\s+2|pack\s+de\s+2|de\s+qu[eé]\s+ciudad|desde\s+qu[eé]\s+ciudad|qu[eé]\s+zona|cu[aá]l\s+es\s+tu\s+(?:zona|direcci[oó]n|ciudad))\b[^?]*\?/gi;
 
 /**
- * Evita que el mensaje automático posterior a las fotos de una promo suene apurado por vender
- * (p. ej. "¿Cuántos te gustaría llevar? Tenés el de 1 o el pack de 2") cuando el cliente aún no dio señal de compra.
+ * Evita que el bot suene apurado por vender (p. ej. "Decime tu zona o dirección",
+ * "¿Cuántos te gustaría llevar?", "Tenés el de 1 o el pack de 2") cuando el cliente aún no dio señal de compra.
  */
 export function sanitizePromoOpenerText(
   text: string,
@@ -266,8 +266,14 @@ export function sanitizePromoOpenerText(
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-  // Limpiar emojis o signos sueltos que hayan quedado al final tras quitar el empuje
-  cleaned = cleaned.replace(/^[\s.,!?;:👋💧🌿✨]+$/g, "").trim();
+  // Si solo quedó un saludo corto con emojis ("¡Hola! 🎉 🚚") sin contenido útil, reemplazar por saludo consultivo real
+  const withoutGreetingAndEmoji = cleaned
+    .replace(/^[¡!]?\s*(?:hola|buenas?|buen\s+d[ií]a|buenas\s+(?:tardes|noches))\b[!.¡?\s]*/gi, "")
+    .replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}\s.,!?;:🚚🎉👋💧🌿✨]+/gu, "")
+    .trim();
+  if (!withoutGreetingAndEmoji) {
+    cleaned = "";
+  }
 
   const cat = String(options.category || "").toLowerCase();
   const gentleFollowUp =

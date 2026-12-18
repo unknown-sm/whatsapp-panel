@@ -4,7 +4,12 @@ import OpenAI from "openai";
 import { Anthropic } from "@anthropic-ai/sdk";
 import { getKnowledgeContent } from "./knowledge.service";
 import { getLiveInventoryContext } from "./store-inventory.service";
-import { buildConsultativeSalesGuidance, detectStageAndZone, pruneSystemPromptForZone } from "./prompt-context.service";
+import {
+  buildConsultativeSalesGuidance,
+  detectStageAndZone,
+  pruneSystemPromptForDiscovery,
+  pruneSystemPromptForZone,
+} from "./prompt-context.service";
 import { SALES_TOOLS_OPENAI, buildSalesToolContext, executeSalesTool } from "./sales-tools.service";
 import { encrypt, decrypt, isEncrypted } from "./crypto.service";
 import { detectInteriorTrustNeed } from "./encomienda-proof.service";
@@ -977,6 +982,7 @@ export async function generateResponse(
     systemPrompt = pruneSystemPromptForZone(systemPrompt, detectStageAndZone(messages).zone);
     const consultativeGuidance = buildConsultativeSalesGuidance(messages, options?.hasActivePromo);
     if (consultativeGuidance) {
+      systemPrompt = pruneSystemPromptForDiscovery(systemPrompt);
       systemPrompt += `\n\n${consultativeGuidance}`;
     }
     if (stateGuard) {

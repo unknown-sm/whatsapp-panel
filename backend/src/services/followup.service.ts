@@ -73,6 +73,64 @@ export async function getFollowUpStats(orgId?: string) {
  * (inbound/outbound/asignación de bot). El cron luego solo consulta las filas
  * vencidas (`nextFollowUpDueAt <= now`) en vez de escanear todas las activas.
  */
+const FOLLOWUP_OPEN_HOUR = 8;
+const FOLLOWUP_CLOSE_HOUR = 21;
+
+function getParaguayHour(date: Date): number {
+  const hourStr = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Asuncion",
+    hour: "2-digit",
+    hour12: false,
+  }).format(date);
+  const h = Number(hourStr);
+  return Number.isFinite(h) ? (h === 24 ? 0 : h) : 12;
+}
+
+/** Devuelve la próxima hora hábil de follow-up (08:15 AM Paraguay) si estamos en horario nocturno/madrugada. */
+export function getNextFollowUpAllowedTime(now = new Date()): Date | null {
+  const hour = getParaguayHour(now);
+  if (hour >= FOLLOWUP_OPEN_HOUR && hour < FOLLOWUP_CLOSE_HOUR) {
+    return null;
+  }
+  const waitHours = hour < FOLLOWUP_OPEN_HOUR ? FOLLOWUP_OPEN_HOUR - hour : 24 - hour + FOLLOWUP_OPEN_HOUR;
+  return new Date(now.getTime() + waitHours * 60 * 60 * 1000 + 15 * 60 * 1000);
+}
+
+/**
+ * Evita que una regla de follow-up escrita genéricamente para "suplementos" se envíe
+ * hablando de suplementos a clientes que consultaron por filtros/hogar u otro producto.
+ */
+export function adaptFollowUpMessageForContext(
+  rawMessage: string,
+  context: {
+    activePromo?: { name?: string | null; category?: string | null; message?: string | null } | null;
+    recentText?: string;
+  },
+): string {
+  const msg = String(rawMessage || "").trim();
+  if (!msg || !/suplemento/i.test(msg)) return msg;
+
+  const promoName = context.activePromo?.name?.trim() || "";
+  const promoCat = (context.activePromo?.category || "").toLowerCase();
+  const combined = `${promoName} ${context.activePromo?.message || ""} ${context.recentText || ""}`.toLowerCase();
+  const isHomeOrFilter =
+    promoCat === "hogar" ||
+    /\b(filtro|purificador|canilla|goma|sello|hogar|repuesto|grifo)\b/i.test(combined);
+
+  if (!isHomeOrFilter && promoCat === "suplementos") return msg;
+  if (!isHomeOrFilter && !promoName) return msg;
+
+  const replacement = /\b(filtro|purificador)\b/i.test(combined)
+    ? "el *Filtro Purificador de Agua*"
+    : promoName
+      ? `*${promoName}*`
+      : "nuestros productos";
+
+  return msg
+    .replace(/\bnuestros\s+suplementos\b/gi, replacement)
+    .replace(/\bsuplementos\b/gi, replacement);
+}
+
 export async function refreshFollowUpSchedule(conversationId: string) {
   const conv = await prisma.conversation.findUnique({
     where: { id: conversationId },
@@ -110,6 +168,15 @@ export async function checkFollowUps() {
 
   for (const conv of conversations) {
     try {
+      const deferTo = getNextFollowUpAllowedTime(now);
+      if (deferTo) {
+        await prisma.conversation.update({
+          where: { id: conv.id },
+          data: { nextFollowUpDueAt: deferTo },
+        });
+        continue;
+      }
+
       const rules = await prisma.followUpRule.findMany({
         where: { botId: conv.botId!, isActive: true },
         orderBy: { delayHours: "asc" },
@@ -136,13 +203,24 @@ export async function checkFollowUps() {
       const attemptCount = conv.followUpAttempts.filter((a) => a.ruleId === rule.id).length;
       const window = await canSendFreeForm(conv.contactId);
 
+      const recentMsgs = await prisma.message.findMany({
+        where: { conversationId: conv.id },
+        orderBy: { timestamp: "desc" },
+        take: 6,
+        select: { content: true },
+      });
+      const adaptedMessage = adaptFollowUpMessageForContext(rule.message, {
+        activePromo: (conv.contextVars as any)?.activePromo,
+        recentText: recentMsgs.map((m) => m.content || "").join(" "),
+      });
+
       let sent = false;
       let status = "sent";
-      let content = rule.message;
+      let content = adaptedMessage;
 
       if (window.allowed) {
         // Ventana de 24h abierta o Free Entry Point de 72h activo: texto libre
-        sent = await sendWhatsAppMessage(conv.contact.phone, rule.message);
+        sent = await sendWhatsAppMessage(conv.contact.phone, adaptedMessage);
         if (sent) trackOutbound(conv.contactId).catch(() => {});
       } else if (rule.templateId && conv.orgId) {
         // Ventana cerrada: solo template aprobado (gratis si hay FEP activo)

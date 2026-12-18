@@ -17,7 +17,8 @@ import { getKnowledgeContent } from "./knowledge.service";
 import { getLiveInventoryContext } from "./store-inventory.service";
 import { getPlaybookPromptForContact } from "./playbook.service";
 import { findMatchingPromoForBot, formatActivePromoPrompt } from "./promo.service";
-import { prepareBotResponse, isGenericOrEmojiContactName, shouldUpgradeContactName } from "./bot-response.service";
+import { hasExplicitOrderOrDeliverySignal } from "./prompt-context.service";
+import { prepareBotResponse, sanitizePromoOpenerText, isGenericOrEmojiContactName, shouldUpgradeContactName } from "./bot-response.service";
 import { normalizeParaguayPhone } from "./contact-import.service";
 import { MessageBatcher } from "./message-batcher.service";
 import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
@@ -1017,58 +1018,75 @@ async function processBotFlow(conversation: any, userMessage: string) {
             const sentLead = sentExtraCount > 0
               ? `ACABAS DE ENVIAR las ${totalImgs} imágenes de la galería y el texto inicial de arriba al cliente.`
               : "ACABAS DE ENVIAR la imagen y el texto inicial de arriba al cliente.";
-            const promoAlreadyHasPrice = /\b\d[\d.]*\s*(?:gs|guaran[ií]es)\b|\b\d{2,3}\.\d{3}\b/i.test(
-              matchedPromo.message || "",
-            );
-            const cat = String(activePromo.category || "").toLowerCase();
-            const openerExample =
-              cat === "hogar"
-                ? 'Ejemplo de tono: "Ahí te pasé las fotos para que lo veas bien 💧 ¿Lo buscás para uso diario en la cocina o tenés alguna duda práctica sobre cómo se instala?"'
-                : 'Ejemplo de tono: "Ahí te pasé toda la info 🌿 Contame, ¿para qué objetivo puntual lo estabas buscando o es la primera vez que lo vas a probar?"';
-            const openerInstruction = [
-              formatActivePromoPrompt(activePromo),
-              sentLead,
-              promoAlreadyHasPrice
-                ? "**PROHIBIDO volver a decir precios, montos en Gs. ni repetir lo que ya dice el texto o la imagen.** El cliente los acaba de leer hace 2 segundos."
-                : "NO repitas la lista larga de características que ya están en la imagen/texto.",
-              "Envia SOLO 1 a 2 líneas cálidas y humanas para iniciar una charla real (sin sonar apurado ni vendedor desesperado):",
-              "- Si el cliente ya hizo una pregunta concreta en su primer mensaje, respóndela directo y claro.",
-              "- Si solo saludó o pidió info de la promo, conectá con empatía sin repetir el flyer y hacé **1 sola pregunta genuina sobre su necesidad, uso o si tiene alguna duda**.",
-              openerExample,
-              "- **PROHIBIDO** pedir '¿cuántas unidades te llevás?' o '¿de qué ciudad escribís?' en este primer mensaje, salvo que el cliente ya haya pedido comprar una cantidad o preguntado por envío en su primer mensaje.",
-            ].join("\n");
-            const openerMessages: { role: string; content: string }[] = [];
-            const sys = bot.systemPrompt || cfg.systemPrompt;
-            if (sys) openerMessages.push({ role: "system", content: sys });
-            openerMessages.push({ role: "user", content: userMessage });
-
             const [knowledge, playbookPrompt, deliveryZones] = await Promise.all([
               getKnowledgeContent(bot.id),
               getPlaybookPromptForContact(conversation.contactId).catch(() => ""),
               getDeliveryZonesConfig(conversation.orgId).catch(() => DEFAULT_DELIVERY_ZONES_CONFIG),
             ]);
-            const rawOpener = await generateResponse(configId, openerMessages, {
-              botId: bot.id,
-              knowledge,
-              liveInventory: "",
-              playbookPrompt,
-              promoPrompt: openerInstruction,
-              hasActivePromo: true,
-              deliveryZones,
-              disableTools: promoAlreadyHasPrice,
-              maxTokens: 160,
-            });
+            const clientGaveOrderSignal = hasExplicitOrderOrDeliverySignal(userMessage);
+            let rawOpener = "";
+            if (!clientGaveOrderSignal) {
+              const cat = String(activePromo.category || "").toLowerCase();
+              const nicheRule =
+                cat === "suplementos"
+                  ? "Nicho: SUPLEMENTOS. Hablá con enfoque de bienestar diario y constancia (CERO afirmaciones médicas de curar/tratar/prevenir enfermedades). Ejemplo de cierre: 'Ahí te pasé la info 🌿 Contame, ¿para qué objetivo lo buscás o tenés alguna duda en particular?'"
+                  : "Nicho: HOGAR / PRODUCTOS PRÁCTICOS. Destacá 1 beneficio útil (ej. facilidad de uso, practicidad, ahorro en casa) que sume valor a la foto. Ejemplo de cierre: 'Ahí te pasé las fotos para que lo veas bien 💧 Va directo en minutos sin herramientas. ¿Tenés alguna duda de cómo funciona o en qué te puedo ayudar?'";
+              const dedicatedOpenerPrompt = [
+                "Sos una asesora cálida y humana de Seiva (Paraguay) atendiendo por WhatsApp.",
+                `El cliente acaba de recibir la foto, el texto inicial y ${totalImgs} imagen(es) de la promo: *${activePromo.name}*.`,
+                activePromo.aiContext?.trim() ? `Detalles clave de este producto: ${activePromo.aiContext.trim()}` : "",
+                knowledge ? `Información oficial del producto (usala solo si preguntan dudas concretas, sin copiar precios):\n${knowledge.slice(0, 2000)}` : "",
+                nicheRule,
+                "REGLAS ESTRICTAS (OBLIGATORIO):",
+                "- Escribí SOLO 1 o 2 líneas cortas, amables y aireadas.",
+                "- Si el cliente ya hizo una pregunta puntual en su primer mensaje (ej. instalación, cómo funciona, repuestos), respondé esa duda primero con claridad.",
+                "- Si solo saludó o vino desde el anuncio sin preguntar algo puntual: hablá brevemente de 1 beneficio real y preguntale cómo podés ayudarlo o qué necesita saber.",
+                "- **PROHIBIDO** mencionar precios, montos en Gs., packs de 1 o 2 unidades, delivery gratis, ni preguntar '¿cuántos te llevás?' o '¿de qué ciudad sos?'. Todavía no está comprando.",
+                "- Formato WhatsApp: *negrita* con 1 asterisco, 1 a 2 emojis variados (prohibido 😊).",
+              ]
+                .filter(Boolean)
+                .join("\n\n");
+              rawOpener = await generateResponse(configId, [{ role: "user", content: userMessage }], {
+                systemPrompt: dedicatedOpenerPrompt,
+                maxTokens: 160,
+              });
+            } else {
+              const openerInstruction = [
+                formatActivePromoPrompt(activePromo),
+                sentLead,
+                "El cliente ya indicó cantidad, ciudad o envío en su primer mensaje: respondé con calidez avanzando directo con lo que pidió.",
+              ].join("\n");
+              const openerMessages: { role: string; content: string }[] = [];
+              const sys = bot.systemPrompt || cfg.systemPrompt;
+              if (sys) openerMessages.push({ role: "system", content: sys });
+              openerMessages.push({ role: "user", content: userMessage });
+              rawOpener = await generateResponse(configId, openerMessages, {
+                botId: bot.id,
+                knowledge,
+                liveInventory: "",
+                playbookPrompt,
+                promoPrompt: openerInstruction,
+                hasActivePromo: true,
+                deliveryZones,
+                disableTools: false,
+                maxTokens: 220,
+              });
+            }
             if (rawOpener) {
-              const preparedOpener = prepareBotResponse(rawOpener, userMessage, knowledge, openerMessages);
-              if (preparedOpener.text) {
-                const sentOpener = await engine.sendText(contact.phone, preparedOpener.text);
+              const preparedOpener = prepareBotResponse(rawOpener, userMessage, knowledge, [{ role: "user", content: userMessage }]);
+              const safeOpenerText = sanitizePromoOpenerText(preparedOpener.text, {
+                userMessage,
+                category: activePromo.category,
+              });
+              if (safeOpenerText) {
+                const sentOpener = await engine.sendText(contact.phone, safeOpenerText);
                 if (sentOpener) {
                   const openerMsg = await prisma.message.create({
                     data: {
                       conversationId: conversation.id,
                       direction: "outbound",
                       type: "text",
-                      content: preparedOpener.text,
+                      content: safeOpenerText,
                     },
                   });
                   getIo().emit("message:new", { ...openerMsg, timestamp: openerMsg.timestamp.toISOString() });

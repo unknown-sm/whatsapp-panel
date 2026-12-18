@@ -1,4 +1,5 @@
 import { getParaguayHumanAttentionStatus } from "./ai.service";
+import { hasExplicitOrderOrDeliverySignal } from "./prompt-context.service";
 
 const IMAGE_DIRECTIVE = /\[\[IMAGEN:\s*(https?:\/\/[^\s\]]+)\s*\]\]/gi;
 const HANDOFF_DIRECTIVE = /\[\[DERIVAR_HUMANO\]\]/gi;
@@ -235,6 +236,54 @@ function stripTrailingSalesPushOnHandoff(text: string, escalateToHuman: boolean)
     if (p) kept.push(p);
   }
   return kept.join("\n\n").trim();
+}
+
+const OPENER_PUSH_SENTENCE_RE =
+  /(?:el\s+delivery\s+gratis\s+ya\s+va\s+incluido[^.\n!?]*[.!?]?|delivery\s+gratis\s+(?:desde\s+1|en\s+asunci[oó]n)[^.\n!?]*[.!?]?|¡?qu[eé]\s+bueno\s+que\s+quer[eé]s\s+llevarte[^.\n!?]*[.!?]?|\([^)]*(?:pack\s+de\s+2|1\s+o\s+(?:el\s+)?(?:pack\s+de\s+)?2|ahorro)[^)]*\))/gi;
+const OPENER_PUSH_QUESTION_RE =
+  /¿[^?]*\b(?:cu[aá]ntos?|cu[aá]ntas?|te\s+gustar[ií]a\s+llevar|te\s+llev[aá]s|quer[eé]s\s+llevar|1\s+o\s+2|pack\s+de\s+2|de\s+qu[eé]\s+ciudad|desde\s+qu[eé]\s+ciudad)\b[^?]*\?/gi;
+
+/**
+ * Evita que el mensaje automático posterior a las fotos de una promo suene apurado por vender
+ * (p. ej. "¿Cuántos te gustaría llevar? Tenés el de 1 o el pack de 2") cuando el cliente aún no dio señal de compra.
+ */
+export function sanitizePromoOpenerText(
+  text: string,
+  options: { userMessage: string; category?: string | null },
+): string {
+  const raw = String(text || "").trim();
+  if (!raw || hasExplicitOrderOrDeliverySignal(options.userMessage)) return raw;
+
+  const hadPush = OPENER_PUSH_SENTENCE_RE.test(raw) || OPENER_PUSH_QUESTION_RE.test(raw);
+  OPENER_PUSH_SENTENCE_RE.lastIndex = 0;
+  OPENER_PUSH_QUESTION_RE.lastIndex = 0;
+  if (!hadPush) return raw;
+
+  let cleaned = raw
+    .replace(OPENER_PUSH_SENTENCE_RE, "")
+    .replace(OPENER_PUSH_QUESTION_RE, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  // Limpiar emojis o signos sueltos que hayan quedado al final tras quitar el empuje
+  cleaned = cleaned.replace(/^[\s.,!?;:👋💧🌿✨]+$/g, "").trim();
+
+  const cat = String(options.category || "").toLowerCase();
+  const gentleFollowUp =
+    cat === "suplementos"
+      ? "¿Tenés alguna duda o para qué objetivo puntual lo buscás? 🌿"
+      : "¿Tenés alguna duda sobre cómo funciona o en qué te puedo ayudar? 💧";
+
+  if (!cleaned) {
+    return cat === "suplementos"
+      ? `¡Hola! Ahí te pasé toda la info para que la veas tranquila.\n\n${gentleFollowUp}`
+      : `¡Hola! Ahí te pasé las fotos para que lo veas bien.\n\n${gentleFollowUp}`;
+  }
+  if (!/\?/.test(cleaned)) {
+    return `${cleaned}\n\n${gentleFollowUp}`;
+  }
+  return cleaned;
 }
 
 function normalizeOffHoursHandoffTiming(

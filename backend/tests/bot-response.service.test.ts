@@ -5,6 +5,7 @@ import {
   extractCustomerNameFromOrderSummary,
   isGenericOrEmojiContactName,
   prepareBotResponse,
+  sanitizePromoOpenerText,
   shouldUpgradeContactName,
 } from "../src/services/bot-response.service";
 
@@ -559,4 +560,25 @@ test("detecta pase implicito a vendedora (foto real sin IA) y recorta preguntas 
     knowledge,
   );
   assert.equal(conditional.escalateToHuman, false);
+});
+
+test("sanitizePromoOpenerText elimina preguntas desesperadas de cantidad/pack tras enviar fotos", () => {
+  const desperate = [
+    "¡Hola! ¡Qué bueno que querés llevarte el filtro! El delivery gratis ya va incluido desde 1 unidad.",
+    "",
+    "¿Cuántos te gustaría llevar? (Tenés el de 1 o el pack de 2 con aún más ahorro) 💧",
+  ].join("\n");
+
+  const cleaned = sanitizePromoOpenerText(desperate, {
+    userMessage: "FILTRO hola quiero más información",
+    category: "hogar",
+  });
+  assert.doesNotMatch(cleaned, /cu[aá]ntos|pack de 2|delivery gratis/i);
+  assert.match(cleaned, /\?/);
+
+  const withSignal = sanitizePromoOpenerText(desperate, {
+    userMessage: "Quiero 2 filtros para Luque",
+    category: "hogar",
+  });
+  assert.equal(withSignal, desperate);
 });

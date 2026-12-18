@@ -77,13 +77,23 @@ export function pruneSystemPromptForZone(prompt: string, zone: ConversationZone)
 }
 
 const BUYING_INTENT_RE =
-  /\b(?:quiero\s*\d+|llevo\s*\d+|\d+\s*(?:quiero|llevo|unidad|unidades)|voy\s+a\s+llevar|mandame|enviame|agendame|confirm[oa]|resumen|pasame\s+tu|cu[aá]nto\s+(?:cuesta|sale|vale|es)\s*(?:el|la|los|las|con|todo)?|precio|para\s+(?:asuncion|san\s+lorenzo|luque|lambare|fernando|capiata|ypane|itaugua|itagua|aregua|limpio|encarnacion|ciudad\s+del\s+este|concepcion|pedro\s+juan|villarrica|coronel\s+oviedo|caaguazu|pilar|caacupe|paraguari))\b/i;
+  /\b(?:quiero\s*\d+|llevo\s*\d+|dame\s*\d+|\d+\s*(?:quiero|llevo|unidad|unidades|frasco|frascos)|el\s+de\s+\d+|pack\s+de\s+\d+|voy\s+a\s+llevar|me\s+(?:llevo|interesa\s+llevar)|quiero\s+(?:comprar|pedir|el\s+combo|uno|una)|hacer\s+(?:un|el)\s+pedido|c[oó]mo\s+(?:hago\s+para\s+pedir|pido|hacemos|se\s+pide|compro)|mandame|enviame|agendame|pasame\s+(?:uno|una|tu)|confirm[oa]|resumen|dale\s+me\s+sirve|hacen\s+(?:env[ií]o|delivery)|cu[aá]nto\s+(?:cuesta|sale|vale|es)|(?:qu[eé]\s+)?precio|se\s+paga\s+al\s+recibir|formas?\s+de\s+pago|para\s+(?:asuncion|san\s+lorenzo|luque|lambare|fernando|capiata|ypane|itaugua|itagua|aregua|limpio|encarnacion|ciudad\s+del\s+este|concepcion|pedro\s+juan|villarrica|coronel\s+oviedo|caaguazu|pilar|caacupe|paraguari))\b/i;
+
+const EXPLICIT_ORDER_DATA_RE =
+  /\b(?:quiero\s*\d+|llevo\s*\d+|dame\s*\d+|\d+\s*(?:quiero|llevo|unidad|unidades)|para\s+(?:asuncion|san\s+lorenzo|luque|lambare|fernando|capiata|ypane|itaugua|itagua|aregua|limpio|encarnacion|ciudad\s+del\s+este|concepcion|pedro\s+juan|villarrica|coronel\s+oviedo|caaguazu|pilar|caacupe|paraguari)|hacen\s+(?:env[ií]o|delivery)|cu[aá]nto\s+sale\s+el\s+(?:env[ií]o|delivery)|se\s+paga\s+al\s+recibir)\b/i;
 
 const SHORT_QTY_OR_CONFIRM_RE = /^\s*(?:\d{1,2}|uno|una|dos|tres|si|sí|dale|ok|confirmo|listo)\b/i;
 
+/** Devuelve true si el cliente expresó en ese mensaje cantidad, ciudad, logística o intención explícita de pedido/envío. */
+export function hasExplicitOrderOrDeliverySignal(text: string): boolean {
+  const norm = normalizeCityText(text || "");
+  if (!norm) return false;
+  return EXPLICIT_ORDER_DATA_RE.test(norm) || DAILY_RE.test(norm) || INTERIOR_RE.test(norm);
+}
+
 /**
  * Devuelve true cuando el cliente está consultando, saludando o preguntando dudas sin haber
- * expresado todavía intención directa de cerrar/cotizar cantidad o envío.
+ * expresado todavía señal clara de querer comprar/cotizar (entrar en venta solo cuando esté listo).
  */
 export function isConsultativeDiscoveryTurn(
   messages: { role: string; content: string }[],
@@ -132,10 +142,10 @@ export function buildConsultativeSalesGuidance(
 ): string {
   if (!isConsultativeDiscoveryTurn(messages, hasActivePromo)) return "";
   return [
-    "## Ritmo de conversación consultiva (PRIORIDAD — NO sonar desesperado)",
-    "- El cliente recién consulta o tiene dudas: todavía NO definió compra ni dio cantidad/ciudad.",
-    "- Primero respondé su pregunta o necesidad con calidez y 1 beneficio práctico claro.",
-    "- Luego hacé **1 sola pregunta amable sobre su necesidad, objetivo o uso** (ej. en suplementos: *'¿Qué objetivo buscás mejorar hoy o ya lo probaste antes?'*; en hogar/filtro: *'¿Lo buscás para uso diario en tu cocina o querés resolver algún tema puntual del agua?'*).",
-    "- **PROHIBIDO** en esta respuesta pedirle *'¿cuántas unidades te llevás?'* o *'¿de qué ciudad nos escribís?'*: escuchá primero su necesidad antes de empujar el cierre.",
+    "## Ritmo de conversación consultiva (PRIORIDAD — NO desesperar por vender)",
+    "- El cliente todavía NO dio señal de querer comprar ahora: está consultando o evaluando si le sirve.",
+    "- Respondé su duda o necesidad con calidez y explicá **1 o 2 beneficios concretos y útiles** (practicidad, ahorro en casa o bienestar diario sin afirmaciones médicas).",
+    "- Preguntale con naturalidad qué necesita saber, cómo lo piensa usar o **en qué lo podés ayudar** (ej.: *'¿Tenés alguna duda de cómo se usa o qué te gustaría saber?'*).",
+    "- **PROHIBIDO** en esta etapa ofrecer el pack de 2, hablar de ahorro por cantidad, ni preguntar *'¿cuántos te llevás?'*, *'¿1 o 2?'* o *'¿de qué ciudad sos?'*: recién entrá en venta cuando el cliente pida precio, envío, ciudad o diga que quiere llevar.",
   ].join("\n");
 }

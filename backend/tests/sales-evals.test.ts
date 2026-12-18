@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { quoteOrder, searchProductsTool, executeSalesTool, classifyCity } from "../src/services/sales-tools.service";
-import { buildConsultativeSalesGuidance, detectStageAndZone, isConsultativeDiscoveryTurn, pruneSystemPromptForZone } from "../src/services/prompt-context.service";
+import {
+  buildConsultativeSalesGuidance,
+  detectStageAndZone,
+  hasExplicitOrderOrDeliverySignal,
+  isConsultativeDiscoveryTurn,
+  pruneSystemPromptForZone,
+} from "../src/services/prompt-context.service";
 import type { StoreProduct } from "../src/services/store-inventory.service";
 
 const UE = { marca_nombre: "UniErvas", min_cantidad: 2, tipo_descuento: "monto_fijo", valor: 10000 };
@@ -231,11 +237,17 @@ test("Ritmo consultivo: frena cierre apurado cuando el cliente duda o consulta u
     true,
   );
   assert.match(guide, /Ritmo de conversación consultiva/);
-  assert.match(guide, /PROHIBIDO.*cuántas unidades te llevás/i);
+  assert.match(guide, /PROHIBIDO.*pack de 2.*cuántos te llevás/is);
+  assert.equal(hasExplicitOrderOrDeliverySignal("FILTRO quiero más info"), false);
+  assert.equal(hasExplicitOrderOrDeliverySignal("Quiero 2 filtros para San Lorenzo"), true);
 
   // Via rapida: no frena si ya pide comprar, dice ciudad o pregunta precio directo
   assert.equal(
     isConsultativeDiscoveryTurn([{ role: "user", content: "Quiero 2 filtros para San Lorenzo" }], true),
+    false,
+  );
+  assert.equal(
+    isConsultativeDiscoveryTurn([{ role: "user", content: "Dale me sirve, como hacemos para pedir?" }], true),
     false,
   );
   assert.equal(

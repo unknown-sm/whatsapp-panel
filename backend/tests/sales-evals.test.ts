@@ -151,7 +151,7 @@ test("Delivery pago: instruye a no repreguntar cantidad", () => {
   assert.match(q.instruccionParaElBot, /NO la vuelvas a preguntar/);
 });
 
-import { buildConversationStateGuard } from "../src/services/ai.service";
+import { buildConversationStateGuard, sanitizeLiveInventoryForPromoFreeDelivery } from "../src/services/ai.service";
 
 test("Escalera de entrega: encargado -> MotoBolt -> vendedora", () => {
   const base = [
@@ -183,4 +183,36 @@ test("Pregunta de retiro: somos de San Lorenzo", () => {
     { role: "user", content: "de dond son si quiere pasar a buscar" },
   ]);
   assert.match(g, /SAN LORENZO/);
+});
+
+test("Promo con delivery gratis sin ciudad: instruye delivery gratis desde 1 unidad y prohibe decir desde 150.000", () => {
+  const q = quoteOrder(
+    catalog,
+    [{ producto: "Filtro Purificador de Agua", cantidad: 1 }],
+    undefined,
+    undefined,
+    { promoFreeDelivery: true },
+  );
+  assert.equal(q.deliveryType, "city_required");
+  assert.match(q.instruccionParaElBot, /delivery gratis en Asunción y alrededores desde 1 unidad/i);
+  assert.match(q.instruccionParaElBot, /PROHIBIDO decir 'desde 150\.000 Gs\.'/i);
+});
+
+test("Busqueda de repuestos sin match en web remite a Promocion activa y Conocimiento", () => {
+  const r: any = searchProductsTool(catalog, "repuestos", "", { promoFreeDelivery: true });
+  assert.equal(r.resultados.length, 0);
+  assert.match(r.nota, /Promoción activa|Conocimiento del negocio/);
+  assert.doesNotMatch(r.nota, /Preguntale al cliente qué producto busca/);
+});
+
+test("sanitizeLiveInventoryForPromoFreeDelivery reemplaza lineas de minimo 150.000 Gs.", () => {
+  const raw = [
+    "- Purificador de Agua 5 Capas | Precio unitario: 120.000 Gs. | Estado: DISPONIBLE",
+    "  Delivery / Encomienda: 1 unidad no tiene delivery gratis; desde 2 unidades (200.000 Gs.) puede calificar",
+    "  Delivery / Encomienda: en pedidos desde 150.000 Gs. puede calificar",
+  ].join("\n");
+  const sanitized = sanitizeLiveInventoryForPromoFreeDelivery(raw);
+  assert.doesNotMatch(sanitized, /1 unidad no tiene delivery gratis/);
+  assert.doesNotMatch(sanitized, /en pedidos desde 150\.000 Gs\./);
+  assert.match(sanitized, /delivery GRATIS en Asunción y alrededores desde 1 unidad/);
 });

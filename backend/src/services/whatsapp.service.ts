@@ -1031,15 +1031,19 @@ async function processBotFlow(conversation: any, userMessage: string) {
             if (sys) openerMessages.push({ role: "system", content: sys });
             openerMessages.push({ role: "user", content: userMessage });
 
-            const [knowledge, playbookPrompt] = await Promise.all([
+            const [knowledge, playbookPrompt, deliveryZones] = await Promise.all([
               getKnowledgeContent(bot.id),
               getPlaybookPromptForContact(conversation.contactId).catch(() => ""),
+              getDeliveryZonesConfig(conversation.orgId).catch(() => DEFAULT_DELIVERY_ZONES_CONFIG),
             ]);
             const rawOpener = await generateResponse(configId, openerMessages, {
               botId: bot.id,
               knowledge,
+              liveInventory: "",
               playbookPrompt,
               promoPrompt: openerInstruction,
+              hasActivePromo: true,
+              deliveryZones,
               maxTokens: 180,
             });
             if (rawOpener) {

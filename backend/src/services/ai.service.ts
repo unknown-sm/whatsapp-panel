@@ -653,11 +653,22 @@ export function buildConversationStateGuard(
   return ["## Estado actual de esta conversación (OBLIGATORIO)", ...rules].join("\n");
 }
 
+/** Reemplaza reglas contradictorias de delivery en el inventario en vivo cuando la promo activa ya incluye delivery gratis desde 1 unidad. */
+export function sanitizeLiveInventoryForPromoFreeDelivery(liveInventory: string): string {
+  if (!liveInventory) return liveInventory;
+  return liveInventory.replace(
+    /^([ \t]*)Delivery \/ Encomienda:.*$/gm,
+    "$1Delivery / Encomienda: esta promoción incluye delivery GRATIS en Asunción y alrededores desde 1 unidad (PROHIBIDO mencionar mínimo de 150.000 Gs.). Al interior va por encomienda.",
+  );
+}
+
 const TOOL_GUIDE = `
 
 ## Herramientas (OBLIGATORIO usarlas)
 - Antes de dar CUALQUIER precio o confirmar stock, llamá a buscar_productos.
 - Para totales, descuentos (UniErvas, promos por cantidad) y delivery llamá a cotizar_pedido y copiá sus números EXACTOS: nunca calcules a mano ni cobres delivery si cotizar_pedido dice 0 Gs.
+- Prioridad de Promoción activa y Conocimiento: si existe una Promoción activa en esta conversación, sus condiciones (nombre del producto, precios, delivery gratis desde 1 unidad si lo indica, y detalles como repuestos disponibles en Reglas específicas o Conocimiento del negocio) TIENEN PRIORIDAD sobre la API web. NUNCA contradigas el delivery gratis de la promo diciendo "desde 150.000 Gs." ni cambies el nombre del producto de la promo por otro de la web.
+- Si buscar_productos no encuentra un repuesto/accesorio en la API web, revisá SIEMPRE la Promoción activa y el Conocimiento del negocio antes de decir que no sabés o derivar a una vendedora.
 - Seguí las 'instruccionParaElBot' y 'avisos' que devuelven las herramientas.
 - Si el cliente YA dijo la cantidad, NO se la vuelvas a preguntar ni cierres con "¿1 o 2 unidades?": el resumen termina SOLO con "¿Me confirmás el pedido?".
 - Para derivar, enviar pruebas de encomienda o registrar el pedido usá las herramientas correspondientes (o los marcadores [[...]] si no podés).
@@ -793,14 +804,22 @@ export async function generateResponse(
 - Si el cliente pide 3+ productos distintos sin definir, comparar todo el catálogo, ver más o el catálogo completo, NO incluyas [[IMAGEN:...]]. Resume brevemente e invítalo a ver todas las fotos en PAGINA_ORIGEN.
 - El marcador [[IMAGEN:...]] es interno: no lo expliques al cliente.`;
     }
-    if (liveInventory) {
-      systemPrompt += `\n\n${liveInventory}`;
+    const promoHasFreeDelivery = /delivery\s+gratis/i.test(options.promoPrompt || "");
+    const effectiveLiveInventory =
+      promoHasFreeDelivery && liveInventory
+        ? sanitizeLiveInventoryForPromoFreeDelivery(liveInventory)
+        : liveInventory;
+    if (effectiveLiveInventory) {
+      systemPrompt += `\n\n${effectiveLiveInventory}`;
     }
     if (options.playbookPrompt) {
       systemPrompt += `\n\n${options.playbookPrompt}`;
     }
     if (options.promoPrompt) {
       systemPrompt += `\n\n${options.promoPrompt}`;
+      if (promoHasFreeDelivery) {
+        systemPrompt += `\n\nIMPORTANTE (Promo con delivery gratis): esta promoción ya incluye delivery GRATIS en Asunción y alrededores desde 1 unidad. PROHIBIDO decir "delivery gratis desde 150.000 Gs.".`;
+      }
     }
     if (options.customerContextPrompt) {
       systemPrompt += `\n\n${options.customerContextPrompt}`;

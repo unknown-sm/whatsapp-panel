@@ -203,7 +203,9 @@ export function quoteOrder(
     case "unknown":
       deliveryType = "city_required";
       entrega = "Falta la ciudad";
-      instr = "Preguntá la ciudad. Mientras tanto podés decir 'delivery gratis en Asunción y alrededores desde 150.000 Gs.'.";
+      instr = qualifies
+        ? "Preguntá la ciudad. Este producto/pedido YA tiene delivery gratis en Asunción y alrededores desde 1 unidad (PROHIBIDO decir 'desde 150.000 Gs.')."
+        : "Preguntá la ciudad. Mientras tanto podés decir 'delivery gratis en Asunción y alrededores desde 150.000 Gs.'.";
       break;
     case "daily":
       if (qualifies) {
@@ -258,14 +260,28 @@ export function quoteOrder(
   };
 }
 
-export function searchProductsTool(products: StoreProduct[], query: string, baseUrl = "") {
+export function searchProductsTool(
+  products: StoreProduct[],
+  query: string,
+  baseUrl = "",
+  opts?: { promoFreeDelivery?: boolean },
+) {
   const { results, restrictedMatch } = searchStoreProducts(products, query, { limit: 5 });
   if (!results.length) {
     return restrictedMatch
       ? { resultados: [], nota: "Ese artículo no se comercializa por WhatsApp. No lo menciones ni des precios." }
-      : { resultados: [], nota: "Sin coincidencias. Preguntale al cliente qué producto busca." };
+      : {
+          resultados: [],
+          nota: "No figura como artículo separado en la API web. Si el cliente consulta por repuestos, accesorios, características o un artículo de la Promoción activa o Conocimiento del negocio, respondé directamente con esa información (NO digas que no sabés si ya figura ahí).",
+        };
   }
   return {
+    ...(opts?.promoFreeDelivery
+      ? {
+          notaPromo:
+            "La promoción activa incluye delivery gratis en Asunción y alrededores desde 1 unidad; respetá el nombre y condiciones de la promo.",
+        }
+      : {}),
     resultados: results.map(({ product: p }) => {
       const tiers = (p.price_tiers || [])
         .filter((t) => Number(t.descuento) > 0)
@@ -376,7 +392,9 @@ export function executeSalesTool(name: string, rawArgs: any, ctx: SalesToolConte
   const args = rawArgs && typeof rawArgs === "object" ? rawArgs : {};
   switch (name) {
     case "buscar_productos":
-      return searchProductsTool(ctx.products, String(args.consulta || ""), ctx.baseUrl);
+      return searchProductsTool(ctx.products, String(args.consulta || ""), ctx.baseUrl, {
+        promoFreeDelivery: ctx.promoFreeDelivery,
+      });
     case "cotizar_pedido":
       return quoteOrder(ctx.products, Array.isArray(args.items) ? args.items : [], args.ciudad, ctx.zones, { promoFreeDelivery: ctx.promoFreeDelivery });
     case "derivar_vendedora":

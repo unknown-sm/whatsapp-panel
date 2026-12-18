@@ -11,6 +11,7 @@ import {
   pruneSystemPromptForZone,
 } from "./prompt-context.service";
 import { SALES_TOOLS_OPENAI, buildSalesToolContext, executeSalesTool } from "./sales-tools.service";
+import { extractPromoPricingOverrides, type PromoPricingOverride } from "./promo.service";
 import { encrypt, decrypt, isEncrypted } from "./crypto.service";
 import { detectInteriorTrustNeed } from "./encomienda-proof.service";
 import {
@@ -678,6 +679,30 @@ export function sanitizeLiveInventoryForPromoFreeDelivery(liveInventory: string)
   );
 }
 
+/**
+ * Sanitiza el bloque de inventario web cuando hay una promoción activa con delivery gratis
+ * y/o precios propios (para que la IA jamás vea precios viejos de la API web como 2 x 200.000
+ * contradiciendo las reglas de la promoción activa).
+ */
+export function sanitizeLiveInventoryForActivePromo(
+  liveInventory: string,
+  promoPrompt?: string | null,
+): string {
+  if (!liveInventory || !promoPrompt) return liveInventory;
+  let out = liveInventory;
+  const promoPricing = extractPromoPricingOverrides(promoPrompt);
+  if (/delivery\s+gratis/i.test(promoPrompt) || promoPricing?.freeDelivery) {
+    out = sanitizeLiveInventoryForPromoFreeDelivery(out);
+  }
+  if (promoPricing && Object.keys(promoPricing.totalsByQty).length > 0) {
+    out = out.replace(
+      /^([ \t]*)Promociones por cantidad:.*$/gm,
+      "$1Promociones por cantidad: rigen EXCLUSIVAMENTE los precios y regalos indicados en la Promoción activa (ignorar precios viejos de la web).",
+    );
+  }
+  return out;
+}
+
 const TOOL_GUIDE = `
 
 ## Herramientas (OBLIGATORIO usarlas)
@@ -704,9 +729,10 @@ export async function tryToolCompletion(
   maxTokens: number,
   zones?: DeliveryZonesConfig,
   promoFreeDelivery = false,
+  promoPricing: PromoPricingOverride | null = null,
 ): Promise<string | null> {
   if (process.env.AI_SALES_TOOLS === "off") return null;
-  const ctx = await buildSalesToolContext(zones, promoFreeDelivery);
+  const ctx = await buildSalesToolContext(zones, promoFreeDelivery, promoPricing);
   if (!ctx) return null;
 
   let client: OpenAI;
@@ -822,10 +848,11 @@ export async function generateResponse(
 - Si el cliente pide 3+ productos distintos sin definir, comparar todo el catálogo, ver más o el catálogo completo, NO incluyas [[IMAGEN:...]]. Resume brevemente e invítalo a ver todas las fotos en PAGINA_ORIGEN.
 - El marcador [[IMAGEN:...]] es interno: no lo expliques al cliente.`;
     }
-    const promoHasFreeDelivery = /delivery\s+gratis/i.test(options.promoPrompt || "");
+    const promoPricing = extractPromoPricingOverrides(options.promoPrompt);
+    const promoHasFreeDelivery = /delivery\s+gratis/i.test(options.promoPrompt || "") || Boolean(promoPricing?.freeDelivery);
     const effectiveLiveInventory =
-      promoHasFreeDelivery && liveInventory
-        ? sanitizeLiveInventoryForPromoFreeDelivery(liveInventory)
+      options.promoPrompt && liveInventory
+        ? sanitizeLiveInventoryForActivePromo(liveInventory, options.promoPrompt)
         : liveInventory;
     if (effectiveLiveInventory) {
       systemPrompt += `\n\n${effectiveLiveInventory}`;
@@ -854,7 +881,7 @@ export async function generateResponse(
 - **PROHIBIDO sustituir un producto individual por un COMBO:** si el cliente pide un producto individual (ej. "omega 3 puro de 1000 mg", "omega 3", "espirulina", "magnesio") SIN decir "combo" ni nombrar el segundo producto (ej. "magnesio"), NUNCA le cotices ni le sumes un COMBO (como "Omega 3 Puro 1000mg + Magnesio citrato combo"). Cotizá SIEMPRE el producto individual (en Omega 3 puro de 1000 mg sin 6-9, el individual es *Omega 3 120 capsulas DPA-DHA 1000mg UE*). Si querés ofrecer el combo, mencionalo aparte como alternativa opcional, nunca lo metas directo en el total.
 - Usa formato de WhatsApp válido: negrita con un solo asterisco (*texto*), NUNCA doble asterisco (**texto**). Para listas usa viñeta punto (• ), NUNCA guiones ni asterisco al inicio de la línea (* *texto*).
 - Si un producto no aparece en el inventario web pero sí figura en una Promoción activa o en el Conocimiento del negocio, SÍ está a la venta con los precios y condiciones allí indicados.
-- Precios por cantidad (3 o más unidades del mismo producto): cuando una promo o ficha de un mismo producto indique precio por 1 y por 2 unidades (ej. 1 x 120.000 Gs, 2 x 200.000 Gs → 100.000 Gs c/u) y no defina un tramo específico distinto para 3+, mantén el precio unitario promocional en TODAS las unidades (3 = 300.000 Gs, 4 = 400.000 Gs). NUNCA cobres "pack de 2 + 1 a precio unitario lleno" (320.000 Gs). Aplica SOLO a múltiples unidades del mismo producto (NO aplica a combos cerrados de productos distintos), y si existe un precio específico publicado para 3 o más unidades, usa ese.
+- Precios por cantidad (3 o más unidades del mismo producto): cuando una promo o ficha de un mismo producto indique precio por 1 y por 2 unidades y no defina un tramo específico distinto para 3+, mantén el precio unitario promocional del tramo más alto en TODAS las unidades (ej. si 2 unidades salen 220.000 Gs → 110.000 Gs c/u, entonces 3 unidades = 330.000 Gs). NUNCA cobres "pack de 2 + 1 a precio unitario lleno". Aplica SOLO a múltiples unidades del mismo producto (NO aplica a combos cerrados de productos distintos), y si existe un precio específico publicado para 3 o más unidades, usa ese.
 - **Descuento combinable UniErvas (UE):** si el cliente lleva un combo UniErvas (ej. *Magnesio + Potasio* a 150.000 Gs.) **MÁS** otro producto UniErvas individual (ej. *Potasio citrato UE*, lista 85.000 Gs.), o si combina 2+ artículos distintos de la marca UniErvas, cobrá el frasco individual adicional con su descuento de marca (**75.000 Gs.** en vez de 85.000 Gs.) y **decile expresamente al cliente** que se le está descontando 10.000 Gs. por llevarlo junto con otro producto/combo UniErvas.
 
 ## Estrategia comercial activa y estilo visual (OBLIGATORIO)
@@ -872,11 +899,11 @@ export async function generateResponse(
     ¡Hola! 👋 Con el *Filtro Purificador* tenés agua filtrada directo de tu canilla y te olvidás de andar cargando botellones 💧
 
     ¿Lo buscás para uso diario en la cocina o querés resolver algún tema de sabor o sarro en el agua?
-  * **Ejemplo 2 (cuando el cliente ya pidió precio o quiere llevar — 1 sola pregunta):**
-    ¡Con gusto! ✨ Estas son las opciones del *Filtro Purificador*:
+  * **Ejemplo 2 (cuando el cliente ya pidió precio o quiere llevar — 1 sola pregunta; usá SIEMPRE los precios reales de la promo activa o de cotizar_pedido):**
+    ¡Con gusto! ✨ Estas son las opciones disponibles:
 
-    • *1 unidad:* 120.000 Gs.
-    • *2 unidades:* 200.000 Gs. (te queda a 100.000 c/u)
+    • *1 unidad:* <precio vigente de la promo/catálogo>
+    • *2 unidades:* <precio vigente de la promo/catálogo>
 
     🚚 En Asunción y alrededores tiene delivery gratis y pagás al recibir.
 
@@ -992,13 +1019,15 @@ export async function generateResponse(
 
   if (!options?.disableTools && options?.botId && ["openai", "openrouter", "deepseek"].includes(config.provider)) {
     const sys = systemPrompt || messages.find((m) => m.role === "system")?.content || "";
+    const promoPricingForTools = extractPromoPricingOverrides(options.promoPrompt);
     const toolReply = await tryToolCompletion(
       config as any,
       sys,
       messages.map((m) => (m.role === "user" ? { ...m, content: sanitizeUserPromptContent(m.content) } : m)),
       maxTokens,
       options.deliveryZones,
-      /delivery\s+gratis/i.test(options.promoPrompt || ""),
+      /delivery\s+gratis/i.test(options.promoPrompt || "") || Boolean(promoPricingForTools?.freeDelivery),
+      promoPricingForTools,
     );
     if (toolReply !== null) return toolReply;
   }

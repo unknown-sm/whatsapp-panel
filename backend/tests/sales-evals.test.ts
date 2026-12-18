@@ -158,8 +158,17 @@ test("Delivery pago: instruye a no repreguntar cantidad", () => {
   assert.match(q.instruccionParaElBot, /NO la vuelvas a preguntar/);
 });
 
-import { buildConversationStateGuard, sanitizeLiveInventoryForPromoFreeDelivery } from "../src/services/ai.service";
-import { adaptFollowUpMessageForContext, getNextFollowUpAllowedTime } from "../src/services/followup.service";
+import {
+  buildConversationStateGuard,
+  sanitizeLiveInventoryForActivePromo,
+  sanitizeLiveInventoryForPromoFreeDelivery,
+} from "../src/services/ai.service";
+import {
+  adaptFollowUpMessageForContext,
+  getNextFollowUpAllowedTime,
+  shouldSkipFollowUpForContact,
+} from "../src/services/followup.service";
+import { extractPromoPricingOverrides, formatActivePromoPrompt } from "../src/services/promo.service";
 import { formatMatchingInventory } from "../src/services/store-inventory.service";
 
 test("Escalera de entrega: encargado -> MotoBolt -> vendedora", () => {
@@ -332,4 +341,115 @@ test("Follow-up adapta 'suplementos' a Filtro Purificador y evita enviar de madr
   assert.notEqual(getNextFollowUpAllowedTime(twoAmPy), null);
   const elevenAmPy = new Date("2026-12-18T14:00:00Z"); // 11:00 PY
   assert.equal(getNextFollowUpAllowedTime(elevenAmPy), null);
+});
+
+test("Follow-up se bloquea para clientes con Pedido confirmado o pedido reciente", () => {
+  assert.equal(shouldSkipFollowUpForContact({ contactTags: ["Pedido confirmado"] }), true);
+  assert.equal(shouldSkipFollowUpForContact({ contactTags: ["lead", "pedido confirmado"] }), true);
+  assert.equal(shouldSkipFollowUpForContact({ contactTags: [], hasConfirmedOrRecentOrder: true }), true);
+  assert.equal(shouldSkipFollowUpForContact({ contactTags: ["Interesado"], hasConfirmedOrRecentOrder: false }), false);
+});
+
+test("Follow-up suaviza frases de venta desesperada manteniendo tono consultivo", () => {
+  const raw = "Hola! Quedaste con alguna duda sobre nuestros suplementos? Contame en que te puedo ayudar y te paso precios y opciones de envio.";
+  const filterMsg = adaptFollowUpMessageForContext(raw, {
+    activePromo: { name: "Filtro Purificador", category: "hogar" },
+    recentText: "purificador de agua",
+  });
+  assert.doesNotMatch(filterMsg, /suplementos|te paso precios|opciones de envio/i);
+  assert.match(filterMsg, /Filtro Purificador de Agua/);
+  assert.match(filterMsg, /en que te puedo ayudar/i);
+
+  const suppMsg = adaptFollowUpMessageForContext(raw, {
+    activePromo: { name: "Magnesio", category: "suplementos" },
+    recentText: "magnesio",
+  });
+  assert.doesNotMatch(suppMsg, /te paso precios|opciones de envio/i);
+  assert.match(suppMsg, /suplementos/i);
+
+  const pushy = adaptFollowUpMessageForContext("Hola! Todavía querés el filtro? Cuántas unidades te llevás?", {
+    activePromo: { name: "Filtro Purificador", category: "hogar" },
+  });
+  assert.doesNotMatch(pushy, /cu[aá]ntas unidades/i);
+  assert.match(pushy, /duda|ayudar/i);
+});
+
+test("Promo activa (1=120 + regalo, 2=220) pisa precio viejo de la API web (2x200) sin pisar repuesto (40k)", () => {
+  const promoPrompt = formatActivePromoPrompt({
+    name: "Filtro Purificador",
+    category: "hogar",
+    message: "Hola! Filtro Purificador con delivery gratis.",
+    aiContext: "1 es 120 + regalo y 2 son 220. Delivery gratis en Asuncion y alrededores desde 1 unidad.",
+  });
+
+  const parsed = extractPromoPricingOverrides(promoPrompt);
+  assert.ok(parsed);
+  assert.equal(parsed!.totalsByQty[1], 120000);
+  assert.equal(parsed!.totalsByQty[2], 220000);
+  assert.equal(parsed!.freeDelivery, true);
+  assert.match(parsed!.giftNote || "", /regalo/i);
+
+  // Cotizacion x2 usa 220.000 (NO el 200.000 viejo del catalogo web)
+  const q2 = quoteOrder(
+    catalog,
+    [{ producto: "Filtro Purificador de Agua", cantidad: 2 }],
+    "Luque",
+    undefined,
+    { promoFreeDelivery: true, promoPricing: parsed },
+  );
+  assert.equal(q2.subtotalGs, 220000);
+  assert.equal(q2.totalGs, 220000);
+  assert.equal(q2.lineas[0].precioUnitarioAplicadoGs, 110000);
+  assert.equal(q2.deliveryType, "free_daily");
+  assert.ok(q2.avisos.some((a) => /regalo/i.test(a)));
+
+  // Cotizacion x3 usa 110.000 c/u = 330.000
+  const q3 = quoteOrder(
+    catalog,
+    [{ producto: "Filtro Purificador de Agua", cantidad: 3 }],
+    "Asuncion",
+    undefined,
+    { promoFreeDelivery: true, promoPricing: parsed },
+  );
+  assert.equal(q3.subtotalGs, 330000);
+
+  // Cotizacion x1 = 120.000 + delivery gratis
+  const q1 = quoteOrder(
+    catalog,
+    [{ producto: "Filtro Purificador de Agua", cantidad: 1 }],
+    "Luque",
+    undefined,
+    { promoFreeDelivery: true, promoPricing: parsed },
+  );
+  assert.equal(q1.subtotalGs, 120000);
+  assert.equal(q1.totalGs, 120000);
+
+  // Repuesto mantiene su propio precio de 40.000 Gs.
+  const qRep = quoteOrder(
+    catalog,
+    [{ producto: "Filtro de Repuesto para el purificador", cantidad: 1 }],
+    "Luque",
+    undefined,
+    { promoFreeDelivery: true, promoPricing: parsed },
+  );
+  assert.equal(qRep.subtotalGs, 40000);
+
+  // searchProductsTool expone los precios vigentes de la promo en lugar del 100k viejo
+  const search: any = searchProductsTool(catalog, "Filtro Purificador", "", {
+    promoFreeDelivery: true,
+    promoPricing: parsed,
+  });
+  assert.match(search.notaPromo, /220\.000/);
+  assert.ok(search.resultados[0].promosPorCantidad.some((t: string) => /220\.000/.test(t)));
+  assert.ok(!search.resultados[0].promosPorCantidad.some((t: string) => /100\.000/.test(t)));
+
+  // sanitizeLiveInventoryForActivePromo oculta el 2x200 viejo del bloque de inventario
+  const invRaw = [
+    "- Purificador de Agua 5 Capas | Precio unitario: 120.000 Gs. | Estado: DISPONIBLE",
+    "  Promociones por cantidad: 2 a 10 unidades: 100.000 Gs. c/u (2 unidades = 200.000 Gs.)",
+    "  Delivery / Encomienda: en pedidos desde 150.000 Gs. puede calificar",
+  ].join("\n");
+  const invClean = sanitizeLiveInventoryForActivePromo(invRaw, promoPrompt);
+  assert.doesNotMatch(invClean, /200\.000|100\.000/);
+  assert.match(invClean, /Promoción activa/);
 });

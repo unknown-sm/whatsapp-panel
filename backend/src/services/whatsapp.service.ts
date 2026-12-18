@@ -1455,6 +1455,9 @@ async function processBotFlow(conversation: any, userMessage: string) {
             const isGroupedZone = orderZone.zone === "grouped";
             removeContactTagByName(contact.id, "Falta GPS").catch(() => {});
             ensureContactTag(contact.id, "Pedido confirmado", "#10B981").catch(() => {});
+            prisma.conversation
+              .update({ where: { id: conversation.id }, data: { nextFollowUpDueAt: null } })
+              .catch(() => {});
             if (isGroupedZone) {
               ensureContactTag(contact.id, "Zona alejada", "#F59E0B").catch(() => {});
             }

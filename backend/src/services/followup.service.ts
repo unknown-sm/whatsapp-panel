@@ -98,7 +98,8 @@ export function getNextFollowUpAllowedTime(now = new Date()): Date | null {
 
 /**
  * Evita que una regla de follow-up escrita genéricamente para "suplementos" se envíe
- * hablando de suplementos a clientes que consultaron por filtros/hogar u otro producto.
+ * hablando de suplementos a clientes que consultaron por filtros/hogar u otro producto,
+ * y suaviza cierres agresivos de venta para mantener un tono consultivo y cálido.
  */
 export function adaptFollowUpMessageForContext(
   rawMessage: string,
@@ -107,8 +108,8 @@ export function adaptFollowUpMessageForContext(
     recentText?: string;
   },
 ): string {
-  const msg = String(rawMessage || "").trim();
-  if (!msg || !/suplemento/i.test(msg)) return msg;
+  let msg = String(rawMessage || "").trim();
+  if (!msg) return msg;
 
   const promoName = context.activePromo?.name?.trim() || "";
   const promoCat = (context.activePromo?.category || "").toLowerCase();
@@ -117,28 +118,84 @@ export function adaptFollowUpMessageForContext(
     promoCat === "hogar" ||
     /\b(filtro|purificador|canilla|goma|sello|hogar|repuesto|grifo)\b/i.test(combined);
 
-  if (!isHomeOrFilter && promoCat === "suplementos") return msg;
-  if (!isHomeOrFilter && !promoName) return msg;
+  if (/suplemento/i.test(msg) && (isHomeOrFilter || (promoCat !== "suplementos" && Boolean(promoName)))) {
+    const replacement = /\b(filtro|purificador)\b/i.test(combined)
+      ? "el *Filtro Purificador de Agua*"
+      : promoName
+        ? `*${promoName}*`
+        : "nuestros productos";
+    msg = msg
+      .replace(/\bnuestros\s+suplementos\b/gi, replacement)
+      .replace(/\bsuplementos\b/gi, replacement);
+  }
 
-  const replacement = /\b(filtro|purificador)\b/i.test(combined)
-    ? "el *Filtro Purificador de Agua*"
-    : promoName
-      ? `*${promoName}*`
-      : "nuestros productos";
+  // Suavizar frases de cierre/venta desesperada en follow-ups para mantener tono consultivo
+  const beforeSoften = msg;
+  msg = msg
+    .replace(/\s+y\s+te\s+paso\s+precios?(?:\s+y\s+opciones\s+de\s+env[ií]o)?\.?/gi, ".")
+    .replace(/\s+y\s+coordinamos\s+(?:tu|el)\s+(?:pedido|env[ií]o)\.?/gi, ".")
+    .replace(
+      /\s*¿?(?:cu[aá]nt[oa]s?\s+(?:unidades?|frascos?)\s+(?:quer[eé]s|te\s+llev[aá]s|vas\s+a\s+llevar)|quer[eé]s\s+que\s+te\s+reserve|cerramos\s+tu\s+pedido|te\s+reservo\s+(?:el\s+tuyo|tu\s+pedido)|te\s+lo\s+agendo|aprovech[aá]\s+(?:antes|hoy|la\s+promo))[^.?!]*[?.!]?/gi,
+      "",
+    )
+    .replace(/\s+([.?!])/g, "$1")
+    .replace(/\.{2,}/g, ".")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 
-  return msg
-    .replace(/\bnuestros\s+suplementos\b/gi, replacement)
-    .replace(/\bsuplementos\b/gi, replacement);
+  if (msg !== beforeSoften && !/(ayud|duda|consulta|pregunt|contame)/i.test(msg)) {
+    msg = `${msg}${/[.?!]$/.test(msg) ? " " : ". "}Si tenés alguna duda, contame tranquilo en qué te puedo ayudar.`;
+  }
+
+  return msg;
+}
+
+const CONFIRMED_ORDER_TAG_RE = /\bpedido\s+confirmado\b/i;
+
+export function shouldSkipFollowUpForContact(params: {
+  contactTags?: string[];
+  hasConfirmedOrRecentOrder?: boolean;
+}): boolean {
+  if (params.hasConfirmedOrRecentOrder) return true;
+  const tags = params.contactTags || [];
+  return tags.some((t) => CONFIRMED_ORDER_TAG_RE.test(String(t || "")));
+}
+
+async function hasConfirmedOrderBlock(contactId: string): Promise<boolean> {
+  const [contactTags, recentDeals] = await Promise.all([
+    prisma.contactTags.findMany({
+      where: { contactId },
+      include: { tag: { select: { name: true } } },
+    }),
+    prisma.deal.findMany({
+      where: {
+        contactId,
+        OR: [
+          { status: "OPEN" },
+          { status: "WON", updatedAt: { gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } },
+        ],
+      },
+      select: { status: true, tags: true },
+      take: 5,
+    }),
+  ]);
+  const tagNames = contactTags.map((ct) => ct.tag?.name || "").filter(Boolean);
+  const hasConfirmedOrRecentOrder = recentDeals.some((d) => {
+    const dealTags = Array.isArray(d.tags) ? d.tags.map((t) => t.toLowerCase()) : [];
+    if (d.status === "WON") return true;
+    return !dealTags.includes("falta-gps");
+  });
+  return shouldSkipFollowUpForContact({ contactTags: tagNames, hasConfirmedOrRecentOrder });
 }
 
 export async function refreshFollowUpSchedule(conversationId: string) {
   const conv = await prisma.conversation.findUnique({
     where: { id: conversationId },
-    select: { id: true, botId: true, status: true, humanTakeover: true },
+    select: { id: true, contactId: true, botId: true, status: true, humanTakeover: true },
   });
   if (!conv) return;
 
-  if (conv.status !== "active" || !conv.botId || conv.humanTakeover) {
+  if (conv.status !== "active" || !conv.botId || conv.humanTakeover || (await hasConfirmedOrderBlock(conv.contactId))) {
     await prisma.conversation.update({ where: { id: conv.id }, data: { nextFollowUpDueAt: null } });
     return;
   }
@@ -195,7 +252,7 @@ export async function checkFollowUps() {
         continue;
       }
 
-      if (await isBlacklisted(conv.contactId)) {
+      if ((await isBlacklisted(conv.contactId)) || (await hasConfirmedOrderBlock(conv.contactId))) {
         await prisma.conversation.update({ where: { id: conv.id }, data: { nextFollowUpDueAt: null } });
         continue;
       }
@@ -326,12 +383,16 @@ export async function previewFollowUps(orgId?: string) {
     const rule = rules.find((r) => conv.followUpAttempts.filter((a) => a.ruleId === r.id).length < r.maxAttempts);
     const window = await canSendFreeForm(conv.contactId);
     const blacklisted = await isBlacklisted(conv.contactId);
+    const confirmedOrderBlocked = await hasConfirmedOrderBlock(conv.contactId);
 
     let action: string;
     let metaPolicy: string;
     if (blacklisted) {
       action = "skip_blacklist";
       metaPolicy = "Contacto en lista negra: no se envía nada.";
+    } else if (confirmedOrderBlocked) {
+      action = "skip_confirmed_order";
+      metaPolicy = "Cliente con pedido confirmado o reciente: no se envía seguimiento de venta.";
     } else if (!rule) {
       action = "handoff_waiting_agent";
       metaPolicy = "Sin intentos disponibles: pasa a agente, no se envía nada.";

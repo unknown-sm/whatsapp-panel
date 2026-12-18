@@ -76,6 +76,113 @@ export function matchBotPromo<T extends PromoLike>(text: string, promos: T[]): T
   return null;
 }
 
+export interface PromoPricingOverride {
+  totalsByQty: Record<number, number>;
+  giftNote?: string;
+  freeDelivery: boolean;
+  rawRules?: string;
+}
+
+function parseGsAmount(raw: string): number | null {
+  const cleaned = raw.trim().toLowerCase();
+  const milMatch = cleaned.match(/^(\d{2,3})\s*(?:mil|k)$/);
+  if (milMatch) return Number(milMatch[1]) * 1000;
+  if (/^\d{1,3}(?:[.,]\d{3})+$/.test(cleaned)) {
+    const num = Number(cleaned.replace(/[.,]/g, ""));
+    return num >= 10_000 ? num : null;
+  }
+  if (/^\d{2,3}$/.test(cleaned)) {
+    const num = Number(cleaned);
+    return num >= 15 && num <= 999 ? num * 1000 : null;
+  }
+  if (/^\d{5,7}$/.test(cleaned)) {
+    return Number(cleaned);
+  }
+  return null;
+}
+
+function extractQtyPricesFromChunk(chunk: string): Record<number, number> {
+  const out: Record<number, number> = {};
+  if (!chunk) return out;
+  const plain = chunk.replace(/[*_`]/g, "");
+  // Captura patrones como: "1 unidad: 120.000 Gs", "1 es 120", "2 son 220", "2 x 220.000", "2x220", "2 unidades por 220.000"
+  const re =
+    /(?:^|[\s•\-,(;/])([1-9]|10)\s*(?:(?:unidades?|u\.?|frascos?|filtros?|purificadores?|cajas?|pares?)\s*(?:x|por|es|son|a|=|:)?|(?:x|por|es|son|=|:))\s*(?:gs\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{2,3}\s*(?:mil|k)\b|\d{5,7}|\d{2,3})(?!\s*(?:mg|ml|mcg|g\b|kg|cm|mm|hs\b|horas?|d[ií]as?|cap|c[aá]p|%|años?))/gi;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(plain)) !== null) {
+    const qty = Number(match[1]);
+    const amount = parseGsAmount(match[2]);
+    if (qty >= 1 && qty <= 10 && amount && amount >= 15_000) {
+      out[qty] = amount;
+    }
+  }
+  return out;
+}
+
+/**
+ * Extrae precios por cantidad, regalos y delivery gratis desde el texto de la promo activa.
+ * Si el texto viene de formatActivePromoPrompt, analiza SOLO "Mensaje inicial" y "Reglas específicas"
+ * (con prioridad para "Reglas específicas" sobre "Mensaje inicial") e ignora las instrucciones genéricas.
+ */
+export function extractPromoPricingOverrides(promoPrompt?: string | null): PromoPricingOverride | null {
+  const raw = String(promoPrompt || "").trim();
+  if (!raw) return null;
+
+  let messageChunk = "";
+  let rulesChunk = "";
+
+  if (/##\s*Promoci[oó]n\s+activa/i.test(raw)) {
+    const lines = raw.split(/\r?\n/);
+    let section: "none" | "message" | "rules" = "none";
+    const stopRe =
+      /^(?:FUENTE DE VERDAD|Si este producto no aparece|Cálculo por 3 o más|El cliente YA eligió|Si el Mensaje inicial|Ritmo consultivo|Continúa atendiendo)/i;
+    for (const line of lines) {
+      if (/^Mensaje inicial ya enviado al cliente:/i.test(line)) {
+        section = "message";
+        messageChunk += `${line.replace(/^Mensaje inicial ya enviado al cliente:\s*/i, "")}\n`;
+        continue;
+      }
+      if (/^Reglas específicas de esta promo:/i.test(line)) {
+        section = "rules";
+        rulesChunk += `${line.replace(/^Reglas específicas de esta promo:\s*/i, "")}\n`;
+        continue;
+      }
+      if (stopRe.test(line.trim())) {
+        section = "none";
+        continue;
+      }
+      if (section === "message") messageChunk += `${line}\n`;
+      else if (section === "rules") rulesChunk += `${line}\n`;
+    }
+  } else {
+    rulesChunk = raw;
+  }
+
+  const combined = `${messageChunk}\n${rulesChunk}`.trim();
+  if (!combined) return null;
+
+  const totalsByQty: Record<number, number> = {
+    ...extractQtyPricesFromChunk(messageChunk),
+    ...extractQtyPricesFromChunk(rulesChunk),
+  };
+
+  const giftMatch = combined.match(
+    /(\+\s*(?:un\s+)?regalo[^.\n,;]*|con\s+(?:un\s+)?regalo[^.\n,;]*|incluye\s+(?:un\s+)?regalo[^.\n,;]*|de\s+regalo[^.\n,;]*|obsequio[^.\n,;]*)/i,
+  );
+  const freeDelivery = /delivery\s+gratis/i.test(combined);
+  const hasPrices = Object.keys(totalsByQty).length > 0;
+  const trimmedRules = rulesChunk.trim();
+
+  if (!hasPrices && !giftMatch && !freeDelivery && !trimmedRules) return null;
+
+  return {
+    totalsByQty,
+    ...(giftMatch ? { giftNote: giftMatch[1].trim() } : {}),
+    freeDelivery,
+    ...(trimmedRules ? { rawRules: trimmedRules } : {}),
+  };
+}
+
 export function formatActivePromoPrompt(promo: {
   name: string;
   category?: string | null;
@@ -95,8 +202,9 @@ export function formatActivePromoPrompt(promo: {
     ...(nicheHint ? [nicheHint] : []),
     ...(promo.message ? [`Mensaje inicial ya enviado al cliente: ${promo.message}`] : []),
     ...(promo.aiContext?.trim() ? [`Reglas específicas de esta promo: ${promo.aiContext.trim()}`] : []),
+    "FUENTE DE VERDAD #1: los precios, regalos, condiciones y reglas de esta promoción (en especial 'Reglas específicas de esta promo') tienen PRIORIDAD ABSOLUTA sobre la API web, el inventario y cualquier ejemplo genérico. Si la web muestra un precio viejo distinto, IGNORALO y respetá exactamente los precios y regalos de esta promo.",
     "Si este producto no aparece en el inventario de la web, SÍ lo vendemos según los precios y condiciones de esta promo.",
-    "Cálculo por 3 o más unidades (SOLO del mismo producto): si la promo muestra precios por cantidad de un mismo producto (ej. 1 x 120.000 Gs y 2 x 200.000 Gs = 100.000 Gs c/u) y el cliente pide más unidades (3, 4, 5...) sin un precio distinto publicado para esa cantidad, aplica el precio unitario promocional del tramo más alto a TODAS las unidades (ej. 3 x 300.000 Gs, 4 x 400.000 Gs). NUNCA sumes 'promo de 2 + 1 a precio lleno' (ej. 200.000 + 120.000 = 320.000). Esta regla NO aplica a combos de productos distintos ni reemplaza un precio explícito publicado para 3 o más unidades.",
+    "Cálculo por 3 o más unidades (SOLO del mismo producto): si la promo muestra precios por cantidad de un mismo producto (ejemplo ilustrativo de la regla matemática: si fuera 1 x 120.000 Gs y 2 x 200.000 Gs = 100.000 Gs c/u, entonces 3 x 300.000 Gs, 4 x 400.000 Gs; aplicá siempre el precio unitario del tramo más alto de ESTA promo, nunca este ejemplo) y el cliente pide más unidades (3, 4, 5...) sin un precio distinto publicado para esa cantidad, aplica el precio unitario promocional del tramo más alto a TODAS las unidades. NUNCA sumes 'promo de 2 + 1 a precio lleno'. Esta regla NO aplica a combos de productos distintos ni reemplaza un precio explícito publicado para 3 o más unidades.",
     "El cliente YA eligió esta promoción: NUNCA le preguntes qué producto quiere ni le pidas que elija producto; continúa aplicando activamente el Playbook activo en bloques cortos y aireados con líneas en blanco entre ideas (nunca texto amontonado).",
     "Si el Mensaje inicial ya indicó los precios, NO vuelvas a repetir precios ni la lista del flyer salvo que el cliente pregunte el monto.",
     "Ritmo consultivo: aunque el cliente haya entrado por esta promoción, NO lo presiones pidiendo cantidad y ciudad de golpe si todavía no pidió comprar o recién saludó. Primero respondé su duda y hacé 1 pregunta breve sobre su necesidad o uso (salvo que ya haya indicado cuántas unidades quiere o de qué ciudad es).",

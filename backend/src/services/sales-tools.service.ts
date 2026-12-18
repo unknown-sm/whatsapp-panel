@@ -12,6 +12,7 @@ import {
   normalizeCityText,
   type DeliveryZonesConfig,
 } from "./delivery-zones.service";
+import type { PromoPricingOverride } from "./promo.service";
 
 export const FREE_DELIVERY_MIN_GS = 150_000;
 export const PAID_DELIVERY_GS = 15_000;
@@ -131,12 +132,50 @@ export function resolveProduct(products: StoreProduct[], ref: string): StoreProd
   return searchStoreProducts(active, q, { limit: 1, includeOutOfStock: true, hitsFirst: true }).results[0]?.product ?? null;
 }
 
+function resolvePromoLinePrice(
+  p: StoreProduct,
+  qty: number,
+  promoPricing?: PromoPricingOverride | null,
+): { unit: number; total: number; list: number } | null {
+  if (!promoPricing) return null;
+  const entries = Object.entries(promoPricing.totalsByQty || {})
+    .map(([k, v]) => [Number(k), Number(v)] as const)
+    .filter(([k, v]) => Number.isFinite(k) && k >= 1 && Number.isFinite(v) && v > 0);
+  if (!entries.length) return null;
+
+  // No pisar el precio de un repuesto/variante con el precio del producto principal de la promo
+  if (/repuesto|recambio/i.test(p.nombre) && !/repuesto|recambio/i.test(promoPricing.rawRules || "")) {
+    return null;
+  }
+
+  const byQty = new Map<number, number>(entries);
+  const list = byQty.get(1) ?? (Number(p.precio) || 0);
+  const exactTotal = byQty.get(qty);
+  if (exactTotal !== undefined) {
+    return { total: exactTotal, unit: Math.round(exactTotal / qty), list: list || Math.round(exactTotal / qty) };
+  }
+
+  if (qty >= 3) {
+    const highestLower = [...byQty.keys()].filter((q) => q < qty).sort((a, b) => b - a)[0];
+    if (highestLower !== undefined) {
+      const unit = Math.round(byQty.get(highestLower)! / highestLower);
+      return { total: unit * qty, unit, list: list || unit };
+    }
+  }
+
+  if (byQty.has(1)) {
+    const unit = byQty.get(1)!;
+    return { total: unit * qty, unit, list: unit };
+  }
+  return null;
+}
+
 export function quoteOrder(
   products: StoreProduct[],
   items: QuoteItemInput[],
   city?: string,
   zones: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
-  opts?: { promoFreeDelivery?: boolean },
+  opts?: { promoFreeDelivery?: boolean; promoPricing?: PromoPricingOverride | null },
 ): QuoteResult {
   const avisos: string[] = [];
   const resolved: { p: StoreProduct; qty: number }[] = [];
@@ -175,21 +214,37 @@ export function quoteOrder(
     0,
   );
 
+  let appliedPromoOverride = false;
   const lineas: QuoteLine[] = resolved.map(({ p, qty }) => {
-    const list = Number(p.precio) || 0;
-    let unit = list;
-    let descuento: string | undefined;
-    const tier = tierUnitPrice(p, qty);
-    if (tier !== null && tier < unit) {
-      unit = tier;
-      descuento = `Promo por cantidad: ${fmt(tier)} c/u llevando ${qty}`;
-    }
     const combo = isComboProduct(p.nombre);
-    const bu = brandUnitPrice(p);
-    if (!combo && bu !== null && brandUnits >= Number(p.marca_descuento!.min_cantidad) && bu < unit) {
-      unit = bu;
-      descuento = `Descuento combinable ${p.marca_descuento!.marca_nombre || "de marca"} (-${fmt(list - bu)} por unidad) por llevar 2+ artículos de la marca`;
+    const promoLine = !combo ? resolvePromoLinePrice(p, qty, opts?.promoPricing) : null;
+    let list = Number(p.precio) || 0;
+    let unit = list;
+    let totalLinea = unit * qty;
+    let descuento: string | undefined;
+
+    if (promoLine) {
+      appliedPromoOverride = true;
+      list = promoLine.list;
+      unit = promoLine.unit;
+      totalLinea = promoLine.total;
+      if (unit < list) {
+        descuento = `Precio promoción activa: ${fmt(unit)} c/u (${qty} u = ${fmt(totalLinea)})`;
+      }
+    } else {
+      const tier = tierUnitPrice(p, qty);
+      if (tier !== null && tier < unit) {
+        unit = tier;
+        descuento = `Promo por cantidad: ${fmt(tier)} c/u llevando ${qty}`;
+      }
+      const bu = brandUnitPrice(p);
+      if (!combo && bu !== null && brandUnits >= Number(p.marca_descuento!.min_cantidad) && bu < unit) {
+        unit = bu;
+        descuento = `Descuento combinable ${p.marca_descuento!.marca_nombre || "de marca"} (-${fmt(list - bu)} por unidad) por llevar 2+ artículos de la marca`;
+      }
+      totalLinea = unit * qty;
     }
+
     const disponible = Number(p.stock ?? 0) > 0;
     if (!disponible) avisos.push(`"${p.nombre}" está AGOTADO: avisale al cliente, no lo ofrezcas como disponible.`);
     if (combo) avisos.push(`"${p.nombre}" es un COMBO de 2 productos: confirmá que el cliente pidió el combo.`);
@@ -199,18 +254,26 @@ export function quoteOrder(
       cantidad: qty,
       precioListaGs: list,
       precioUnitarioAplicadoGs: unit,
-      totalLineaGs: unit * qty,
+      totalLineaGs: totalLinea,
       descuento,
       disponible,
       esCombo: combo,
     };
   });
 
+  if (appliedPromoOverride && opts?.promoPricing?.giftNote) {
+    avisos.push(`Promoción activa incluye beneficio/regalo (${opts.promoPricing.giftNote}): respetá exactamente las reglas de la promoción activa.`);
+  }
+
   const subtotal = lineas.reduce((a, l) => a + l.totalLineaGs, 0);
-  const ahorro = lineas.reduce((a, l) => a + (l.precioListaGs - l.precioUnitarioAplicadoGs) * l.cantidad, 0);
+  const ahorro = lineas.reduce((a, l) => a + Math.max(0, l.precioListaGs * l.cantidad - l.totalLineaGs), 0);
   const anyFreeFlag = resolved.some((r) => r.p.delivery_gratis);
   const zone = classifyCity(city, zones);
-  const qualifies = subtotal >= FREE_DELIVERY_MIN_GS || anyFreeFlag || Boolean(opts?.promoFreeDelivery);
+  const qualifies =
+    subtotal >= FREE_DELIVERY_MIN_GS ||
+    anyFreeFlag ||
+    Boolean(opts?.promoFreeDelivery) ||
+    Boolean(opts?.promoPricing?.freeDelivery);
 
   let deliveryType: DeliveryType;
   let deliveryGs = 0;
@@ -284,7 +347,7 @@ export function searchProductsTool(
   products: StoreProduct[],
   query: string,
   baseUrl = "",
-  opts?: { promoFreeDelivery?: boolean },
+  opts?: { promoFreeDelivery?: boolean; promoPricing?: PromoPricingOverride | null },
 ) {
   const { results, restrictedMatch } = searchStoreProducts(products, query, { limit: 5 });
   if (!results.length) {
@@ -295,17 +358,34 @@ export function searchProductsTool(
           nota: "No figura como artículo separado en la API web. Si el cliente consulta por repuestos, accesorios, características o un artículo de la Promoción activa o Conocimiento del negocio, respondé directamente con esa información (NO digas que no sabés si ya figura ahí).",
         };
   }
+  const promoEntries = Object.entries(opts?.promoPricing?.totalsByQty || {})
+    .map(([k, v]) => [Number(k), Number(v)] as const)
+    .filter(([k, v]) => Number.isFinite(k) && k >= 1 && Number.isFinite(v) && v > 0)
+    .sort((a, b) => a[0] - b[0]);
+  const promoTierLabels = promoEntries.map(([q, total]) =>
+    q === 1 ? `1 u: ${fmt(total)}` : `${q} u: ${fmt(total)} (${fmt(Math.round(total / q))} c/u)`,
+  );
+  const notaPromoParts: string[] = [];
+  if (opts?.promoFreeDelivery || opts?.promoPricing?.freeDelivery) {
+    notaPromoParts.push(
+      "La promoción activa incluye delivery gratis en Asunción y alrededores desde 1 unidad; respetá el nombre y condiciones de la promo.",
+    );
+  }
+  if (promoTierLabels.length > 0) {
+    notaPromoParts.push(
+      `PRECIOS VIGENTES DE LA PROMOCIÓN ACTIVA (PRIORIDAD ABSOLUTA sobre la web): ${promoTierLabels.join(" | ")}${opts?.promoPricing?.giftNote ? ` (${opts.promoPricing.giftNote})` : ""}.`,
+    );
+  }
   return {
-    ...(opts?.promoFreeDelivery
-      ? {
-          notaPromo:
-            "La promoción activa incluye delivery gratis en Asunción y alrededores desde 1 unidad; respetá el nombre y condiciones de la promo.",
-        }
-      : {}),
+    ...(notaPromoParts.length > 0 ? { notaPromo: notaPromoParts.join(" ") } : {}),
     resultados: results.map(({ product: p }) => {
-      const tiers = (p.price_tiers || [])
-        .filter((t) => Number(t.descuento) > 0)
-        .map((t) => `${t.min_cantidad}+ u: ${fmt(Number(p.precio) - Number(t.descuento))} c/u`);
+      const isVariantLike = /repuesto|recambio/i.test(p.nombre);
+      const usePromoTiers = promoTierLabels.length > 0 && !isVariantLike && !isComboProduct(p.nombre);
+      const tiers = usePromoTiers
+        ? promoTierLabels
+        : (p.price_tiers || [])
+            .filter((t) => Number(t.descuento) > 0)
+            .map((t) => `${t.min_cantidad}+ u: ${fmt(Number(p.precio) - Number(t.descuento))} c/u`);
       const bu = brandUnitPrice(p);
       const variants = getStoreProductVariants(p).map((v) => ({
         nombre: v.nombre,
@@ -315,7 +395,7 @@ export function searchProductsTool(
       return {
         id: p.id,
         nombre: p.nombre,
-        precioGs: Number(p.precio) || 0,
+        precioGs: usePromoTiers && opts?.promoPricing?.totalsByQty?.[1] ? opts.promoPricing.totalsByQty[1] : Number(p.precio) || 0,
         disponible: Number(p.stock ?? 0) > 0,
         esCombo: isComboProduct(p.nombre),
         ...(p.descripcion?.trim() ? { descripcion: p.descripcion.trim().slice(0, 180) } : {}),
@@ -413,6 +493,7 @@ export interface SalesToolContext {
   zones: DeliveryZonesConfig;
   markers: string[];
   promoFreeDelivery?: boolean;
+  promoPricing?: PromoPricingOverride | null;
 }
 
 export function executeSalesTool(name: string, rawArgs: any, ctx: SalesToolContext): unknown {
@@ -421,9 +502,13 @@ export function executeSalesTool(name: string, rawArgs: any, ctx: SalesToolConte
     case "buscar_productos":
       return searchProductsTool(ctx.products, String(args.consulta || ""), ctx.baseUrl, {
         promoFreeDelivery: ctx.promoFreeDelivery,
+        promoPricing: ctx.promoPricing,
       });
     case "cotizar_pedido":
-      return quoteOrder(ctx.products, Array.isArray(args.items) ? args.items : [], args.ciudad, ctx.zones, { promoFreeDelivery: ctx.promoFreeDelivery });
+      return quoteOrder(ctx.products, Array.isArray(args.items) ? args.items : [], args.ciudad, ctx.zones, {
+        promoFreeDelivery: ctx.promoFreeDelivery,
+        promoPricing: ctx.promoPricing,
+      });
     case "derivar_vendedora":
       if (!ctx.markers.includes("[[DERIVAR_HUMANO]]")) ctx.markers.push("[[DERIVAR_HUMANO]]");
       return { ok: true, nota: "Derivación registrada. Despedite brevemente indicando que una vendedora lo atiende (respetando el horario)." };
@@ -444,13 +529,14 @@ export function executeSalesTool(name: string, rawArgs: any, ctx: SalesToolConte
 export async function buildSalesToolContext(
   zones: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
   promoFreeDelivery = false,
+  promoPricing: PromoPricingOverride | null = null,
 ): Promise<SalesToolContext | null> {
   const base = process.env.STORE_API_URL?.trim();
   if (!base) return null;
   try {
     const products = await fetchStoreProducts(base);
     if (!products.length) return null;
-    return { products, baseUrl: base.replace(/\/+$/, ""), zones, markers: [], promoFreeDelivery };
+    return { products, baseUrl: base.replace(/\/+$/, ""), zones, markers: [], promoFreeDelivery, promoPricing };
   } catch {
     return null;
   }

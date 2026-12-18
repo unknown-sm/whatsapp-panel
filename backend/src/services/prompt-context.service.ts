@@ -94,8 +94,11 @@ export function isConsultativeDiscoveryTurn(
   const lastUser = normalizeCityText(userMsgs[userMsgs.length - 1].content || "");
   if (!lastUser) return false;
 
-  // Si ya envió pin GPS o tiene intención explícita de compra/ciudad/cotización, no frenar el cierre
+  // Si ya envió pin GPS, pide foto real (debe derivar a vendedora) o tiene intención explícita de compra/ciudad/cotización, no aplicar fase consultiva
   if (/ubicacion gps de whatsapp recibida/i.test(lastUser)) return false;
+  if (/\b(?:foto|fotos|imagen|video)\s+(?:real|reales|casera|propia)|\bsin\s+(?:ia|inteligencia\s+artificial)\b/i.test(lastUser)) {
+    return false;
+  }
   if (BUYING_INTENT_RE.test(lastUser)) return false;
 
   const { stage, zone } = detectStageAndZone(messages);

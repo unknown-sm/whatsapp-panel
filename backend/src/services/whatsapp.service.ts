@@ -1017,14 +1017,25 @@ async function processBotFlow(conversation: any, userMessage: string) {
             const sentLead = sentExtraCount > 0
               ? `ACABAS DE ENVIAR las ${totalImgs} imágenes de la galería y el texto inicial de arriba al cliente.`
               : "ACABAS DE ENVIAR la imagen y el texto inicial de arriba al cliente.";
+            const promoAlreadyHasPrice = /\b\d[\d.]*\s*(?:gs|guaran[ií]es)\b|\b\d{2,3}\.\d{3}\b/i.test(
+              matchedPromo.message || "",
+            );
+            const cat = String(activePromo.category || "").toLowerCase();
+            const openerExample =
+              cat === "hogar"
+                ? 'Ejemplo de tono: "Ahí te pasé las fotos para que lo veas bien 💧 ¿Lo buscás para uso diario en la cocina o tenés alguna duda práctica sobre cómo se instala?"'
+                : 'Ejemplo de tono: "Ahí te pasé toda la info 🌿 Contame, ¿para qué objetivo puntual lo estabas buscando o es la primera vez que lo vas a probar?"';
             const openerInstruction = [
               formatActivePromoPrompt(activePromo),
               sentLead,
-              "NO repitas la lista larga de características ni precios que ya están en la imagen/texto.",
-              "Envia SOLO 2 líneas cálidas y consultivas (sin sonar apurado ni presionar la compra):",
-              "- Resaltá en 1 frase corta un beneficio práctico o de bienestar del producto y hacé **1 sola pregunta breve sobre la necesidad o uso del cliente** (en Suplementos: qué objetivo busca mejorar o si ya lo probó antes; en Hogar: para qué uso en casa lo busca o qué quiere resolver).",
-              "- **PROHIBIDO** pedir '¿cuántas unidades te llevás?' o '¿de qué ciudad escribís?' en este primer mensaje, salvo que el cliente ya haya pedido comprar una cantidad o preguntado explícitamente por envío en su primer mensaje.",
-              "- Si el cliente ya hizo una pregunta concreta en su primer mensaje, respóndela primero con amabilidad y cerrá con esa 1 pregunta consultiva.",
+              promoAlreadyHasPrice
+                ? "**PROHIBIDO volver a decir precios, montos en Gs. ni repetir lo que ya dice el texto o la imagen.** El cliente los acaba de leer hace 2 segundos."
+                : "NO repitas la lista larga de características que ya están en la imagen/texto.",
+              "Envia SOLO 1 a 2 líneas cálidas y humanas para iniciar una charla real (sin sonar apurado ni vendedor desesperado):",
+              "- Si el cliente ya hizo una pregunta concreta en su primer mensaje, respóndela directo y claro.",
+              "- Si solo saludó o pidió info de la promo, conectá con empatía sin repetir el flyer y hacé **1 sola pregunta genuina sobre su necesidad, uso o si tiene alguna duda**.",
+              openerExample,
+              "- **PROHIBIDO** pedir '¿cuántas unidades te llevás?' o '¿de qué ciudad escribís?' en este primer mensaje, salvo que el cliente ya haya pedido comprar una cantidad o preguntado por envío en su primer mensaje.",
             ].join("\n");
             const openerMessages: { role: string; content: string }[] = [];
             const sys = bot.systemPrompt || cfg.systemPrompt;
@@ -1044,7 +1055,8 @@ async function processBotFlow(conversation: any, userMessage: string) {
               promoPrompt: openerInstruction,
               hasActivePromo: true,
               deliveryZones,
-              maxTokens: 180,
+              disableTools: promoAlreadyHasPrice,
+              maxTokens: 160,
             });
             if (rawOpener) {
               const preparedOpener = prepareBotResponse(rawOpener, userMessage, knowledge, openerMessages);

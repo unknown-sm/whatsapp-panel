@@ -254,3 +254,19 @@ test("Ritmo consultivo: frena cierre apurado cuando el cliente duda o consulta u
     false,
   );
 });
+
+test("Pedido de foto real sin IA deriva a vendedora con horario y prohibe seguir vendiendo", () => {
+  const night = new Date("2026-12-18T02:20:00Z"); // 23:20 PY
+  const guard = buildConversationStateGuard(
+    [{ role: "user", content: "tenes una foto del producto real sin ia?" }],
+    { now: night },
+  );
+  assert.match(guard, /foto real del producto sin IA/i);
+  assert.match(guard, /mañana desde las 08:00 hs/);
+  assert.match(guard, /\[\[DERIVAR_HUMANO\]\]/);
+  assert.match(guard, /PROHIBIDO.*seguir vendiendo/i);
+  assert.equal(
+    isConsultativeDiscoveryTurn([{ role: "user", content: "quiero foto real sin ia" }], true),
+    false,
+  );
+});

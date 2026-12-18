@@ -300,6 +300,8 @@ test('reemplaza menciones a "humano" o "asesor humano" por "una vendedora" en la
     "Una vendedora humana te ayuda enseguida.",
     "ayuda",
     knowledge,
+    [],
+    { now: new Date("2026-12-17T13:15:00Z") },
   );
   assert.equal(res3.text, "Una vendedora te ayuda enseguida.");
 });
@@ -536,4 +538,25 @@ test("corrige 'delivery 15.000 Gs.' a 'delivery gratis' en pedidos >= 150.000 Gs
   assert.match(res.text, /delivery gratis/);
   assert.equal(res.imageUrl, null);
   assert.deepEqual(res.extraImageUrls, []);
+});
+
+test("detecta pase implicito a vendedora (foto real sin IA) y recorta preguntas de venta insistentes (R Lobosf)", () => {
+  const botReplyWithoutMarker = [
+    "Entiendo perfectamente! Para que lo veas tal cual es, mañana desde las 08:00 hs una vendedora te va a pasar una foto real del producto.",
+    "",
+    "Mientras tanto, ¿te dejo anotado 1 unidad? ¿De qué ciudad nos escribís?",
+  ].join("\n");
+
+  const res = prepareBotResponse(botReplyWithoutMarker, "quiero una foto del producto real sin ia", knowledge);
+  assert.equal(res.escalateToHuman, true);
+  assert.match(res.text, /una vendedora te va a pasar una foto real/);
+  assert.doesNotMatch(res.text, /te dejo anotado|De qué ciudad/i);
+
+  // Pregunta condicional ("¿Querés que una vendedora...?") NO fuerza derivacion automatica
+  const conditional = prepareBotResponse(
+    "Si querés confirmar un horario aproximado, ¿querés que una vendedora te escriba?",
+    "a que hora llegan?",
+    knowledge,
+  );
+  assert.equal(conditional.escalateToHuman, false);
 });

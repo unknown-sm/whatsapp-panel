@@ -436,6 +436,8 @@ const AVAILABILITY_OBJECTION_RE =
   /\bno\s+(?:voy\s+a\s+|vamos\s+a\s+)?(?:estar|estoy|estaré|estare|hay\s+nadie)\b|\bsalgo\s+(?:del\s+trabajo|a\s+las)\b|\bestoy\s+(?:hasta|trabajando)\b|\btrabajo\s+todo\b|\ba\s+la\s+tarde\s+no\b/i;
 const PICKUP_OR_LOCATION_QUESTION_RE =
   /\b(?:de\s+d[oó]nde\s+son|d[oó]nde\s+(?:est[aá]n|quedan|son)|(?:pasar|ir|voy)\s+a\s+(?:buscar|retirar)|retirar|retiro|tienen\s+local|direcci[oó]n\s+del\s+local)\b/i;
+const REAL_PHOTO_REQUEST_RE =
+  /\b(?:foto|fotos|imagen|im[aá]genes|video|videos)\s+(?:real|reales|casera|caseras|propia|propias|actual|actuales|del\s+producto\s+real|sin\s+(?:ia|inteligencia\s+artificial|filtro|edici[oó]n|editar))|\bsin\s+(?:ia|inteligencia\s+artificial)\b|\b(?:foto|sacada|tomada)\s+(?:por\s+ustedes|a\s+mano|de\s+verdad|no\s+de\s+internet)\b/i;
 const CANCEL_OR_COLD_RE =
   /(?:\bcancel(?:[aáeéoó]|ar|o)\b|\bcancel[aá](?!\w)|\b(?:ya\s+no\s+quiero|no\s+quiero|mejor\s+no|despu[eé]s\s+te\s+aviso|lo\s+voy\s+a\s+pensar)\b)/i;
 const GENERIC_PRODUCT_INQUIRY_RE =
@@ -493,6 +495,7 @@ export function buildConversationStateGuard(
     hasEncomiendaProofs?: boolean;
     encomiendaProofsAlreadySent?: boolean;
     deliveryZones?: DeliveryZonesConfig;
+    disableTools?: boolean;
   },
 ): string {
   const handoffTiming = getParaguayHumanAttentionStatus(context?.now, {
@@ -611,6 +614,14 @@ export function buildConversationStateGuard(
   if (PICKUP_OR_LOCATION_QUESTION_RE.test(lastUserText)) {
     rules.push(
       `- Datos del negocio: SOMOS DE *SAN LORENZO* (NUNCA digas que somos de Asunción). No inventes ni des una dirección exacta del local. Si pregunta por retirar/pasar a buscar, decile que somos de San Lorenzo y que una vendedora le confirma el retiro y la dirección ${handoffTiming}, cerrando con [[DERIVAR_HUMANO]]. Nunca digas 'ahora mismo' fuera de horario.`,
+    );
+  }
+
+  if (REAL_PHOTO_REQUEST_RE.test(lastUserText)) {
+    rules.push(
+      `- El cliente pidió una *foto real del producto sin IA / tomada en mano*: vos no tenés fotos reales caseras disponibles en este momento (solo las de catálogo). Avisale con amabilidad que **una vendedora** le saca y envía una foto real del producto ${handoffTiming}.`,
+      "- OBLIGATORIO llamar a `derivar_vendedora` o cerrar con [[DERIVAR_HUMANO]] en este mismo mensaje.",
+      "- **PROHIBIDO** seguir vendiendo, insistir con la compra o preguntar cantidad, ciudad, nombre o confirmación mientras espera la foto real.",
     );
   }
 
@@ -778,6 +789,7 @@ export async function generateResponse(
     hasEncomiendaProofs?: boolean;
     encomiendaProofsAlreadySent?: boolean;
     deliveryZones?: DeliveryZonesConfig;
+    disableTools?: boolean;
   }
 ): Promise<string> {
   let config = await prisma.aIConfig.findUnique({ where: { id: configId } });
@@ -937,8 +949,9 @@ export async function generateResponse(
 - El marcador [[PEDIDO_CONFIRMADO:...]] es interno: nunca lo menciones ni lo expliques al cliente.
 
 ## Derivación a una vendedora
-- Si un cliente caliente de delivery (que ya confirmó pedido) no envió su pin GPS por WhatsApp (solo dio dirección/referencias, no está en el lugar o le cuesta enviarlo), si necesita confirmar si el delivery puede llegar antes de cierta hora o una ventana horaria aproximada con el repartidor, si tras el corte de las 13:00 hs acepta MotoBolt o pide verificar disponibilidad urgente, o si se muestra molesto, agresivo, o insiste en algo fuera de política (reclamos, devoluciones o discusiones sin avance), mantén la calma, responde con amabilidad indicando que una vendedora continuará atendiéndolo y añade al final: [[DERIVAR_HUMANO]].
-- **PROHIBIDO cerrar con una pregunta de venta o confirmación** (ej. "¿Me confirmás para agendarlo?", "¿Cuántas llevás?") en el mismo mensaje donde incluís [[DERIVAR_HUMANO]]: al derivar, el bot se pausa y nadie respondería si el cliente contesta esa pregunta.
+- Si un cliente caliente de delivery (que ya confirmó pedido) no envió su pin GPS por WhatsApp (solo dio dirección/referencias, no está en el lugar o le cuesta enviarlo), si pide una **foto real del producto (sin IA)** o video en mano, si necesita confirmar si el delivery puede llegar antes de cierta hora o una ventana horaria aproximada con el repartidor, si tras el corte de las 13:00 hs acepta MotoBolt o pide verificar disponibilidad urgente, o si se muestra molesto, agresivo, o insiste en algo fuera de política (reclamos, devoluciones o discusiones sin avance), mantén la calma, responde con amabilidad indicando que una vendedora continuará atendiéndolo y añade al final: [[DERIVAR_HUMANO]] (o llamá a \`derivar_vendedora\`).
+- **SIEMPRE que prometas que una vendedora le va a escribir, confirmar o pasar algo**, es OBLIGATORIO llamar a \`derivar_vendedora\` o incluir [[DERIVAR_HUMANO]] para pausar el bot y avisar al equipo.
+- **PROHIBIDO cerrar con una pregunta de venta o confirmación** (ej. "¿Me confirmás para agendarlo?", "¿Cuántas llevás?", "¿De qué ciudad nos escribís?", "¿Te dejo anotado?") en el mismo mensaje donde derivás o prometés que una vendedora lo atenderá: al derivar, el bot se pausa y no debe seguir empujando la venta.
 - **Horario de atención al derivar (OBLIGATORIO):** si el "Estado actual de vendedoras" indica FUERA DE HORARIO (noche, madrugada, domingo o feriado), PROHIBIDO decir "enseguida", "ahora mismo" o "en breve"; indicá con claridad cuándo le escribe la vendedora (ej. *hoy a partir de las 08:00 hs* o *mañana desde las 08:00 hs*).
 - **Desconfianza en pago previo / reclamos (interior):** si el cliente desconfía de transferir antes (miedo a estafa, "carceleros") o reclama por un pedido anterior, NO empujes la venta ni pidas confirmar el pedido en ese mensaje. Mantené calma y empatía, dale señales reales de confianza (nuestra tienda oficial *seiva.com.py*, foto del paquete y boleta/guía verificable de la encomienda al despachar) y avisale que una vendedora le escribe (según el horario de atención) para resolverlo personalmente, cerrando con [[DERIVAR_HUMANO]].${
   options?.hasEncomiendaProofs && !options?.encomiendaProofsAlreadySent
@@ -971,7 +984,7 @@ export async function generateResponse(
     }
   }
 
-  if (options?.botId && ["openai", "openrouter", "deepseek"].includes(config.provider)) {
+  if (!options?.disableTools && options?.botId && ["openai", "openrouter", "deepseek"].includes(config.provider)) {
     const sys = systemPrompt || messages.find((m) => m.role === "system")?.content || "";
     const toolReply = await tryToolCompletion(
       config as any,

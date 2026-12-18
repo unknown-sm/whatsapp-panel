@@ -205,6 +205,38 @@ function extractAvailableProductsInReplyFallback(
     .slice(0, maxImages);
 }
 
+const IMPLICIT_VENDEDORA_HANDOFF_RE =
+  /\b(?:una|nuestra)\s+vendedora\s+(?:te|le|se)\s+(?:lo\s+)?(?:va\s+a\s+)?(?:pasar|pasa|pasar[aá]|enviar|env[ií]a|enviar[aá]|mandar|manda|mandar[aá]|ayudar|ayuda|ayudar[aá]|atender|atiende|atender[aá]|escribir|escribe|escribir[aá]|contactar|contacta|contactar[aá]|confirmar|confirma|confirmar[aá]|responder|responde|responder[aá]|continuar[aá]\s+atendi[eé]ndote|cont[aá]ctate)\b|\b(?:una|nuestra)\s+vendedora\s+continuar[aá]\s+atendi[eé]ndote\b/i;
+const CONDITIONAL_VENDEDORA_OFFER_RE =
+  /¿\s*(?:quer[eé]s|dese[aá]s|te\s+gustar[ií]a|prefer[ií]s)\s+que\s+(?:una|nuestra)\s+vendedora|\bsi\s+(?:quer[eé]s|prefer[ií]s|necesit[aá]s)[^.\n]*\bvendedora\b|\bav[ií]same\s+si\s+quer[eé]s\b/i;
+const TRAILING_SALES_QUESTION_RE =
+  /(?:mientras\s+tanto[^?\n]*\?|\b(?:cu[aá]ntas?\s+(?:unidades|frascos)|de\s+qu[eé]\s+ciudad|te\s+dejo\s+anotad|me\s+confirm[aá]s\s+(?:el\s+pedido|para)|confirm[aá]s\s+el\s+pedido|me\s+pas[aá]s\s+tu\s+\*?nombre|nombre\s+y\s+apellido|quer[eé]s\s+llevar|te\s+llev[aá]s|llev[aá]s\s+1\s+o\s+2|para\s+agendar(?:lo|te)?|cerramos\s+el\s+pedido)[^?\n]*\?)/i;
+
+function inferImplicitHandoff(normalizedText: string): boolean {
+  if (!IMPLICIT_VENDEDORA_HANDOFF_RE.test(normalizedText)) return false;
+  if (CONDITIONAL_VENDEDORA_OFFER_RE.test(normalizedText)) return false;
+  return true;
+}
+
+/** Cuando ya derivó a una vendedora, elimina preguntas finales de venta/cierre para no seguir insistiendo. */
+function stripTrailingSalesPushOnHandoff(text: string, escalateToHuman: boolean): string {
+  if (!escalateToHuman || !text.includes("?")) return text;
+  const paragraphs = text.split(/\n{2,}/);
+  const kept: string[] = [];
+  for (let i = 0; i < paragraphs.length; i += 1) {
+    let p = paragraphs[i];
+    if (i >= paragraphs.length - 2 && TRAILING_SALES_QUESTION_RE.test(p)) {
+      p = p
+        .replace(/\s*(?:mientras\s+tanto[,:\s]*)?¿[^?]*\b(?:ciudad|unidad(?:es)?|frascos?|anotad[oa]|confirm[aá]s|nombre|llevar|llev[aá]s|agendar|pedido)\b[^?]*\?/gi, "")
+        .replace(/\s*¿[^?]*\?/g, (q) => (TRAILING_SALES_QUESTION_RE.test(q) ? "" : q))
+        .replace(/\s*\n+\s*$/, "")
+        .trim();
+    }
+    if (p) kept.push(p);
+  }
+  return kept.join("\n\n").trim();
+}
+
 function normalizeOffHoursHandoffTiming(
   text: string,
   escalateToHuman: boolean,
@@ -478,7 +510,8 @@ export function prepareBotResponse(
       : null);
   const catalogUrl = resolveCatalogUrl(knowledge);
 
-  const escalateToHuman = HANDOFF_DIRECTIVE.test(response);
+  const normalizedTextDraft = normalizeVendedoraWording(response);
+  const escalateToHuman = HANDOFF_DIRECTIVE.test(response) || inferImplicitHandoff(normalizedTextDraft);
   const sendEncomiendaProofs = ENCOMIENDA_PROOFS_DIRECTIVE.test(response);
   const customerName =
     extractCustomerNameFromOrderSummary(response) ||
@@ -498,25 +531,28 @@ export function prepareBotResponse(
     confirmedOrder = inferConfirmedOrderFromHistory(response, userMessage, history, escalateToHuman);
   }
   const pendingOrder = inferPendingOrderOnEscalation(history, escalateToHuman, confirmedOrder);
-  let text = enforceFreeDeliveryInOrderSummary(
-    normalizeMarkdownBullets(
-      normalizeOffHoursHandoffTiming(
-        normalizeVendedoraWording(
-          stripOverusedSmiley(
-            response
-              .replace(IMAGE_DIRECTIVE, "")
-              .replace(HANDOFF_DIRECTIVE, "")
-              .replace(ORDER_DIRECTIVE, "")
-              .replace(ENCOMIENDA_PROOFS_DIRECTIVE, ""),
+  let text = stripTrailingSalesPushOnHandoff(
+    enforceFreeDeliveryInOrderSummary(
+      normalizeMarkdownBullets(
+        normalizeOffHoursHandoffTiming(
+          normalizeVendedoraWording(
+            stripOverusedSmiley(
+              response
+                .replace(IMAGE_DIRECTIVE, "")
+                .replace(HANDOFF_DIRECTIVE, "")
+                .replace(ORDER_DIRECTIVE, "")
+                .replace(ENCOMIENDA_PROOFS_DIRECTIVE, ""),
+            ),
           ),
+          escalateToHuman,
+          options,
         ),
-        escalateToHuman,
-        options,
-      ),
-    )
-      .replace(/\*\*([^*\n]+)\*\*/g, "*$1*")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim(),
+      )
+        .replace(/\*\*([^*\n]+)\*\*/g, "*$1*")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim(),
+    ),
+    escalateToHuman,
   );
   if (catalogRequested && catalogUrl && !text.includes(catalogUrl)) {
     text = `${text}${text ? "\n\n" : ""}Podés ver todos los productos y sus fotos acá: ${catalogUrl}`;

@@ -14,5 +14,6 @@ router.get("/overview", authenticate, ctrl.getOverviewStats);
 router.get("/revenue-source", authenticate, ctrl.getRevenueBySource);
 router.get("/agent-performance", authenticate, ctrl.getAgentPerformance);
 router.get("/forecast", authenticate, ctrl.getForecast);
+router.get("/sales-insights", authenticate, ctrl.getSalesInsights);
 
 export default router;

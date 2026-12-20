@@ -58,22 +58,108 @@ function keywordMatches(normalizedText: string, rawKeyword: string): boolean {
   return normalizedText.includes(kw);
 }
 
-/** Devuelve la promo activa con mayor prioridad/coincidencia para el primer mensaje. */
+const PROMO_STOPWORDS = new Set([
+  "de", "del", "la", "el", "los", "las", "un", "una", "unos", "unas",
+  "y", "o", "en", "con", "sin", "por", "para", "al", "a", "su", "sus",
+  "que", "es", "son", "mi", "tu", "te", "me", "se", "lo", "le", "mas",
+  "promo", "promocion", "promociones", "oferta", "ofertas", "descuento",
+  "combo", "combos", "pack", "packs", "kit", "kits",
+  "gratis", "gratuito", "gratuita", "delivery", "envio", "envios", "encomienda",
+  "asuncion", "paraguay", "interior", "alrededores",
+  "nuevo", "nueva", "especial", "exclusivo", "exclusiva", "activo", "activa",
+  "unidad", "unidades", "frasco", "frascos", "caja", "cajas", "par", "pares",
+  "caps", "capsula", "capsulas", "comprimido", "comprimidos", "tableta", "tabletas",
+  "gota", "gotas", "polvo", "liquido", "mg", "ml", "mcg", "gr", "kg", "gs", "guaranies",
+  "producto", "productos", "articulo", "articulos", "hogar", "suplemento", "suplementos",
+]);
+
+function singularizeEs(token: string): string {
+  if (token.length <= 4) return token;
+  if (token.endsWith("ces")) return `${token.slice(0, -3)}z`;
+  if (token.endsWith("es") && token.length > 5 && /[rlnzdj]es$/.test(token)) {
+    return token.slice(0, -2);
+  }
+  if (token.endsWith("s") && !token.endsWith("ss")) {
+    return token.slice(0, -1);
+  }
+  return token;
+}
+
+function extractProductTokens(text: string): string[] {
+  const normalized = normalizeText(text);
+  if (!normalized) return [];
+  const rawTokens = normalized.split(/[^a-z0-9]+/).filter(Boolean);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of rawTokens) {
+    if (!/[a-z]{3,}/.test(raw) || /^\d/.test(raw)) continue;
+    if (PROMO_STOPWORDS.has(raw)) continue;
+    const stem = singularizeEs(raw);
+    if (stem.length < 3 || PROMO_STOPWORDS.has(stem)) continue;
+    if (!seen.has(stem)) {
+      seen.add(stem);
+      out.push(stem);
+    }
+  }
+  return out;
+}
+
+/**
+ * Devuelve la promo activa con mayor prioridad/coincidencia para el mensaje.
+ * Paso 1: coincidencia explícita por palabras clave (keywords) de la promo.
+ * Paso 2 (respaldo por producto): si ninguna palabra clave coincidió, busca si el
+ * mensaje menciona el nombre del producto de alguna promo activa, priorizando la
+ * promo activa del CRM antes de caer al catálogo general de la web.
+ */
 export function matchBotPromo<T extends PromoLike>(text: string, promos: T[]): T | null {
   const normalized = normalizeText(text);
   if (!normalized || !promos.length) return null;
 
   const active = [...promos]
-    .filter((p) => p.isActive && Array.isArray(p.keywords) && p.keywords.length > 0)
+    .filter((p) => p.isActive)
     .sort((a, b) => (b.priority || 0) - (a.priority || 0));
 
+  // Paso 1: coincidencia por keywords configuradas (mayor prioridad)
   for (const promo of active) {
+    if (!Array.isArray(promo.keywords) || promo.keywords.length === 0) continue;
     const sortedKeywords = [...promo.keywords].sort((a, b) => b.length - a.length);
     if (sortedKeywords.some((kw) => keywordMatches(normalized, kw))) {
       return promo;
     }
   }
-  return null;
+
+  // Paso 2: respaldo por nombre de producto en promos activas
+  const messageTokens = new Set(extractProductTokens(normalized));
+  if (messageTokens.size === 0) return null;
+
+  let bestPromo: T | null = null;
+  let bestScore = -1;
+
+  for (const promo of active) {
+    const promoTokens = extractProductTokens(promo.name);
+    if (promoTokens.length === 0) continue;
+
+    let matchedCount = 0;
+    for (const token of promoTokens) {
+      if (messageTokens.has(token)) matchedCount++;
+    }
+
+    const isMatch =
+      promoTokens.length === 1
+        ? matchedCount === 1 && promoTokens[0].length >= 4
+        : matchedCount >= 2;
+
+    if (!isMatch) continue;
+
+    const coverage = matchedCount / promoTokens.length;
+    const score = matchedCount * 100 + Math.round(coverage * 50) + (promo.priority || 0);
+    if (score > bestScore) {
+      bestScore = score;
+      bestPromo = promo;
+    }
+  }
+
+  return bestPromo;
 }
 
 export interface PromoPricingOverride {

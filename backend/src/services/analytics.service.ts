@@ -249,3 +249,360 @@ export async function getForecast(months: number = 3, orgId?: string) {
     nextMonth: nextMonthRevenue,
   };
 }
+
+export interface SalesInsightsConversationInput {
+  id: string;
+  contactId: string;
+  status: string;
+  humanTakeover: boolean;
+  assignedAgentId?: string | null;
+  createdAt: Date;
+  contextVars?: any;
+  messageCount: number;
+  isAd72h: boolean;
+  hasConfirmedTag: boolean;
+  followUps: Array<{ attemptNumber: number; sentAt: Date; replied: boolean; status: string }>;
+}
+
+export interface SalesInsightsDealInput {
+  contactId: string;
+  status: string;
+  value: number;
+  updatedAt: Date;
+}
+
+function getParaguayHour(date: Date): number {
+  const hourStr = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Asuncion",
+    hour: "2-digit",
+    hour12: false,
+  }).format(date);
+  const h = Number(hourStr);
+  return Number.isFinite(h) ? (h === 24 ? 0 : h) : 12;
+}
+
+/**
+ * Calcula métricas de atribución de ventas (Bot vs. Humano, impacto de follow-ups,
+ * rendimiento 72h CTWA vs 24h orgánico, embudo WhatsApp, promos y salud operativa).
+ */
+export function computeSalesInsights(params: {
+  conversations: SalesInsightsConversationInput[];
+  deals: SalesInsightsDealInput[];
+  days: number;
+}) {
+  const { conversations, deals, days } = params;
+
+  const wonByContact = new Map<string, { value: number; closedAt: Date }>();
+  for (const d of deals) {
+    if (d.status !== "WON") continue;
+    const prev = wonByContact.get(d.contactId);
+    wonByContact.set(d.contactId, {
+      value: (prev?.value || 0) + Number(d.value || 0),
+      closedAt: !prev || d.updatedAt > prev.closedAt ? d.updatedAt : prev.closedAt,
+    });
+  }
+
+  // Última conversación por contacto para atribuir cierres sin duplicar
+  const latestConvByContact = new Map<string, SalesInsightsConversationInput>();
+  for (const c of conversations) {
+    const prev = latestConvByContact.get(c.contactId);
+    if (!prev || c.createdAt > prev.createdAt) {
+      latestConvByContact.set(c.contactId, c);
+    }
+  }
+
+  let botOnlyOrders = 0;
+  let botOnlyRevenue = 0;
+  let humanAssistedOrders = 0;
+  let humanAssistedRevenue = 0;
+
+  let totalFollowUpsSent = 0;
+  let totalFollowUpsReplied = 0;
+  let followUpConvsCount = 0;
+  let recoveredOrders = 0;
+  let recoveredRevenue = 0;
+
+  const attemptBuckets = new Map<number, { sent: number; replied: number; recoveredOrders: number }>();
+  const windowStats = {
+    fep72h: { conversations: 0, followUpsSent: 0, replied: 0, orders: 0, revenue: 0 },
+    organic24h: { conversations: 0, followUpsSent: 0, replied: 0, orders: 0, revenue: 0 },
+  };
+  const promoStats = new Map<string, { name: string; conversations: number; orders: number; revenue: number }>();
+  const hourCounts = new Map<number, { leads: number; orders: number }>();
+
+  let engagedConvs = 0;
+  let handoffConvs = 0;
+  let farewellOptOuts = 0;
+
+  for (const conv of conversations) {
+    const bucket = conv.isAd72h ? windowStats.fep72h : windowStats.organic24h;
+    bucket.conversations++;
+
+    const hour = getParaguayHour(conv.createdAt);
+    const hEntry = hourCounts.get(hour) || { leads: 0, orders: 0 };
+    hEntry.leads++;
+    hourCounts.set(hour, hEntry);
+
+    if (conv.messageCount >= 2) engagedConvs++;
+    if (conv.humanTakeover || conv.status === "waiting_agent") handoffConvs++;
+    if (Boolean(conv.contextVars?.optedOutFollowUp)) farewellOptOuts++;
+
+    const sentFollowUps = conv.followUps.filter((f) => f.status === "sent");
+    if (sentFollowUps.length > 0) followUpConvsCount++;
+
+    for (const f of sentFollowUps) {
+      totalFollowUpsSent++;
+      bucket.followUpsSent++;
+      if (f.replied) {
+        totalFollowUpsReplied++;
+        bucket.replied++;
+      }
+      const key = f.attemptNumber >= 3 ? 3 : Math.max(1, f.attemptNumber);
+      const ab = attemptBuckets.get(key) || { sent: 0, replied: 0, recoveredOrders: 0 };
+      ab.sent++;
+      if (f.replied) ab.replied++;
+      attemptBuckets.set(key, ab);
+    }
+
+    const promoName = String(conv.contextVars?.activePromo?.name || "").trim();
+    if (promoName) {
+      const pEntry = promoStats.get(promoName) || { name: promoName, conversations: 0, orders: 0, revenue: 0 };
+      pEntry.conversations++;
+      promoStats.set(promoName, pEntry);
+    }
+  }
+
+  let confirmedOrderContacts = 0;
+
+  for (const [contactId, conv] of latestConvByContact.entries()) {
+    const won = wonByContact.get(contactId);
+    const hasOrder = Boolean(won) || conv.hasConfirmedTag;
+    if (!hasOrder) continue;
+
+    confirmedOrderContacts++;
+    const orderRevenue = won?.value || 0;
+    const bucket = conv.isAd72h ? windowStats.fep72h : windowStats.organic24h;
+    bucket.orders++;
+    bucket.revenue += orderRevenue;
+
+    const orderHour = getParaguayHour(won?.closedAt || conv.createdAt);
+    const hEntry = hourCounts.get(orderHour) || { leads: 0, orders: 0 };
+    hEntry.orders++;
+    hourCounts.set(orderHour, hEntry);
+
+    if (conv.humanTakeover) {
+      humanAssistedOrders++;
+      humanAssistedRevenue += orderRevenue;
+    } else {
+      botOnlyOrders++;
+      botOnlyRevenue += orderRevenue;
+    }
+
+    const sentFollowUps = conv.followUps
+      .filter((f) => f.status === "sent")
+      .sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime());
+
+    if (sentFollowUps.length > 0) {
+      // Si hay fecha de cierre de deal, verificar que hubo un follow-up previo; si solo hay tag, atribuir al último intento
+      const relevantFollowUps = won
+        ? sentFollowUps.filter((f) => f.sentAt <= won.closedAt)
+        : sentFollowUps;
+      if (relevantFollowUps.length > 0) {
+        recoveredOrders++;
+        recoveredRevenue += orderRevenue;
+        const lastAttempt = relevantFollowUps[relevantFollowUps.length - 1];
+        const key = lastAttempt.attemptNumber >= 3 ? 3 : Math.max(1, lastAttempt.attemptNumber);
+        const ab = attemptBuckets.get(key) || { sent: 0, replied: 0, recoveredOrders: 0 };
+        ab.recoveredOrders++;
+        attemptBuckets.set(key, ab);
+      }
+    }
+
+    const promoName = String(conv.contextVars?.activePromo?.name || "").trim();
+    if (promoName && promoStats.has(promoName)) {
+      const pEntry = promoStats.get(promoName)!;
+      pEntry.orders++;
+      pEntry.revenue += orderRevenue;
+    }
+  }
+
+  const totalOrders = botOnlyOrders + humanAssistedOrders;
+  const totalRevenue = Math.round(botOnlyRevenue + humanAssistedRevenue);
+  const totalConvs = conversations.length;
+
+  const byAttempt = [1, 2, 3]
+    .map((attempt) => {
+      const b = attemptBuckets.get(attempt) || { sent: 0, replied: 0, recoveredOrders: 0 };
+      return {
+        label: attempt === 3 ? "Intento 3+" : `Intento ${attempt}`,
+        attempt,
+        sent: b.sent,
+        replied: b.replied,
+        replyRatePct: b.sent > 0 ? Math.round((b.replied / b.sent) * 100) : 0,
+        recoveredOrders: b.recoveredOrders,
+      };
+    })
+    .filter((a) => a.sent > 0 || a.recoveredOrders > 0);
+
+  const formatWindowRow = (key: "fep_72h" | "window_24h", label: string, data: typeof windowStats.fep72h) => ({
+    key,
+    label,
+    conversations: data.conversations,
+    followUpsSent: data.followUpsSent,
+    replied: data.replied,
+    replyRatePct: data.followUpsSent > 0 ? Math.round((data.replied / data.followUpsSent) * 100) : 0,
+    orders: data.orders,
+    conversionRatePct: data.conversations > 0 ? Math.round((data.orders / data.conversations) * 100) : 0,
+    revenue: Math.round(data.revenue),
+  });
+
+  const topPromos = Array.from(promoStats.values())
+    .map((p) => ({
+      ...p,
+      revenue: Math.round(p.revenue),
+      conversionRatePct: p.conversations > 0 ? Math.round((p.orders / p.conversations) * 100) : 0,
+    }))
+    .sort((a, b) => b.orders - a.orders || b.conversations - a.conversations)
+    .slice(0, 6);
+
+  const peakHours = Array.from(hourCounts.entries())
+    .map(([hour, data]) => ({
+      hour,
+      label: `${String(hour).padStart(2, "0")}:00`,
+      leads: data.leads,
+      orders: data.orders,
+    }))
+    .sort((a, b) => b.orders - a.orders || b.leads - a.leads)
+    .slice(0, 5);
+
+  return {
+    days,
+    botVsHuman: {
+      totalOrders,
+      totalRevenue,
+      botOnly: {
+        orders: botOnlyOrders,
+        revenue: Math.round(botOnlyRevenue),
+        sharePct: totalOrders > 0 ? Math.round((botOnlyOrders / totalOrders) * 100) : 0,
+      },
+      humanAssisted: {
+        orders: humanAssistedOrders,
+        revenue: Math.round(humanAssistedRevenue),
+        sharePct: totalOrders > 0 ? Math.round((humanAssistedOrders / totalOrders) * 100) : 0,
+      },
+    },
+    followUpImpact: {
+      totalSent: totalFollowUpsSent,
+      totalReplied: totalFollowUpsReplied,
+      replyRatePct: totalFollowUpsSent > 0 ? Math.round((totalFollowUpsReplied / totalFollowUpsSent) * 100) : 0,
+      followedUpConversations: followUpConvsCount,
+      recoveredOrders,
+      recoveredRevenue: Math.round(recoveredRevenue),
+      recoveryRatePct: followUpConvsCount > 0 ? Math.round((recoveredOrders / followUpConvsCount) * 100) : 0,
+      byAttempt,
+    },
+    windowComparison: [
+      formatWindowRow("fep_72h", "Anuncios CTWA (72h)", windowStats.fep72h),
+      formatWindowRow("window_24h", "Orgánicos (24h)", windowStats.organic24h),
+    ],
+    whatsappFunnel: [
+      { stage: "Leads entrantes", count: totalConvs, pct: 100 },
+      { stage: "Interactuaron", count: engagedConvs, pct: totalConvs > 0 ? Math.round((engagedConvs / totalConvs) * 100) : 0 },
+      { stage: "Con seguimiento", count: followUpConvsCount, pct: totalConvs > 0 ? Math.round((followUpConvsCount / totalConvs) * 100) : 0 },
+      { stage: "Derivados a humano", count: handoffConvs, pct: totalConvs > 0 ? Math.round((handoffConvs / totalConvs) * 100) : 0 },
+      { stage: "Pedidos confirmados", count: confirmedOrderContacts, pct: totalConvs > 0 ? Math.round((confirmedOrderContacts / totalConvs) * 100) : 0 },
+    ],
+    operationalHealth: {
+      totalConversations: totalConvs,
+      humanHandoffCount: handoffConvs,
+      humanHandoffRatePct: totalConvs > 0 ? Math.round((handoffConvs / totalConvs) * 100) : 0,
+      farewellOptOutCount: farewellOptOuts,
+      farewellOptOutRatePct: totalConvs > 0 ? Math.round((farewellOptOuts / totalConvs) * 100) : 0,
+      topPromos,
+      peakHours,
+    },
+  };
+}
+
+export async function getSalesInsights(days: number = 30, orgId?: string) {
+  const safeDays = Math.min(365, Math.max(1, Number(days) || 30));
+  const startDate = new Date();
+  startDate.setDate(startDate.getDate() - safeDays);
+
+  const whereOrg = orgId ? { orgId } : {};
+
+  const [convs, deals] = await Promise.all([
+    prisma.conversation.findMany({
+      where: {
+        ...whereOrg,
+        OR: [{ createdAt: { gte: startDate } }, { updatedAt: { gte: startDate } }],
+      },
+      select: {
+        id: true,
+        contactId: true,
+        status: true,
+        humanTakeover: true,
+        assignedAgentId: true,
+        createdAt: true,
+        contextVars: true,
+        _count: { select: { messages: true } },
+        followUpAttempts: {
+          select: { attemptNumber: true, sentAt: true, replied: true, status: true },
+        },
+        contact: {
+          select: {
+            conversationWindow: { select: { freeEntryPointUntil: true, fepReplyDeadline: true } },
+            adAttributions: { select: { id: true }, take: 1 },
+            tags: { select: { tag: { select: { name: true } } } },
+          },
+        },
+      },
+    }),
+    prisma.deal.findMany({
+      where: {
+        ...whereOrg,
+        status: "WON",
+        updatedAt: { gte: startDate },
+      },
+      select: { contactId: true, status: true, value: true, updatedAt: true },
+    }),
+  ]);
+
+  const mappedConvs: SalesInsightsConversationInput[] = convs.map((c) => {
+    const win = c.contact?.conversationWindow;
+    const isAd72h = Boolean(
+      win?.freeEntryPointUntil ||
+        win?.fepReplyDeadline ||
+        (c.contact?.adAttributions && c.contact.adAttributions.length > 0),
+    );
+    const hasConfirmedTag = (c.contact?.tags || []).some((ct) =>
+      /\bpedido\s+confirmado\b/i.test(ct.tag?.name || ""),
+    );
+    return {
+      id: c.id,
+      contactId: c.contactId,
+      status: c.status,
+      humanTakeover: c.humanTakeover,
+      assignedAgentId: c.assignedAgentId,
+      createdAt: c.createdAt,
+      contextVars: c.contextVars,
+      messageCount: c._count.messages,
+      isAd72h,
+      hasConfirmedTag,
+      followUps: c.followUpAttempts,
+    };
+  });
+
+  return computeSalesInsights({
+    conversations: mappedConvs,
+    deals: deals
+      .filter((d): d is typeof d & { contactId: string } => Boolean(d.contactId))
+      .map((d) => ({
+        contactId: d.contactId,
+        status: d.status,
+        value: Number(d.value || 0),
+        updatedAt: d.updatedAt,
+      })),
+    days: safeDays,
+  });
+}

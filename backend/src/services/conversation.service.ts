@@ -30,7 +30,15 @@ export function withWindowFields<T extends { contact?: { conversationWindow?: Wi
 
 export async function getConversations(filters: { status?: string; botId?: string; agentId?: string; search?: string; tagId?: string; page?: number; pageSize?: number; orgId: string }) {
   const where: any = { orgId: filters.orgId };
-  if (filters.status) where.status = filters.status;
+  if (filters.status === "human_attended") {
+    where.status = "active";
+    where.humanTakeover = true;
+  } else if (filters.status === "active") {
+    where.status = "active";
+    where.humanTakeover = false;
+  } else if (filters.status) {
+    where.status = filters.status;
+  }
   if (filters.botId) where.botId = filters.botId;
   if (filters.agentId) where.assignedAgentId = filters.agentId;
 
@@ -247,11 +255,40 @@ export async function resetBotMemory(
   return { conversation, deletedOpenDeals };
 }
 
-export async function updateStatus(conversationId: string, status: string) {
+export async function updateStatus(conversationId: string, status: string, agentId?: string) {
   const existing = await prisma.conversation.findUnique({
     where: { id: conversationId },
-    select: { contactId: true, contextVars: true },
+    select: { contactId: true, contextVars: true, assignedAgentId: true },
   });
+
+  if (status === "human_attended") {
+    const { unattendedTagAppliedAt: _dropU, ...cleanVars } = clearConversationTelegramAlerts(existing?.contextVars);
+    const updated = await prisma.conversation.update({
+      where: { id: conversationId },
+      data: {
+        status: "active",
+        humanTakeover: true,
+        nextFollowUpDueAt: null,
+        contextVars: { ...cleanVars, humanTakeoverAt: new Date().toISOString() },
+        ...(agentId && !existing?.assignedAgentId ? { assignedAgentId: agentId } : {}),
+      },
+      include: { assignedAgent: { select: { id: true, name: true, email: true } } },
+    });
+
+    if (existing?.contactId) {
+      await prisma.contactTags
+        .deleteMany({
+          where: {
+            contactId: existing.contactId,
+            tag: { name: { in: ["Atender humano", "Cliente desatendido"] } },
+          },
+        })
+        .catch(() => {});
+    }
+
+    return updated;
+  }
+
   const releasingTakeover = status === "active" || status === "closed";
   let nextVars: Record<string, any> | undefined;
   if (releasingTakeover && existing?.contextVars && typeof existing.contextVars === "object") {
@@ -268,6 +305,7 @@ export async function updateStatus(conversationId: string, status: string) {
       ...(releasingTakeover ? { humanTakeover: false } : {}),
       ...(nextVars ? { contextVars: nextVars } : {}),
     },
+    include: { assignedAgent: { select: { id: true, name: true, email: true } } },
   });
 
   if (status === "active" && existing?.contactId) {

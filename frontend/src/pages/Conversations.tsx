@@ -114,6 +114,7 @@ interface Suggestion {
 const statusColors: Record<string, string> = {
   active: "var(--success)",
   waiting_agent: "var(--warning)",
+  human_attended: "var(--brand)",
   silenced: "var(--info)",
   closed: "var(--text-3)",
 };
@@ -121,9 +122,55 @@ const statusColors: Record<string, string> = {
 const statusLabels: Record<string, string> = {
   active: "Bot activo",
   waiting_agent: "Por atender",
+  human_attended: "Atendido",
   silenced: "Silenciada",
   closed: "Cerrada",
 };
+
+function getDisplayStatus(conv: Pick<Conversation, "status" | "humanTakeover">) {
+  return conv.status === "active" && conv.humanTakeover ? "human_attended" : conv.status;
+}
+
+const WEEKDAY_NAMES_ES = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+
+function getDateDayKey(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function getCalendarDayDiff(date: Date, now: Date): number {
+  const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const startOfNow = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return Math.round((startOfNow - startOfDate) / (24 * 60 * 60 * 1000));
+}
+
+function formatWhatsAppDayLabel(iso?: string | null, longOlder = false): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const diff = getCalendarDayDiff(d, new Date());
+  if (diff === 0) return "Hoy";
+  if (diff === 1) return "Ayer";
+  if (diff >= 2 && diff <= 6) return WEEKDAY_NAMES_ES[d.getDay()];
+  if (longOlder) {
+    return d.toLocaleDateString("es-PY", { day: "numeric", month: "long", year: "numeric" });
+  }
+  return d.toLocaleDateString("es-PY", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+function formatConversationListDate(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const diff = getCalendarDayDiff(d, new Date());
+  if (diff === 0) {
+    const time = d.toLocaleTimeString("es-PY", { hour: "2-digit", minute: "2-digit" });
+    return `Hoy · ${time}`;
+  }
+  return formatWhatsAppDayLabel(iso, false);
+}
 
 const STORAGE_KEY = "atlas.inbox.panel";
 
@@ -190,6 +237,7 @@ export default function Conversations() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
+  const [showAllTagsFilter, setShowAllTagsFilter] = useState(false);
   const [availableTags, setAvailableTags] = useState<{ id: string; name: string; color: string }[]>([]);
   const [showHeaderTags, setShowHeaderTags] = useState(false);
   const [togglingTagId, setTogglingTagId] = useState<string | null>(null);
@@ -278,13 +326,11 @@ export default function Conversations() {
 
   useEffect(() => {
     if (!showHeaderTags) return;
-    function handleOutside(e: MouseEvent) {
-      if (headerTagRef.current && !headerTagRef.current.contains(e.target as Node)) {
-        setShowHeaderTags(false);
-      }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setShowHeaderTags(false);
     }
-    document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
   }, [showHeaderTags]);
 
   useEffect(() => {
@@ -453,8 +499,7 @@ export default function Conversations() {
   }
 
   async function updateStatus(status: string) {
-    const reactivatingTakeover = status === "active" && selectedConv?.humanTakeover;
-    if (!selectedConv || statusSaving || (selectedConv.status === status && !reactivatingTakeover)) return;
+    if (!selectedConv || statusSaving || getDisplayStatus(selectedConv) === status) return;
     const conversationId = selectedConv.id;
     setStatusSaving(true);
     setActionError(null);
@@ -463,7 +508,7 @@ export default function Conversations() {
       const updated = data.conversation as Partial<Conversation>;
       setSelectedConv((current) => current?.id === conversationId ? { ...current, ...updated } : current);
       setConversations((current) => current.map((item) => item.id === conversationId ? { ...item, ...updated } : item));
-      await fetchData();
+      await Promise.all([refreshConversation(conversationId), fetchData()]);
     } catch (error: any) {
       setActionError(apiError(error, "No se pudo actualizar el estado de la conversación."));
     } finally {
@@ -691,55 +736,123 @@ export default function Conversations() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2" size={14} style={{ color: "var(--text-3)" }} />
             <Input value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9 h-9 text-[13px]" placeholder="Buscar..." />
           </div>
-          <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-            {["", "active", "waiting_agent", "silenced"].map((s) => (
-              <button key={s} onClick={() => setStatusFilter(s)}
-                className={`text-[12.5px] sm:text-[11.5px] px-3 py-1.5 sm:px-2.5 sm:py-1 rounded-xl sm:rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${statusFilter === s ? "bg-brand-soft text-brand-text font-semibold" : "text-ink-2 hover:bg-atlas-hover"}`}>
-                <span>{s === "waiting_agent" ? "Por atender" : s ? statusLabels[s] : "Todos"}</span>
-                {s === "waiting_agent" && waitingCount > 0 && (
-                  <span className="rounded-full bg-rose-500 px-1.5 text-[10px] font-semibold text-white leading-4">
-                    {waitingCount}
-                  </span>
-                )}
-              </button>
-            ))}
+          <div className="flex flex-wrap gap-1.5">
+            {["", "waiting_agent", "human_attended", "active", "silenced"].map((s) => {
+              const isSelected = statusFilter === s;
+              return (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setStatusFilter(s)}
+                  className={`text-[12px] sm:text-[11.5px] px-2.5 py-1 rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 transition-colors border ${
+                    isSelected
+                      ? "bg-violet-600 text-white border-violet-500 font-semibold shadow-sm"
+                      : "border-transparent text-ink-2 hover:bg-atlas-hover hover:text-ink"
+                  }`}
+                >
+                  <span>{s === "waiting_agent" ? "Por atender" : s === "human_attended" ? "Atendidos" : s ? statusLabels[s] : "Todos"}</span>
+                  {s === "waiting_agent" && waitingCount > 0 && (
+                    <span className={`rounded-full px-1.5 text-[10px] font-semibold leading-4 ${isSelected ? "bg-white/20 text-white" : "bg-rose-500 text-white"}`}>
+                      {waitingCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
-          {availableTags.length > 0 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pt-2 mt-2 border-t border-border/60">
-              <Tag size={12} className="text-ink-3 flex-shrink-0" />
-              <button
-                type="button"
-                onClick={() => setTagFilter("")}
-                className={`text-[12px] sm:text-[11px] px-2.5 py-1 sm:py-0.5 rounded-full whitespace-nowrap transition-colors ${
-                  !tagFilter ? "bg-violet-600 text-white font-medium" : "text-ink-2 hover:bg-atlas-hover border border-border"
-                }`}
-              >
-                Todas
-              </button>
-              {[...availableTags]
-                .sort((a, b) => {
-                  const prio = (n: string) => (n === "Atender humano" ? 0 : n === "Pedido confirmado" ? 1 : 2);
-                  return prio(a.name) - prio(b.name) || a.name.localeCompare(b.name, "es");
-                })
-                .map((tag) => {
-                  const active = tagFilter === tag.id;
-                  return (
+          {availableTags.length > 0 && (() => {
+            const sortedTags = [...availableTags].sort((a, b) => {
+              const prio = (n: string) =>
+                n === "Atender humano" ? 0
+                : n === "Pedido confirmado" ? 1
+                : n === "Cliente desatendido" ? 2
+                : n === "Falta GPS" ? 3
+                : 4;
+              return prio(a.name) - prio(b.name) || a.name.localeCompare(b.name, "es");
+            });
+            const MAX_VISIBLE_TAGS = 4;
+            const visibleTags = showAllTagsFilter
+              ? sortedTags
+              : (() => {
+                  const top = sortedTags.slice(0, MAX_VISIBLE_TAGS);
+                  if (tagFilter && !top.some((t) => t.id === tagFilter)) {
+                    const activeObj = sortedTags.find((t) => t.id === tagFilter);
+                    if (activeObj) return [...top.slice(0, MAX_VISIBLE_TAGS - 1), activeObj];
+                  }
+                  return top;
+                })();
+            const hiddenCount = Math.max(0, sortedTags.length - visibleTags.length);
+            return (
+              <div className="pt-2.5 mt-2.5 border-t border-border/60 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-3">
+                    <Tag size={11} />
+                    Etiquetas
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {(tagFilter || statusFilter) && (
+                      <button
+                        type="button"
+                        onClick={() => { setTagFilter(""); setStatusFilter(""); }}
+                        className="text-[11px] text-rose-500 hover:underline font-medium"
+                      >
+                        Limpiar filtros
+                      </button>
+                    )}
+                    {sortedTags.length > MAX_VISIBLE_TAGS && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllTagsFilter((v) => !v)}
+                        className="text-[11px] text-violet-500 dark:text-violet-300 hover:underline font-medium"
+                      >
+                        {showAllTagsFilter ? "Ver menos" : `Ver todas (${sortedTags.length})`}
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setTagFilter("")}
+                    className={`text-[11.5px] px-2.5 py-1 rounded-full transition-colors border ${
+                      !tagFilter
+                        ? "bg-violet-600 text-white border-violet-500 font-semibold"
+                        : "text-ink-2 hover:bg-atlas-hover border-border"
+                    }`}
+                  >
+                    Todas
+                  </button>
+                  {visibleTags.map((tag) => {
+                    const active = tagFilter === tag.id;
+                    return (
+                      <button
+                        key={tag.id}
+                        type="button"
+                        onClick={() => setTagFilter(active ? "" : tag.id)}
+                        className={`text-[11.5px] px-2.5 py-1 rounded-full inline-flex items-center gap-1.5 transition-colors border ${
+                          active ? "font-semibold shadow-sm" : "text-ink-2 hover:bg-atlas-hover border-border"
+                        }`}
+                        style={active ? { backgroundColor: tag.color + "26", borderColor: tag.color, color: tag.color } : undefined}
+                      >
+                        <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: tag.color }} />
+                        <span>{tag.name}</span>
+                        {active && <X size={11} className="opacity-80" />}
+                      </button>
+                    );
+                  })}
+                  {!showAllTagsFilter && hiddenCount > 0 && (
                     <button
-                      key={tag.id}
                       type="button"
-                      onClick={() => setTagFilter(active ? "" : tag.id)}
-                      className={`text-[12px] sm:text-[11px] px-2.5 py-1 sm:py-0.5 rounded-full whitespace-nowrap inline-flex items-center gap-1 transition-colors border ${
-                        active ? "font-semibold" : "text-ink-2 hover:bg-atlas-hover border-border"
-                      }`}
-                      style={active ? { backgroundColor: tag.color + "22", borderColor: tag.color, color: tag.color } : undefined}
+                      onClick={() => setShowAllTagsFilter(true)}
+                      className="text-[11.5px] px-2.5 py-1 rounded-full border border-dashed border-border text-ink-3 hover:text-ink hover:border-ink-3 transition-colors"
                     >
-                      <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: tag.color }} />
-                      {tag.name}
+                      +{hiddenCount} más
                     </button>
-                  );
-                })}
-            </div>
-          )}
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         <div className="flex-1 overflow-y-auto">
@@ -792,8 +905,16 @@ export default function Conversations() {
                   <Avatar id={conv.contact.id} name={conv.contact.name || conv.contact.phone} size="md" />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <p className="text-[13px] font-medium truncate text-ink">{conv.contact.name || conv.contact.phone}</p>
+                      <p className="text-[13px] font-medium truncate text-ink flex-1 min-w-0">{conv.contact.name || conv.contact.phone}</p>
                       {getWindowBadge(conv)}
+                      {(conv.messages[0]?.timestamp || conv.updatedAt) && (
+                        <span
+                          className="text-[10.5px] text-ink-3 whitespace-nowrap flex-shrink-0"
+                          title={new Date(conv.messages[0]?.timestamp || conv.updatedAt).toLocaleString("es-PY")}
+                        >
+                          {formatConversationListDate(conv.messages[0]?.timestamp || conv.updatedAt)}
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11.5px] truncate text-ink-2 mt-0.5">
                       {conv.messages[0]?.content || "Sin mensajes"}
@@ -812,8 +933,8 @@ export default function Conversations() {
                   ))}
                   {conv.bot && <span className="pill text-[10.5px] !py-0 !px-2">{conv.bot.name}</span>}
                   {conv.humanTakeover && conv.status !== "closed" && (
-                    <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300">
-                      <Pause size={9} /> IA pausada
+                    <span className="inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                      <UserCheck size={9} /> Atendido
                     </span>
                   )}
                   {conv.assignedAgent && <span className="text-[10.5px] text-ink-3">{conv.assignedAgent.name}</span>}
@@ -822,7 +943,7 @@ export default function Conversations() {
                       <Clock size={9} /> {formatWaitingBadge(conv.messages[0]?.timestamp || conv.updatedAt)}
                     </span>
                   )}
-                  <span className="ml-auto w-1.5 h-1.5 rounded-full" style={{ background: statusColors[conv.status] || "var(--text-3)" }} title={statusLabels[conv.status]} />
+                  <span className="ml-auto w-1.5 h-1.5 rounded-full" style={{ background: statusColors[getDisplayStatus(conv)] || "var(--text-3)" }} title={statusLabels[getDisplayStatus(conv)]} />
                 </div>
               </div>
             ))
@@ -932,6 +1053,18 @@ export default function Conversations() {
 
                 {/* Acciones rápidas derechas en Fila 1 (sin pisar el nombre del cliente) */}
                 <div className="flex items-center gap-2 flex-shrink-0">
+                  {selectedConv.status !== "closed" && !(selectedConv.status === "active" && selectedConv.humanTakeover) && (
+                    <button
+                      type="button"
+                      onClick={() => updateStatus("human_attended")}
+                      disabled={statusSaving}
+                      className="hidden md:inline-flex h-9 px-3 rounded-xl border border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 text-[12.5px] font-semibold items-center gap-1.5 disabled:opacity-50"
+                      title="Marcar conversación como atendida por un humano (pausa la IA)"
+                    >
+                      <UserCheck size={14} />
+                      <span>Marcar atendido</span>
+                    </button>
+                  )}
                   {(selectedConv.humanTakeover || selectedConv.status === "waiting_agent") && (
                     <button
                       type="button"
@@ -991,13 +1124,14 @@ export default function Conversations() {
                   </button>
                 </div>
                 <select
-                  value={selectedConv.status}
+                  value={getDisplayStatus(selectedConv)}
                   disabled={statusSaving}
                   onChange={(e) => updateStatus(e.target.value)}
                   className="h-8 text-[12.5px] font-medium px-2.5 rounded-xl border border-border bg-background text-ink disabled:opacity-50"
                 >
                   <option value="active">Bot activo</option>
                   <option value="waiting_agent">Por atender</option>
+                  <option value="human_attended">Atendido (humano)</option>
                   <option value="silenced">Silenciada</option>
                   <option value="closed">Cerrada</option>
                 </select>
@@ -1053,10 +1187,20 @@ export default function Conversations() {
                   {selectedConv.contact.tags?.map((ct) => (
                     <span
                       key={ct.tag.id}
-                      className="text-[11px] px-2 py-0.5 rounded-full font-medium"
+                      className="inline-flex items-center gap-1 text-[11px] pl-2 pr-1 py-0.5 rounded-full font-medium"
                       style={{ backgroundColor: ct.tag.color + "22", color: ct.tag.color }}
                     >
-                      {ct.tag.name}
+                      <span>{ct.tag.name}</span>
+                      <button
+                        type="button"
+                        disabled={togglingTagId === ct.tag.id}
+                        onClick={() => toggleHeaderTag(ct.tag.id)}
+                        className="rounded-full p-0.5 hover:bg-black/10 dark:hover:bg-white/10 transition-colors disabled:opacity-40"
+                        title={`Quitar etiqueta ${ct.tag.name}`}
+                        aria-label={`Quitar etiqueta ${ct.tag.name}`}
+                      >
+                        <X size={10} />
+                      </button>
                     </span>
                   ))}
                 </div>
@@ -1064,6 +1208,17 @@ export default function Conversations() {
 
               {/* Fila 3 (solo móvil): Botones grandes táctiles para vendedoras */}
               <div className="md:hidden px-3 pb-2.5 flex items-center gap-2 overflow-x-auto">
+                {selectedConv.status !== "closed" && !(selectedConv.status === "active" && selectedConv.humanTakeover) && (
+                  <button
+                    type="button"
+                    onClick={() => updateStatus("human_attended")}
+                    disabled={statusSaving}
+                    className="h-10 px-3.5 rounded-xl border border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[13px] font-semibold inline-flex items-center gap-1.5 flex-shrink-0 disabled:opacity-50"
+                  >
+                    <UserCheck size={15} />
+                    <span>Atendido</span>
+                  </button>
+                )}
                 {(selectedConv.humanTakeover || selectedConv.status === "waiting_agent") && (
                   <button
                     type="button"
@@ -1114,13 +1269,14 @@ export default function Conversations() {
                   )}
                 </button>
                 <select
-                  value={selectedConv.status}
+                  value={getDisplayStatus(selectedConv)}
                   disabled={statusSaving}
                   onChange={(e) => updateStatus(e.target.value)}
                   className="h-10 px-3 rounded-xl text-[13px] font-medium border border-border bg-background text-ink flex-shrink-0 disabled:opacity-50"
                 >
                   <option value="active">Bot activo</option>
                   <option value="waiting_agent">Por atender</option>
+                  <option value="human_attended">Atendido (humano)</option>
                   <option value="silenced">Silenciada</option>
                   <option value="closed">Cerrada</option>
                 </select>
@@ -1211,35 +1367,52 @@ export default function Conversations() {
                   <span>Cargando conversación...</span>
                 </div>
               ) : (
-                messages.map((msg) => (
-                <div key={msg.id} className={`flex ${msg.direction === "outbound" ? "justify-end" : "justify-start"}`}>
-                  <div className={msg.direction === "outbound" ? "bubble-out" : "bubble-in"} style={{ maxWidth: msg.type !== "text" ? "75%" : undefined }}>
-                    {msg.aiGenerated && (
-                      <div className="inline-flex items-center gap-1 mb-1.5 px-1.5 py-0.5 rounded text-[10px] font-medium" style={{ background: "var(--accent-soft)", color: "var(--accent-text)" }}>
-                        <Sparkles size={10} /> Bot IA
+                messages.map((msg, idx) => {
+                  const prevMsg = idx > 0 ? messages[idx - 1] : null;
+                  const showDayDivider = !prevMsg || getDateDayKey(msg.timestamp) !== getDateDayKey(prevMsg.timestamp);
+                  return (
+                  <div key={msg.id} className="space-y-1.5">
+                    {showDayDivider && (
+                      <div className="flex justify-center py-2">
+                        <span className="px-3 py-1 rounded-full text-[11px] font-medium border border-border bg-[var(--bg-surface)] text-ink-2 shadow-sm">
+                          {formatWhatsAppDayLabel(msg.timestamp, true)}
+                        </span>
                       </div>
                     )}
-                    {msg.type && msg.type !== "text" && msg.type !== "location" && msg.mediaUrl && (
-                      <MediaContent msg={msg} />
-                    )}
-                    {msg.type === "location" && <LocationContent msg={msg} contact={selectedConv.contact} deal={latestDeal} />}
-                    {msg.content && msg.type !== "location" && msg.content !== `[${msg.type}]` && (
-                      <p className="text-[13.5px] whitespace-pre-wrap leading-relaxed">{renderWhatsAppText(msg.content)}</p>
-                    )}
-                    {msg.transcription && (
-                      <div className="mt-1.5 p-2 rounded text-[12px] italic border-t" style={{ borderColor: "var(--border)", color: "var(--ink-2)" }}>
-                        <span className="text-[10.5px] uppercase tracking-wide text-ink-3 not-italic">Transcripción</span>
-                        <br />
-                        {msg.transcription}
+                    <div className={`flex ${msg.direction === "outbound" ? "justify-end" : "justify-start"}`}>
+                      <div className={msg.direction === "outbound" ? "bubble-out" : "bubble-in"} style={{ maxWidth: msg.type !== "text" ? "75%" : undefined }}>
+                        {msg.aiGenerated && (
+                          <div className="inline-flex items-center gap-1 mb-1.5 px-1.5 py-0.5 rounded text-[10px] font-medium" style={{ background: "var(--accent-soft)", color: "var(--accent-text)" }}>
+                            <Sparkles size={10} /> Bot IA
+                          </div>
+                        )}
+                        {msg.type && msg.type !== "text" && msg.type !== "location" && msg.mediaUrl && (
+                          <MediaContent msg={msg} />
+                        )}
+                        {msg.type === "location" && <LocationContent msg={msg} contact={selectedConv.contact} deal={latestDeal} />}
+                        {msg.content && msg.type !== "location" && msg.content !== `[${msg.type}]` && (
+                          <p className="text-[13.5px] whitespace-pre-wrap leading-relaxed">{renderWhatsAppText(msg.content)}</p>
+                        )}
+                        {msg.transcription && (
+                          <div className="mt-1.5 p-2 rounded text-[12px] italic border-t" style={{ borderColor: "var(--border)", color: "var(--ink-2)" }}>
+                            <span className="text-[10.5px] uppercase tracking-wide text-ink-3 not-italic">Transcripción</span>
+                            <br />
+                            {msg.transcription}
+                          </div>
+                        )}
+                        <div
+                          className="flex items-center justify-end gap-1 mt-0.5 text-[10.5px]"
+                          style={{ color: "var(--text-3)" }}
+                          title={new Date(msg.timestamp).toLocaleString("es-PY")}
+                        >
+                          <span>{new Date(msg.timestamp).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}</span>
+                          {msg.direction === "outbound" && (msg.aiGenerated ? <Sparkles size={10} /> : <CheckCheck size={12} />)}
+                        </div>
                       </div>
-                    )}
-                    <div className="flex items-center justify-end gap-1 mt-0.5 text-[10.5px]" style={{ color: "var(--text-3)" }}>
-                      <span>{new Date(msg.timestamp).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}</span>
-                      {msg.direction === "outbound" && (msg.aiGenerated ? <Sparkles size={10} /> : <CheckCheck size={12} />)}
                     </div>
                   </div>
-                </div>
-                ))
+                  );
+                })
               )}
               <div ref={messagesEndRef} />
             </div>
@@ -1609,10 +1782,19 @@ function ContactPanel({ conversation, contact, customValues, messages, isAdmin, 
             )}
           </div>
           {contact.tags?.length ? (
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap gap-1.5">
               {contact.tags.map((ct) => (
-                <span key={ct.tag.id} className="text-[11px] px-2 py-0.5 rounded-sm font-medium" style={{ backgroundColor: ct.tag.color + "20", color: ct.tag.color }}>
-                  {ct.tag.name}
+                <span key={ct.tag.id} className="inline-flex items-center gap-1 text-[11px] pl-2 pr-1 py-0.5 rounded-full font-medium" style={{ backgroundColor: ct.tag.color + "20", color: ct.tag.color }}>
+                  <span>{ct.tag.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => toggleTag(ct.tag.id)}
+                    className="rounded-full p-0.5 hover:bg-black/10 dark:hover:bg-white/10 transition-colors"
+                    title={`Quitar etiqueta ${ct.tag.name}`}
+                    aria-label={`Quitar etiqueta ${ct.tag.name}`}
+                  >
+                    <X size={10} />
+                  </button>
                 </span>
               ))}
             </div>
@@ -1664,20 +1846,25 @@ function AiControl({ conversation, saving, error, onStatusChange }: {
   onStatusChange: (status: string) => Promise<void>;
 }) {
   const aiActive = !!conversation.bot && conversation.status === "active" && !conversation.humanTakeover;
+  const isHumanAttended = conversation.status === "active" && !!conversation.humanTakeover;
   const label = !conversation.bot
-    ? "Sin IA asignada"
+    ? isHumanAttended
+      ? "Atendido por humano"
+      : "Sin IA asignada"
     : aiActive
       ? "IA activa"
-      : conversation.humanTakeover
-        ? "Atención humana"
-        : "IA pausada";
+      : isHumanAttended
+        ? "Atendido por humano"
+        : conversation.humanTakeover
+          ? "Atención humana"
+          : "IA pausada";
 
   return (
     <section className="rounded-lg border border-border bg-atlas-subtle p-3">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <div className={`w-7 h-7 rounded-md flex items-center justify-center ${aiActive ? "bg-brand-soft text-brand-text" : "bg-atlas-panel text-ink-3"}`}>
-            <Bot size={15} />
+          <div className={`w-7 h-7 rounded-md flex items-center justify-center ${aiActive ? "bg-brand-soft text-brand-text" : isHumanAttended ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "bg-atlas-panel text-ink-3"}`}>
+            {isHumanAttended ? <UserCheck size={15} /> : <Bot size={15} />}
           </div>
           <div className="min-w-0">
             <h4 className="text-[12.5px] font-[650] text-ink">{label}</h4>
@@ -1699,12 +1886,20 @@ function AiControl({ conversation, saving, error, onStatusChange }: {
       <p className="text-[11px] text-ink-3 mt-2.5 leading-relaxed">
         {aiActive
           ? "La IA responde automáticamente los mensajes entrantes."
-          : conversation.humanTakeover
-            ? "Una persona tiene el control; la IA no responderá."
-            : "La automatización está detenida para esta conversación."}
+          : isHumanAttended
+            ? "Un humano ya atendió esta conversación; la IA no responderá hasta que la reactives."
+            : conversation.humanTakeover
+              ? "Una persona tiene el control; la IA no responderá."
+              : "La automatización está detenida para esta conversación."}
       </p>
+      {!isHumanAttended && conversation.status !== "closed" && (
+        <Button size="sm" variant="outline" className="w-full mt-2.5" disabled={saving} onClick={() => onStatusChange("human_attended")}>
+          {saving ? <Loader2 size={13} className="animate-spin" /> : <UserCheck size={13} />}
+          Marcar atendido por humano
+        </Button>
+      )}
       {!aiActive && conversation.bot && (
-        <Button size="sm" variant="outline" className="w-full mt-2.5" disabled={saving} onClick={() => onStatusChange("active")}>
+        <Button size="sm" variant="outline" className="w-full mt-2" disabled={saving} onClick={() => onStatusChange("active")}>
           {saving ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
           Reactivar IA
         </Button>

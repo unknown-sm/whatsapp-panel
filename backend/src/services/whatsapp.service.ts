@@ -17,6 +17,7 @@ import { getKnowledgeContent } from "./knowledge.service";
 import { getLiveInventoryContext } from "./store-inventory.service";
 import { getPlaybookPromptForContact } from "./playbook.service";
 import { findMatchingPromoForBot, formatActivePromoPrompt } from "./promo.service";
+import { detectConversationFarewell, buildFarewellReply } from "./followup.service";
 import { hasExplicitOrderOrDeliverySignal, isConsultativeDiscoveryTurn } from "./prompt-context.service";
 import { prepareBotResponse, sanitizePromoOpenerText, isGenericOrEmojiContactName, shouldUpgradeContactName } from "./bot-response.service";
 import { normalizeParaguayPhone } from "./contact-import.service";
@@ -774,17 +775,37 @@ export function shouldAutoResumeAI(params: {
   return { resume: false };
 }
 
+const REPEAT_ORDER_SIGNAL_RE =
+  /\b((?:el|la|lo)\s+de\s+siempre|soy\s+(?:tu\s+)?cliente|ya\s+(?:te|les)?\s*compr[eé]|como\s+(?:siempre|la\s+vez\s+pasada|la\s+otra\s+vez)|el\s+mismo\s+de\s+(?:siempre|antes|la\s+otra\s+vez)|mandame\s+de\s+nuevo|volver\s+a\s+pedir)\b/i;
+
+export function isRepeatOrderRequest(text?: string | null): boolean {
+  return REPEAT_ORDER_SIGNAL_RE.test(String(text || ""));
+}
+
 export function buildReturningCustomerPrompt(params: {
   contactName?: string | null;
   address?: string | null;
   locationName?: string | null;
   hasGps?: boolean;
   pastDeals?: { name: string; value: number; status: string; createdAt: Date; notes?: string | null }[];
+  totalOrders?: number;
+  totalSpent?: number;
+  recentNotes?: string[];
+  userMessage?: string | null;
 }): string {
   const realName = !isGenericOrEmojiContactName(params.contactName) ? params.contactName!.trim() : "";
   const savedLocation = (params.locationName || params.address || "").trim();
   const deals = (params.pastDeals || []).slice(0, 3);
-  if (!realName && !savedLocation && !params.hasGps && deals.length === 0) {
+  const notes = (params.recentNotes || [])
+    .map((n) => String(n || "").replace(/\s+/g, " ").trim())
+    .filter((n) => n.length >= 4)
+    .slice(0, 2)
+    .map((n) => (n.length > 140 ? `${n.slice(0, 137)}...` : n));
+  const totalOrders = Math.max(0, Number(params.totalOrders) || 0);
+  const totalSpent = Math.max(0, Math.round(Number(params.totalSpent) || 0));
+  const repeatSignal = isRepeatOrderRequest(params.userMessage);
+
+  if (!realName && !savedLocation && !params.hasGps && deals.length === 0 && notes.length === 0 && !repeatSignal) {
     return "";
   }
 
@@ -793,6 +814,11 @@ export function buildReturningCustomerPrompt(params: {
   if (savedLocation || params.hasGps) {
     lines.push(
       `- Ubicación/dirección guardada: ${savedLocation || "Pin GPS registrado"} (GPS guardado: ${params.hasGps ? "Sí" : "No"})`,
+    );
+  }
+  if (totalOrders > 0 || totalSpent > 0) {
+    lines.push(
+      `- Historial acumulado: ${totalOrders} pedido${totalOrders === 1 ? "" : "s"} ganado${totalOrders === 1 ? "" : "s"} · Gasto total: ${totalSpent.toLocaleString("es-PY")} Gs.`,
     );
   }
   if (deals.length > 0) {
@@ -806,12 +832,18 @@ export function buildReturningCustomerPrompt(params: {
       );
     }
     lines.push(
-      '- Si el cliente dice "el de siempre" o repite compra y tiene pedidos anteriores arriba, ofrecé confirmar ese mismo producto/cantidad y verificá si va a la misma dirección/agencia sin pedirle todo de cero.',
+      '- Si el cliente dice "lo de siempre" o repite compra y tiene pedidos anteriores arriba, ofrecé confirmar ese mismo producto/cantidad y verificá si va a la misma dirección/agencia sin pedirle todo de cero.',
     );
   } else {
     lines.push(
-      '- No hay pedidos anteriores registrados en el CRM (pudo haber comprado antes de usar este sistema): si pide "el de siempre", aclarale amablemente qué opciones tenemos sin inventar su compra anterior.',
+      '- No hay pedidos anteriores registrados en el CRM (pudo haber comprado antes de usar este sistema). Si dice "soy cliente" o pide "lo de siempre": NO inventes su compra anterior ni lo derives enseguida a un humano; saludalo con calidez, explicá brevemente que renovamos el sistema y no figura su último pedido acá, y preguntale qué producto y cantidad llevaba siempre para preparárselo rápido. Solo derivá a humano si el cliente insiste en buscar un registro antiguo o pide hablar con una persona.',
     );
+  }
+  if (notes.length > 0) {
+    lines.push("- Notas guardadas del cliente:");
+    for (const note of notes) {
+      lines.push(`  • ${note}`);
+    }
   }
   return lines.join("\n");
 }
@@ -895,12 +927,67 @@ async function processBotFlow(conversation: any, userMessage: string) {
   if (!bot || bot.flowSteps.length === 0) return;
 
   const contextVars = (conversation.contextVars as any) || {};
+  const isLocationPayloadMessage = /^\[Ubicación GPS de WhatsApp recibida:/i.test(userMessage || "");
+
+  // Si el cliente se despide o indica que no le interesa / no quiere seguir hablando:
+  // responder UNA sola despedida breve y cálida, cancelar seguimientos y no volver a responder
+  // a mensajes repetidos de despedida ("chau", "gracias", "👍").
+  const farewellKind = !isLocationPayloadMessage ? detectConversationFarewell(userMessage) : null;
+  if (farewellKind) {
+    const prevFarewellAt = typeof contextVars.farewellSentAt === "string" ? new Date(contextVars.farewellSentAt).getTime() : 0;
+    const alreadySaidGoodbyeRecently = prevFarewellAt > 0 && Date.now() - prevFarewellAt < 2 * 60 * 60 * 1000;
+    const nextVars = {
+      ...contextVars,
+      farewellSentAt: alreadySaidGoodbyeRecently ? contextVars.farewellSentAt : new Date().toISOString(),
+      optedOutFollowUp: true,
+    };
+    await prisma.conversation.update({
+      where: { id: conversation.id },
+      data: { nextFollowUpDueAt: null, contextVars: nextVars },
+    });
+
+    if (alreadySaidGoodbyeRecently) {
+      console.log(`[BOT] Despedida ya enviada recientemente en ${conversation.id}; silencio aplicado.`);
+      return;
+    }
+
+    const contact = await prisma.contact.findUnique({ where: { id: conversation.contactId } });
+    if (contact) {
+      const reply = buildFarewellReply(farewellKind, contact.name);
+      const engine = resolveEngine();
+      const sent = await engine.sendText(contact.phone, reply);
+      if (sent) {
+        const msg = await prisma.message.create({
+          data: {
+            conversationId: conversation.id,
+            direction: "outbound",
+            type: "text",
+            content: reply,
+          },
+        });
+        getIo().emit("message:new", { ...msg, timestamp: msg.timestamp.toISOString() });
+        sessionService.trackOutbound(contact.id).catch(() => {});
+      }
+    }
+    return;
+  }
+
+  // Si el cliente vuelve más adelante con una consulta real, limpiar la marca de despedida previa
+  if (contextVars.optedOutFollowUp || contextVars.farewellSentAt) {
+    const { optedOutFollowUp: _o, farewellSentAt: _f, ...restVars } = contextVars;
+    Object.assign(contextVars, restVars);
+    delete contextVars.optedOutFollowUp;
+    delete contextVars.farewellSentAt;
+    await prisma.conversation.update({
+      where: { id: conversation.id },
+      data: { contextVars: restVars },
+    }).catch(() => {});
+  }
 
   // Si el mensaje coincide con una promo por palabra clave (ej. "ORE !hola quiero..."),
   // o si no hay promo activa todavía y el título/texto del anuncio CTWA coincide,
   // envia la imagen + texto inicial de esa promo, guarda la promo activa para la IA y
   // deja posicionado el flujo en AI_AGENT para los siguientes mensajes.
-  const isLocationPayloadMessage = /^\[Ubicación GPS de WhatsApp recibida:/i.test(userMessage || "");
   const promoLookupText = isLocationPayloadMessage
     ? ""
     : [
@@ -1239,7 +1326,18 @@ async function processBotFlow(conversation: any, userMessage: string) {
             ].join("\n")
           : "";
       const combinedPromoPrompt = [promoPrompt, adReferralPrompt].filter(Boolean).join("\n\n");
-      const [knowledge, liveInventory, playbookPrompt, handoffPolicy, deliveryZones, encomiendaProofConfig, contactRecord, pastDeals] = await Promise.all([
+      const [
+        knowledge,
+        liveInventory,
+        playbookPrompt,
+        handoffPolicy,
+        deliveryZones,
+        encomiendaProofConfig,
+        contactRecord,
+        pastDeals,
+        wonDealsAgg,
+        contactNotes,
+      ] = await Promise.all([
         getKnowledgeContent(bot.id),
         getLiveInventoryContext(aiMessages),
         getPlaybookPromptForContact(conversation.contactId).catch(() => ""),
@@ -1253,6 +1351,21 @@ async function processBotFlow(conversation: any, userMessage: string) {
           take: 3,
           select: { name: true, value: true, status: true, createdAt: true, notes: true },
         }),
+        prisma.deal
+          .aggregate({
+            where: { contactId: conversation.contactId, status: "WON" },
+            _count: { id: true },
+            _sum: { value: true },
+          })
+          .catch(() => ({ _count: { id: 0 }, _sum: { value: 0 } })),
+        prisma.contactNote
+          .findMany({
+            where: { contactId: conversation.contactId },
+            orderBy: { createdAt: "desc" },
+            take: 3,
+            select: { content: true },
+          })
+          .catch(() => []),
       ]);
       const customerContextPrompt = contactRecord
         ? buildReturningCustomerPrompt({
@@ -1261,6 +1374,10 @@ async function processBotFlow(conversation: any, userMessage: string) {
             locationName: contactRecord.locationName,
             hasGps: contactRecord.latitude !== null && contactRecord.latitude !== undefined,
             pastDeals,
+            totalOrders: wonDealsAgg._count.id || 0,
+            totalSpent: Number(wonDealsAgg._sum.value || 0),
+            recentNotes: contactNotes.map((n) => n.content),
+            userMessage,
           })
         : "";
       const hasActiveProofs = Boolean(encomiendaProofConfig?.enabled && encomiendaProofConfig.items.some((i) => i.active));

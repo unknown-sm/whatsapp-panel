@@ -106,3 +106,15 @@ export async function getForecast(req: Request, res: Response) {
     res.status(500).json({ error: err.message });
   }
 }
+
+export async function getSalesInsights(req: Request, res: Response) {
+  try {
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const days = parseInt(req.query.days as string) || 30;
+    const data = await analyticsService.getSalesInsights(days, orgId);
+    res.json(data);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+}

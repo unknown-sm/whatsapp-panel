@@ -3,6 +3,7 @@ import api from "../services/api";
 import {
   Users, MessageSquare, Bot, DollarSign, TrendingUp, Target,
   BarChart3, Radio, Award, TrendingDown, Minus, Loader2, FlaskConical, CheckCircle2,
+  UserCheck, RefreshCw, Megaphone, Clock, Tag, Activity,
 } from "lucide-react";
 import { Badge } from "../components/ui/Badge";
 
@@ -15,6 +16,8 @@ export default function Analytics() {
   const [revenueSource, setRevenueSource] = useState<any[]>([]);
   const [agentPerf, setAgentPerf] = useState<any[]>([]);
   const [forecast, setForecast] = useState<any>(null);
+  const [salesInsights, setSalesInsights] = useState<any>(null);
+  const [daysRange, setDaysRange] = useState<number>(30);
   const [playbooks, setPlaybooks] = useState<any[]>([]);
   const [abTestResults, setAbTestResults] = useState<any[]>([]);
   const [playbookAId, setPlaybookAId] = useState("");
@@ -47,15 +50,16 @@ export default function Analytics() {
     (async () => {
       setLoading(true);
       try {
-        const [ov, msg, cg, df, tb, rs, ap, fc] = await Promise.all([
+        const [ov, msg, cg, df, tb, rs, ap, fc, si] = await Promise.all([
           api.get("/api/analytics/overview"),
-          api.get("/api/analytics/messages-over-time"),
-          api.get("/api/analytics/contact-growth"),
+          api.get(`/api/analytics/messages-over-time?days=${daysRange}`),
+          api.get(`/api/analytics/contact-growth?days=${daysRange}`),
           api.get("/api/analytics/deal-funnel"),
           api.get("/api/analytics/top-bots"),
-          api.get("/api/analytics/revenue-source"),
-          api.get("/api/analytics/agent-performance"),
+          api.get(`/api/analytics/revenue-source?days=${daysRange}`),
+          api.get(`/api/analytics/agent-performance?days=${daysRange}`),
           api.get("/api/analytics/forecast"),
+          api.get(`/api/analytics/sales-insights?days=${daysRange}`).catch(() => ({ data: null })),
         ]);
         setOverview(ov.data);
         setMessagesOverTime(msg.data);
@@ -65,10 +69,11 @@ export default function Analytics() {
         setRevenueSource(rs.data);
         setAgentPerf(ap.data);
         setForecast(fc.data);
+        setSalesInsights(si.data);
         await loadPlaybooksAndTests();
       } catch {} finally { setLoading(false); }
     })();
-  }, []);
+  }, [daysRange]);
 
   async function handleSetDefaultPlaybook(id: string) {
     setAbBusy(true);
@@ -104,7 +109,21 @@ export default function Analytics() {
   return (
     <div>
       <div className="page-header">
-        <div><h1>Analytics</h1><p>Metricas y estadisticas del sistema</p></div>
+        <div><h1>Analytics</h1><p>Métricas de ventas, seguimientos y rendimiento Bot vs. Humano</p></div>
+        <div className="flex items-center gap-1.5">
+          {[7, 30, 90].map((d) => (
+            <button
+              key={d}
+              type="button"
+              onClick={() => setDaysRange(d)}
+              className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
+                daysRange === d ? "bg-accent text-white border-accent" : "border-border text-ink-2 hover:text-ink"
+              }`}
+            >
+              {d} días
+            </button>
+          ))}
+        </div>
       </div>
 
       {overview && (
@@ -124,6 +143,187 @@ export default function Analytics() {
               <p className="text-[20px] font-[650] text-ink tracking-tight">{s.value}</p>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* ── Bot vs. Humano + Impacto de Seguimientos ──────── */}
+      {salesInsights && (
+        <div className="space-y-4 mb-5">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Bot vs Humano */}
+            <div className="card p-4">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-sm font-[650] text-ink tracking-tight flex items-center gap-2">
+                  <UserCheck size={15} className="text-ink-3" />¿Quién cierra más pedidos? ({daysRange}d)
+                </h3>
+                <span className="text-[11px] text-ink-3">{salesInsights.botVsHuman.totalOrders} pedidos</span>
+              </div>
+              {salesInsights.botVsHuman.totalOrders > 0 ? (
+                <>
+                  <div className="w-full h-3 rounded-full overflow-hidden flex mb-3" style={{ background: "var(--bg-muted)" }}>
+                    <div
+                      style={{ width: `${salesInsights.botVsHuman.botOnly.sharePct}%`, background: "var(--accent)" }}
+                      title={`100% Bot: ${salesInsights.botVsHuman.botOnly.sharePct}%`}
+                    />
+                    <div
+                      style={{ width: `${salesInsights.botVsHuman.humanAssisted.sharePct}%`, background: "var(--info)" }}
+                      title={`Bot + Humano: ${salesInsights.botVsHuman.humanAssisted.sharePct}%`}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="p-3 rounded-lg border border-border" style={{ background: "var(--bg-panel)" }}>
+                      <div className="flex items-center gap-1.5 text-[11px] text-ink-2 mb-1">
+                        <Bot size={13} style={{ color: "var(--accent)" }} />100% Bot
+                      </div>
+                      <p className="text-xl font-[650] text-ink">{salesInsights.botVsHuman.botOnly.orders} <span className="text-xs font-medium text-ink-3">({salesInsights.botVsHuman.botOnly.sharePct}%)</span></p>
+                      <p className="text-[11px] text-ink-3 mt-0.5">Gs. {Math.round(salesInsights.botVsHuman.botOnly.revenue || 0).toLocaleString("es-PY")}</p>
+                    </div>
+                    <div className="p-3 rounded-lg border border-border" style={{ background: "var(--bg-panel)" }}>
+                      <div className="flex items-center gap-1.5 text-[11px] text-ink-2 mb-1">
+                        <UserCheck size={13} style={{ color: "var(--info)" }} />Bot + Humano
+                      </div>
+                      <p className="text-xl font-[650] text-ink">{salesInsights.botVsHuman.humanAssisted.orders} <span className="text-xs font-medium text-ink-3">({salesInsights.botVsHuman.humanAssisted.sharePct}%)</span></p>
+                      <p className="text-[11px] text-ink-3 mt-0.5">Gs. {Math.round(salesInsights.botVsHuman.humanAssisted.revenue || 0).toLocaleString("es-PY")}</p>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-ink-3 py-6 text-center">Aún no hay pedidos confirmados en los últimos {daysRange} días</p>
+              )}
+            </div>
+
+            {/* ¿El seguimiento vende? */}
+            <div className="card p-4">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h3 className="text-sm font-[650] text-ink tracking-tight flex items-center gap-2">
+                  <RefreshCw size={15} className="text-ink-3" />¿El seguimiento vende? ({daysRange}d)
+                </h3>
+                <Badge variant={salesInsights.followUpImpact.recoveredOrders > 0 ? "success" : "default"}>
+                  {salesInsights.followUpImpact.recoveryRatePct}% cierre
+                </Badge>
+              </div>
+              <div className="grid grid-cols-3 gap-2 mb-3">
+                <div className="p-2.5 rounded-lg text-center" style={{ background: "var(--bg-panel)" }}>
+                  <p className="text-lg font-[650] text-ink">{salesInsights.followUpImpact.totalSent}</p>
+                  <p className="text-[10.5px] text-ink-3">Enviados</p>
+                </div>
+                <div className="p-2.5 rounded-lg text-center" style={{ background: "var(--bg-panel)" }}>
+                  <p className="text-lg font-[650]" style={{ color: "var(--accent)" }}>{salesInsights.followUpImpact.replyRatePct}%</p>
+                  <p className="text-[10.5px] text-ink-3">{salesInsights.followUpImpact.totalReplied} respondieron</p>
+                </div>
+                <div className="p-2.5 rounded-lg text-center" style={{ background: "var(--bg-panel)" }}>
+                  <p className="text-lg font-[650] text-emerald-400">{salesInsights.followUpImpact.recoveredOrders}</p>
+                  <p className="text-[10.5px] text-ink-3">Ventas recuperadas</p>
+                </div>
+              </div>
+              <p className="text-[11.5px] text-ink-2 mb-2.5">
+                Ingresos recuperados: <strong className="text-emerald-400">Gs. {Math.round(salesInsights.followUpImpact.recoveredRevenue || 0).toLocaleString("es-PY")}</strong>
+              </p>
+              {salesInsights.followUpImpact.byAttempt?.length > 0 && (
+                <div className="space-y-1.5">
+                  {salesInsights.followUpImpact.byAttempt.map((a: any) => (
+                    <div key={a.attempt} className="flex items-center justify-between text-[11.5px] px-2.5 py-1.5 rounded" style={{ background: "var(--bg-panel)" }}>
+                      <span className="font-medium text-ink">{a.label}</span>
+                      <span className="text-ink-3">{a.sent} env · {a.replyRatePct}% resp · <strong className="text-emerald-400">{a.recoveredOrders} ventas</strong></span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* ── Comparativa 72h CTWA vs 24h Orgánico + Embudo WhatsApp ── */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="card p-4">
+              <h3 className="text-sm font-[650] mb-3 text-ink tracking-tight flex items-center gap-2">
+                <Megaphone size={15} className="text-ink-3" />Anuncios CTWA (72h) vs. Orgánicos (24h)
+              </h3>
+              <div className="space-y-2.5">
+                {salesInsights.windowComparison?.map((w: any) => (
+                  <div key={w.key} className="p-3 rounded-lg border border-border" style={{ background: "var(--bg-panel)" }}>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="text-[12.5px] font-[600] text-ink">{w.label}</span>
+                      <Badge variant={w.key === "fep_72h" ? "success" : "default"}>{w.conversionRatePct}% conv.</Badge>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2 text-[11px]">
+                      <div><span className="text-ink-3 block">Chats</span><strong className="text-ink">{w.conversations}</strong></div>
+                      <div><span className="text-ink-3 block">Follow-ups</span><strong className="text-ink">{w.followUpsSent} ({w.replyRatePct}%)</strong></div>
+                      <div><span className="text-ink-3 block">Pedidos</span><strong className="text-emerald-400">{w.orders}</strong></div>
+                      <div><span className="text-ink-3 block">Ingresos</span><strong className="text-ink">Gs. {Math.round(w.revenue || 0).toLocaleString("es-PY")}</strong></div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="card p-4">
+              <h3 className="text-sm font-[650] mb-3 text-ink tracking-tight flex items-center gap-2">
+                <Activity size={15} className="text-ink-3" />Embudo WhatsApp y Salud Operativa
+              </h3>
+              <div className="space-y-2 mb-3">
+                {salesInsights.whatsappFunnel?.map((step: any) => (
+                  <div key={step.stage} className="flex items-center gap-2">
+                    <span className="text-[11.5px] w-32 truncate text-ink-2">{step.stage}</span>
+                    <div className="flex-1 h-5 rounded-full overflow-hidden" style={{ background: "var(--bg-muted)" }}>
+                      <div className="h-full rounded-full" style={{ width: `${Math.max(step.pct, step.count > 0 ? 4 : 0)}%`, background: "var(--accent)", opacity: 0.85 }} />
+                    </div>
+                    <span className="text-[11.5px] font-[600] text-ink w-16 text-right">{step.count} ({step.pct}%)</span>
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-border text-[11.5px]">
+                <div className="p-2 rounded" style={{ background: "var(--bg-panel)" }}>
+                  <span className="text-ink-3 block">Derivación a humano</span>
+                  <strong className="text-ink">{salesInsights.operationalHealth.humanHandoffRatePct}%</strong> <span className="text-ink-3">({salesInsights.operationalHealth.humanHandoffCount} chats)</span>
+                </div>
+                <div className="p-2 rounded" style={{ background: "var(--bg-panel)" }}>
+                  <span className="text-ink-3 block">Despedidas / Opt-out</span>
+                  <strong className="text-ink">{salesInsights.operationalHealth.farewellOptOutRatePct}%</strong> <span className="text-ink-3">({salesInsights.operationalHealth.farewellOptOutCount} chats)</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* ── Top Promos + Horarios Pico ── */}
+          {(salesInsights.operationalHealth.topPromos?.length > 0 || salesInsights.operationalHealth.peakHours?.length > 0) && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {salesInsights.operationalHealth.topPromos?.length > 0 && (
+                <div className="card p-4">
+                  <h3 className="text-sm font-[650] mb-3 text-ink tracking-tight flex items-center gap-2">
+                    <Tag size={14} className="text-ink-3" />Rendimiento por Promo Activa
+                  </h3>
+                  <div className="space-y-1.5">
+                    {salesInsights.operationalHealth.topPromos.map((p: any) => (
+                      <div key={p.name} className="flex items-center justify-between p-2 rounded text-[12px]" style={{ background: "var(--bg-panel)" }}>
+                        <div className="min-w-0 flex-1 pr-2">
+                          <p className="font-[600] text-ink truncate">{p.name}</p>
+                          <p className="text-[10.5px] text-ink-3">{p.conversations} consultas · {p.orders} ventas ({p.conversionRatePct}%)</p>
+                        </div>
+                        <span className="font-[600] text-emerald-400 text-[12px] flex-shrink-0">
+                          Gs. {Math.round(p.revenue || 0).toLocaleString("es-PY")}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {salesInsights.operationalHealth.peakHours?.length > 0 && (
+                <div className="card p-4">
+                  <h3 className="text-sm font-[650] mb-3 text-ink tracking-tight flex items-center gap-2">
+                    <Clock size={14} className="text-ink-3" />Horarios Pico (Paraguay)
+                  </h3>
+                  <div className="space-y-1.5">
+                    {salesInsights.operationalHealth.peakHours.map((h: any) => (
+                      <div key={h.hour} className="flex items-center justify-between p-2 rounded text-[12px]" style={{ background: "var(--bg-panel)" }}>
+                        <span className="font-[600] text-ink">{h.label} hs</span>
+                        <span className="text-ink-2">{h.leads} leads · <strong className="text-emerald-400">{h.orders} ventas</strong></span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

@@ -112,7 +112,7 @@ export async function setDefault(id: string) {
     data: { isDefault: false },
   });
 
-  return prisma.aIConfig.update({ where: { id }, data: { isDefault: true } });
+  return prisma.aIConfig.update({ where: { id }, data: { isDefault: true, isActive: true } });
 }
 
 const MAX_USER_MESSAGE_CHARS = 1500;

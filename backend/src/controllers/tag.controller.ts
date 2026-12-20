@@ -1,6 +1,8 @@
 import { Request, Response } from "express";
 import { AuthRequest } from "../middleware/auth";
 import prisma from "../lib/prisma";
+import { requireOrgId } from "../lib/tenant";
+import { getOwnedContact } from "../services/conversation.service";
 
 export async function getTags(req: Request, res: Response) {
   try {
@@ -35,16 +37,30 @@ export async function deleteTag(req: Request, res: Response) {
 
 export async function assignTag(req: AuthRequest, res: Response) {
   try {
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
     const { contactId, tagId } = req.body;
-    await prisma.contactTags.create({ data: { contactId, tagId } });
+    if (!contactId || !tagId) return res.status(400).json({ error: "contactId y tagId requeridos" });
+    const owned = await getOwnedContact(contactId, orgId);
+    if (!owned) return res.status(404).json({ error: "Contacto no encontrado" });
+    await prisma.contactTags.upsert({
+      where: { contactId_tagId: { contactId, tagId } },
+      create: { contactId, tagId },
+      update: {},
+    });
     res.json({ ok: true });
   } catch (err: any) { res.status(400).json({ error: err.message }); }
 }
 
 export async function removeTag(req: AuthRequest, res: Response) {
   try {
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
     const { contactId, tagId } = req.body;
-    await prisma.contactTags.delete({ where: { contactId_tagId: { contactId, tagId } } });
+    if (!contactId || !tagId) return res.status(400).json({ error: "contactId y tagId requeridos" });
+    const owned = await getOwnedContact(contactId, orgId);
+    if (!owned) return res.status(404).json({ error: "Contacto no encontrado" });
+    await prisma.contactTags.deleteMany({ where: { contactId, tagId } });
     res.json({ ok: true });
   } catch (err: any) { res.status(400).json({ error: err.message }); }
 }

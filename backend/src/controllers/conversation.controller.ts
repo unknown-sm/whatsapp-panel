@@ -241,8 +241,14 @@ export async function updateStatus(req: Request, res: Response) {
     const owned = await convService.getOwnedConversation(req.params.id, orgId);
     if (!owned) return res.status(404).json({ error: "Conversacion no encontrada" });
     const { status } = z.object({ status: z.string() }).parse(req.body);
-    const conv = await convService.updateStatus(req.params.id, status);
-    getIo().emit("conversation:updated", { id: req.params.id, status });
+    const agentId = (req as any).user?.id as string | undefined;
+    const conv = await convService.updateStatus(req.params.id, status, agentId);
+    getIo().emit("conversation:updated", {
+      id: req.params.id,
+      status: conv.status,
+      humanTakeover: conv.humanTakeover,
+      assignedAgentId: conv.assignedAgentId,
+    });
 
     // Lead scoring: CONVERSATION_CLOSED
     if (status === "closed" && conv?.contactId) {

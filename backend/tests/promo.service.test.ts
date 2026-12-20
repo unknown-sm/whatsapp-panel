@@ -69,4 +69,32 @@ describe("promo.service", () => {
       "/uploads/2.jpg",
     ]);
   });
+
+  it("prioriza una promo activa por nombre de producto si no coincide ninguna keyword", () => {
+    const promosWithWater: PromoLike[] = [
+      ...PROMOS,
+      {
+        id: "p3",
+        name: "Purificador de Agua 7 Etapas Promo Delivery Gratis",
+        keywords: ["PURI7"],
+        message: "Promo Purificador de Agua con delivery gratis!",
+        isActive: true,
+        priority: 8,
+      },
+      {
+        id: "p4",
+        name: "Purificador de Agua Inactivo",
+        keywords: [],
+        message: "Promo vieja",
+        isActive: false,
+        priority: 99,
+      },
+    ];
+
+    assert.equal(matchBotPromo("Hola, tenés purificador de agua?", promosWithWater)?.id, "p3");
+    assert.equal(matchBotPromo("Quiero 2 purificadores de agua", promosWithWater)?.id, "p3");
+    assert.equal(matchBotPromo("Precio de la berberina?", promosWithWater)?.id, "p2");
+    assert.equal(matchBotPromo("Hola, toman agua?", promosWithWater), null);
+    assert.equal(matchBotPromo("Hola quiero info de productos", promosWithWater), null);
+  });
 });

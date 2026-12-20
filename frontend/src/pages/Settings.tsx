@@ -1493,18 +1493,28 @@ function AISettings() {
     } catch {}
   }
 
+  const [showNewForm, setShowNewForm] = useState(false);
+  const [testingCardId, setTestingCardId] = useState<string | null>(null);
+  const [promotingId, setPromotingId] = useState<string | null>(null);
+  const [cardTestStatus, setCardTestStatus] = useState<Record<string, { ok: boolean; ms: number; text: string }>>({});
+
   async function handleSave() {
     setSaving(true);
     setFeedback(null);
     try {
+      const payload = { ...form };
+      if (editingId && !payload.apiKey.trim()) {
+        delete (payload as any).apiKey;
+      }
       if (editingId) {
-        await api.put(`/api/ai/${editingId}`, form);
+        await api.put(`/api/ai/${editingId}`, payload);
       } else {
-        await api.post("/api/ai", form);
+        await api.post("/api/ai", payload);
       }
       setForm({ name: "", provider: "openrouter", apiKey: "", model: "", endpoint: "https://openrouter.ai/api/v1" });
       setEditingId(null);
-      setFeedback({ ok: true, text: "✓ Configuración guardada. Ya aparece en la lista de abajo." });
+      setShowNewForm(false);
+      setFeedback({ ok: true, text: "✓ Configuración guardada." });
       fetchConfigs();
     } catch (e: any) {
       setFeedback({ ok: false, text: "Error: " + (e.response?.data?.error || e.message) });
@@ -1515,15 +1525,86 @@ function AISettings() {
   async function handleEdit(c: any) {
     setForm({ name: c.name, provider: c.provider, apiKey: c.apiKey || "", model: c.model, endpoint: c.endpoint || "" });
     setEditingId(c.id);
+    setShowNewForm(true);
+    setFeedback(null);
   }
 
   async function handleDelete(id: string) {
-    if (!confirm("Eliminar config?")) return;
+    if (!confirm("¿Eliminar esta configuración de IA?")) return;
     try { await api.delete(`/api/ai/${id}`); fetchConfigs(); } catch {}
   }
 
-  async function handleSetDefault(id: string) {
-    try { await api.put(`/api/ai/${id}/default`); fetchConfigs(); } catch {}
+  async function handleToggleActive(c: any) {
+    if (c.isDefault && c.isActive) {
+      setFeedback({ ok: false, text: "Primero elegí otro modelo como default antes de pausar el actual." });
+      return;
+    }
+    try {
+      await api.put(`/api/ai/${c.id}`, { isActive: !c.isActive });
+      setFeedback({ ok: true, text: !c.isActive ? `✓ "${c.name}" activado.` : `"${c.name}" pausado.` });
+      fetchConfigs();
+    } catch (e: any) {
+      setFeedback({ ok: false, text: "Error: " + (e.response?.data?.error || e.message) });
+    }
+  }
+
+  async function testSingleConfig(c: any): Promise<boolean> {
+    setTestingCardId(c.id);
+    const started = performance.now();
+    try {
+      const { data }: any = await api.post("/api/ai/test-generate", {
+        configId: c.id,
+        messages: [{ role: "user", content: "Respondé únicamente OK" }],
+        maxTokens: 20,
+      });
+      const ms = Math.round(performance.now() - started);
+      const reply = String(data?.response || "").trim();
+      if (!reply) {
+        setCardTestStatus((prev) => ({ ...prev, [c.id]: { ok: false, ms, text: "Respondió vacío" } }));
+        return false;
+      }
+      setCardTestStatus((prev) => ({
+        ...prev,
+        [c.id]: { ok: true, ms, text: reply.slice(0, 60) },
+      }));
+      return true;
+    } catch (e: any) {
+      const ms = Math.round(performance.now() - started);
+      setCardTestStatus((prev) => ({
+        ...prev,
+        [c.id]: { ok: false, ms, text: e.response?.data?.error || e.message || "Error de conexión" },
+      }));
+      return false;
+    } finally {
+      setTestingCardId(null);
+    }
+  }
+
+  async function handleSetDefault(id: string, name?: string) {
+    setPromotingId(id);
+    setFeedback(null);
+    try {
+      await api.put(`/api/ai/${id}/default`);
+      setTestConfigId(id);
+      setFeedback({ ok: true, text: `✓ "${name || "Modelo"}" ahora es el modelo por defecto del CRM.` });
+      await fetchConfigs();
+    } catch (e: any) {
+      setFeedback({ ok: false, text: "Error al cambiar default: " + (e.response?.data?.error || e.message) });
+    } finally {
+      setPromotingId(null);
+    }
+  }
+
+  async function handleTestAndSetDefault(c: any) {
+    setPromotingId(c.id);
+    setFeedback(null);
+    const ok = await testSingleConfig(c);
+    if (!ok) {
+      setPromotingId(null);
+      setFeedback({ ok: false, text: `No se cambió el default porque "${c.name}" falló la prueba. Revisá el error en la tarjeta.` });
+      return;
+    }
+    await handleSetDefault(c.id, c.name);
   }
 
   async function handleTest() {
@@ -1565,8 +1646,298 @@ function AISettings() {
     custom: "",
   };
 
+  const defaultConfig = configs.find((c) => c.isDefault) || null;
+  const sortedConfigs = [...configs].sort((a, b) => {
+    if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+    if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+    return String(a.name || "").localeCompare(String(b.name || ""), "es");
+  });
+
   return (
     <div className="max-w-2xl">
+      {/* Modelos de IA del CRM (arriba de todo, con estado y prueba en 1 clic) */}
+      <div className="card mb-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-semibold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
+              <Bot size={18} className="text-emerald-500" />
+              Modelos de IA del CRM
+            </h3>
+            <p className="text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>
+              Probá cualquier modelo antes de cambiarlo y elegí con un clic cuál queda como <b>Default</b> para todo el CRM.
+            </p>
+          </div>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                if (showNewForm && !editingId) {
+                  setShowNewForm(false);
+                } else {
+                  setEditingId(null);
+                  setForm({ name: "", provider: "openrouter", apiKey: "", model: "", endpoint: "https://openrouter.ai/api/v1" });
+                  setShowNewForm(true);
+                }
+              }}
+              className="btn-primary rounded-xl text-xs px-3 py-2 inline-flex items-center gap-1.5"
+            >
+              <Plus size={14} />
+              {showNewForm && !editingId ? "Cerrar formulario" : "Nuevo modelo"}
+            </button>
+          )}
+        </div>
+
+        {/* Resumen del modelo activo por defecto */}
+        {defaultConfig ? (
+          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  Modelo activo por defecto
+                </span>
+                {!defaultConfig.isActive && (
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-600 dark:text-rose-300 font-semibold">
+                    Pausado (activar)
+                  </span>
+                )}
+              </div>
+              <p className="text-sm font-semibold mt-1" style={{ color: "var(--text-primary)" }}>
+                {defaultConfig.name}
+              </p>
+              <p className="text-xs font-mono truncate" style={{ color: "var(--text-secondary)" }}>
+                {defaultConfig.provider} · {defaultConfig.model}
+              </p>
+            </div>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => testSingleConfig(defaultConfig)}
+                disabled={testingCardId === defaultConfig.id}
+                className="btn-secondary rounded-xl text-xs px-3 py-2 inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {testingCardId === defaultConfig.id ? <Loader2 size={13} className="animate-spin" /> : <TestTube size={13} />}
+                {testingCardId === defaultConfig.id ? "Probando..." : "Probar actual"}
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
+            No hay ningún modelo marcado como <b>Default</b> todavía. Creá uno o elegí <b>Probar y usar default</b> en la lista de abajo.
+          </div>
+        )}
+
+        {feedback && (
+          <div
+            className={`rounded-xl px-3 py-2 text-xs font-medium ${
+              feedback.ok
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+            }`}
+          >
+            {feedback.text}
+          </div>
+        )}
+
+        {/* Formulario colapsable para crear o editar un modelo */}
+        {isAdmin && showNewForm && (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3" style={{ background: "var(--bg-muted)" }}>
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+                {editingId ? "Editar modelo de IA" : "Agregar nuevo modelo de IA"}
+              </h4>
+              <button
+                type="button"
+                onClick={() => { setShowNewForm(false); setEditingId(null); }}
+                className="text-xs underline"
+                style={{ color: "var(--text-tertiary)" }}
+              >
+                Cancelar
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>Nombre visible</label>
+                <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input text-sm" placeholder="ej: OpenRouter DeepSeek Flash" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>Proveedor</label>
+                <select value={form.provider} onChange={(e) => {
+                  const p = e.target.value;
+                  setForm({ ...form, provider: p, endpoint: endpointSuggestions[p] || "", model: "" });
+                }}
+                  className="input text-sm" style={{ color: "var(--text-primary)", background: "var(--bg-card)" }}>
+                  {providers.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>
+                API Key {editingId && <span style={{ color: "var(--text-tertiary)" }}>(dejá tal cual para conservar la guardada)</span>}
+              </label>
+              <input value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} className="input text-sm" placeholder="sk-..." type="password" />
+            </div>
+            {(form.provider === "custom" || form.provider === "deepseek") && (
+              <div>
+                <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>Endpoint URL</label>
+                <input value={form.endpoint} onChange={(e) => setForm({ ...form, endpoint: e.target.value })} className="input text-sm" placeholder="https://api.deepseek.com/v1" />
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>Modelo</label>
+              <input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} className="input text-sm font-mono" placeholder="deepseek/deepseek-v4.1-flash-1214" />
+              {modelSuggestions[form.provider]?.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {modelSuggestions[form.provider].map((m) => (
+                    <button key={m} type="button" onClick={() => setForm({ ...form, model: m })}
+                      className="text-xs px-2 py-1 rounded-full transition-colors"
+                      style={{
+                        background: form.model === m ? "var(--accent-muted)" : "var(--bg-card)",
+                        color: form.model === m ? "var(--accent)" : "var(--text-secondary)",
+                        border: `1px solid ${form.model === m ? "var(--accent)" : "var(--border-default)"}`,
+                      }}>
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="flex gap-2 items-center flex-wrap pt-1">
+              <button onClick={handleSave} disabled={saving || !form.name || (!editingId && !form.apiKey) || !form.model} className="btn-primary text-xs rounded-xl disabled:opacity-50 inline-flex items-center gap-1.5">
+                <Save size={14} /> {saving ? "Guardando..." : editingId ? "Guardar cambios" : "Crear modelo"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Lista de modelos con estado claro, prueba rápida y cambio seguro de default */}
+        {sortedConfigs.length === 0 ? (
+          <p className="text-sm" style={{ color: "var(--text-tertiary)" }}>Sin modelos configurados. Tocá <b>Nuevo modelo</b> arriba para agregar uno.</p>
+        ) : (
+          <div className="space-y-2.5">
+            {sortedConfigs.map((c) => {
+              const testInfo = cardTestStatus[c.id];
+              const isTesting = testingCardId === c.id;
+              const isPromoting = promotingId === c.id;
+              return (
+                <div
+                  key={c.id}
+                  className={`p-3.5 rounded-xl border space-y-2.5 transition-colors ${
+                    c.isDefault
+                      ? "border-emerald-500/50 bg-emerald-500/5"
+                      : c.isActive === false
+                        ? "border-slate-200 dark:border-slate-800 opacity-70"
+                        : "border-slate-200 dark:border-slate-800"
+                  }`}
+                  style={!c.isDefault ? { background: "var(--bg-muted)" } : undefined}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-semibold text-sm" style={{ color: "var(--text-primary)" }}>{c.name}</span>
+                        {c.isDefault && (
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+                            Default
+                          </span>
+                        )}
+                        <span
+                          className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                            c.isActive !== false
+                              ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                              : "bg-slate-500/15 text-slate-600 dark:text-slate-400"
+                          }`}
+                        >
+                          {c.isActive !== false ? "Activa" : "Pausada"}
+                        </span>
+                      </div>
+                      <p className="text-xs font-mono mt-0.5 break-all" style={{ color: "var(--text-tertiary)" }}>
+                        {c.provider} · {c.model}
+                      </p>
+                    </div>
+                  </div>
+
+                  {testInfo && (
+                    <div
+                      className={`rounded-lg px-2.5 py-1.5 text-xs flex items-center justify-between gap-2 ${
+                        testInfo.ok
+                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                          : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                      }`}
+                    >
+                      <span className="truncate">
+                        {testInfo.ok ? `✓ Funciona (${testInfo.ms} ms) · "${testInfo.text}"` : `✗ Error (${testInfo.ms} ms): ${testInfo.text}`}
+                      </span>
+                    </div>
+                  )}
+
+                  {isAdmin && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => testSingleConfig(c)}
+                        disabled={isTesting || isPromoting}
+                        className="btn-secondary text-xs px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 disabled:opacity-50"
+                      >
+                        {isTesting ? <Loader2 size={12} className="animate-spin" /> : <TestTube size={12} />}
+                        {isTesting ? "Probando..." : "Probar"}
+                      </button>
+
+                      {!c.isDefault && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleTestAndSetDefault(c)}
+                            disabled={isTesting || isPromoting}
+                            className="h-7 px-2.5 rounded-lg border border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                            title="Verifica que el modelo responda bien antes de ponerlo como Default"
+                          >
+                            {isPromoting ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
+                            {isPromoting ? "Verificando..." : "Probar y usar default"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSetDefault(c.id, c.name)}
+                            disabled={isTesting || isPromoting}
+                            className="btn-secondary text-xs px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 disabled:opacity-50"
+                            title="Cambiar a Default directamente sin prueba previa"
+                          >
+                            Usar default
+                          </button>
+                        </>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleActive(c)}
+                        disabled={c.isDefault && c.isActive !== false}
+                        className="btn-secondary text-xs px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 disabled:opacity-40"
+                        title={c.isDefault ? "No se puede pausar el modelo default actual" : c.isActive !== false ? "Pausar modelo" : "Activar modelo"}
+                      >
+                        {c.isActive !== false ? <PowerOff size={12} /> : <Power size={12} />}
+                        {c.isActive !== false ? "Pausar" : "Activar"}
+                      </button>
+
+                      <button type="button" onClick={() => handleEdit(c)} className="btn-secondary text-xs px-2.5 py-1.5 rounded-lg">
+                        Editar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(c.id)}
+                        className="btn-secondary text-xs px-2 py-1.5 rounded-lg ml-auto"
+                        style={{ color: "var(--danger)" }}
+                        title="Eliminar modelo"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Control IA y Horario de Vendedoras */}
       <div className="card mb-6 space-y-4">
         <div className="flex items-start justify-between gap-3">
@@ -1910,97 +2281,6 @@ function AISettings() {
             <Save size={15} />
             {autoWinSaving ? "Guardando..." : "Guardar auto-cierre"}
           </button>
-        )}
-      </div>
-
-      <div className="card mb-6">
-        <h3 className="text-lg font-semibold mb-4" style={{ color: "var(--text-primary)" }}>{editingId ? "Editar Config" : "Nueva Config"}</h3>
-        <div className="space-y-3">
-          <div>
-            <label className="block text-sm mb-1" style={{ color: "var(--text-secondary)" }}>Nombre</label>
-            <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input" placeholder="Mi config" />
-          </div>
-          <div>
-            <label className="block text-sm mb-1" style={{ color: "var(--text-secondary)" }}>Proveedor</label>
-            <select value={form.provider} onChange={(e) => {
-              const p = e.target.value;
-              setForm({ ...form, provider: p, endpoint: endpointSuggestions[p] || "", model: "" });
-            }}
-              className="input" style={{ color: "var(--text-primary)", background: "var(--bg-card)" }}>
-              {providers.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="block text-sm mb-1" style={{ color: "var(--text-secondary)" }}>API Key</label>
-            <input value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} className="input" placeholder="sk-..." type="password" />
-          </div>
-          {(form.provider === "custom" || form.provider === "deepseek") && (
-            <div>
-              <label className="block text-sm mb-1" style={{ color: "var(--text-secondary)" }}>Endpoint URL</label>
-              <input value={form.endpoint} onChange={(e) => setForm({ ...form, endpoint: e.target.value })} className="input" placeholder="https://api.deepseek.com/v1" />
-            </div>
-          )}
-          <div>
-            <label className="block text-sm mb-1" style={{ color: "var(--text-secondary)" }}>Modelo</label>
-            <input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} className="input" placeholder="deepseek-chat" />
-            {modelSuggestions[form.provider]?.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                {modelSuggestions[form.provider].map((m) => (
-                  <button key={m} type="button" onClick={() => setForm({ ...form, model: m })}
-                    className="text-xs px-2 py-1 rounded-full transition-colors"
-                    style={{
-                      background: form.model === m ? "var(--accent-muted)" : "var(--bg-muted)",
-                      color: form.model === m ? "var(--accent)" : "var(--text-secondary)",
-                      border: `1px solid ${form.model === m ? "var(--accent)" : "var(--border-default)"}`,
-                    }}>
-                    {m}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          <div className="flex gap-2 items-center flex-wrap">
-            <button onClick={handleSave} disabled={saving || !form.name || !form.apiKey || !form.model} className="btn-primary disabled:opacity-50">
-              <Save size={16} /> {saving ? "Guardando..." : editingId ? "Actualizar" : "Crear"}
-            </button>
-            {editingId && <button onClick={() => { setForm({ name: "", provider: "deepseek", apiKey: "", model: "", endpoint: "" }); setEditingId(null); }} className="btn-secondary">Cancelar</button>}
-          </div>
-          {(!form.name || !form.apiKey || !form.model) && (
-            <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>
-              Para guardar completá: {!form.name && <b>nombre</b>}{!form.name && (!form.apiKey || !form.model) && ", "}{!form.apiKey && <b>API key</b>}{!form.apiKey && !form.model && ", "}{!form.model && <b>modelo</b>} — sin eso el botón queda deshabilitado.
-            </p>
-          )}
-          {feedback && (
-            <p className="text-sm p-2 rounded" style={{ color: feedback.ok ? "var(--success)" : "var(--danger)", background: "var(--bg-muted)" }}>
-              {feedback.text}
-            </p>
-          )}
-        </div>
-      </div>
-
-      <div className="card">
-        <h3 className="text-lg font-semibold mb-4" style={{ color: "var(--text-primary)" }}>Configuraciones</h3>
-        {configs.length === 0 ? (
-          <p className="text-sm" style={{ color: "var(--text-tertiary)" }}>Sin configs. Crea una arriba.</p>
-        ) : (
-          <div className="space-y-3">
-            {configs.map((c) => (
-              <div key={c.id} className="p-3 rounded-lg flex items-center justify-between" style={{ background: "var(--bg-muted)" }}>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium text-sm" style={{ color: "var(--text-primary)" }}>{c.name}</span>
-                    {c.isDefault && <span className="text-xs px-1.5 py-0.5 rounded" style={{ background: "var(--accent-muted)", color: "var(--accent)" }}>default</span>}
-                  </div>
-                  <p className="text-xs" style={{ color: "var(--text-tertiary)" }}>{c.provider} - {c.model}</p>
-                </div>
-                <div className="flex gap-1">
-                  {!c.isDefault && <button onClick={() => handleSetDefault(c.id)} className="btn-secondary text-xs px-2 py-1"><Check size={12} /></button>}
-                  <button onClick={() => handleEdit(c)} className="btn-secondary text-xs px-2 py-1">Editar</button>
-                  <button onClick={() => handleDelete(c.id)} className="btn-secondary text-xs px-2 py-1" style={{ color: "var(--danger)" }}><Trash2 size={12} /></button>
-                </div>
-              </div>
-            ))}
-          </div>
         )}
       </div>
 

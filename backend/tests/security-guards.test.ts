@@ -117,6 +117,9 @@ describe("bot security guards", () => {
       contactName: "Paola Ríos",
       address: "Centro, Encarnación",
       hasGps: true,
+      totalOrders: 3,
+      totalSpent: 750000,
+      recentNotes: ["Prefiere entrega después de las 15hs"],
       pastDeals: [
         {
           name: "1x Omega 3 120 capsulas DPA-DHA 1000mg UE + 1x Espirulina Pura",
@@ -129,6 +132,17 @@ describe("bot security guards", () => {
     assert.match(prompt, /Nombre guardado: Paola Ríos/);
     assert.match(prompt, /GPS guardado: Sí/);
     assert.match(prompt, /250\.000 Gs\. · Ganado/);
+    assert.match(prompt, /3 pedidos ganados · Gasto total: 750\.000 Gs\./);
+    assert.match(prompt, /Prefiere entrega después de las 15hs/);
+
+    const noHistoryRepeat = buildReturningCustomerPrompt({
+      contactName: "🤍",
+      hasGps: false,
+      pastDeals: [],
+      userMessage: "hola soy tu cliente mandame lo de siempre",
+    });
+    assert.match(noHistoryRepeat, /renovamos el sistema/);
+    assert.match(noHistoryRepeat, /NO inventes su compra anterior ni lo derives enseguida a un humano/);
   });
 
   it("extrae mensajes salientes humanos desde Coexistence (smb_message_echoes) para pausar el bot", () => {

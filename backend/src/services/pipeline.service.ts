@@ -216,6 +216,103 @@ export async function moveDeal(dealId: string, stageId: string) {
   });
 }
 
+export type ConfirmedOrderStage =
+  | "bot_confirmed"
+  | "human_reconfirmed"
+  | "in_transit"
+  | "delivered"
+  | "cancelled";
+
+const TAG_HUMAN_RECONFIRMED = "reconfirmado-humano";
+const TAG_IN_TRANSIT = "en-camino";
+
+/**
+ * Calcula las etiquetas resultantes al mover un pedido confirmado entre etapas
+ * de reconfirmación humana y entrega, preservando el resto de etiquetas (ej. falta-gps).
+ */
+export function applyConfirmedOrderStageTransition(
+  currentTags: string[] | null | undefined,
+  targetStage: ConfirmedOrderStage,
+): string[] {
+  const cleaned = (currentTags || []).filter(
+    (t) => t.toLowerCase() !== TAG_HUMAN_RECONFIRMED && t.toLowerCase() !== TAG_IN_TRANSIT,
+  );
+  if (targetStage === "human_reconfirmed") {
+    return [...cleaned, TAG_HUMAN_RECONFIRMED];
+  }
+  if (targetStage === "in_transit") {
+    return [...cleaned, TAG_HUMAN_RECONFIRMED, TAG_IN_TRANSIT];
+  }
+  if (targetStage === "delivered") {
+    return [...cleaned, TAG_HUMAN_RECONFIRMED];
+  }
+  // bot_confirmed o cancelled: sin marcas de reconfirmado/en-camino
+  return cleaned;
+}
+
+export async function updateDealOrderStage(
+  dealId: string,
+  targetStage: ConfirmedOrderStage,
+  orgId?: string,
+) {
+  const existing = await prisma.deal.findFirst({
+    where: { id: dealId, ...(orgId ? { orgId } : {}) },
+    include: {
+      pipeline: { include: { stages: { orderBy: { order: "asc" } } } },
+    },
+  });
+  if (!existing) throw new Error("Pedido no encontrado");
+
+  const stages = existing.pipeline?.stages || [];
+  const nextTags = applyConfirmedOrderStageTransition(existing.tags, targetStage);
+
+  let nextStageId = existing.stageId;
+  let nextStatus: "OPEN" | "WON" | "LOST" = existing.status as any;
+
+  if (targetStage === "delivered") {
+    const wonStage = stages.find((s) => inferStageKind(s) === "won");
+    if (wonStage) nextStageId = wonStage.id;
+    nextStatus = "WON";
+  } else if (targetStage === "cancelled") {
+    const lostStage = stages.find((s) => inferStageKind(s) === "lost");
+    if (lostStage) nextStageId = lostStage.id;
+    nextStatus = "LOST";
+  } else {
+    nextStatus = "OPEN";
+    const currentStage = stages.find((s) => s.id === existing.stageId);
+    if (!currentStage || inferStageKind(currentStage) !== "open") {
+      const openStages = stages.filter((s) => inferStageKind(s) === "open");
+      const deliveryStage =
+        openStages.find((s) => /entregar|pedido|confirmad/i.test(s.name)) ||
+        openStages[openStages.length - 1];
+      if (deliveryStage) nextStageId = deliveryStage.id;
+    }
+  }
+
+  return prisma.deal.update({
+    where: { id: existing.id },
+    data: {
+      tags: nextTags,
+      stageId: nextStageId,
+      status: nextStatus,
+    },
+    include: {
+      contact: {
+        include: {
+          conversations: {
+            select: { id: true },
+            orderBy: { updatedAt: "desc" },
+            take: 1,
+          },
+        },
+      },
+      assignedTo: { select: { id: true, name: true, email: true } },
+      stage: true,
+      pipeline: true,
+    },
+  });
+}
+
 async function ensureDefaultPipelineWithStages(orgId?: string | null) {
   let pipeline = await prisma.pipeline.findFirst({
     where: orgId ? { orgId } : undefined,

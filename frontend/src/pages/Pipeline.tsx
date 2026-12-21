@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
+import ConfirmedOrdersBoard, { deriveConfirmedOrderStage } from "../components/pipeline/ConfirmedOrdersBoard";
 
 function formatMoney(value: number, currency?: string | null): string {
   const num = Number(value || 0);
@@ -37,9 +38,10 @@ export default function Pipeline() {
   const isAdmin = user?.role === "ADMIN";
   const {
     pipelines, deals, isLoading, stats,
-    fetchPipelines, fetchDeals, moveDeal, createDeal, updateDeal, deleteDeal, fetchStats,
+    fetchPipelines, fetchDeals, moveDeal, updateDealOrderStage, createDeal, updateDeal, deleteDeal, fetchStats,
   } = usePipelineStore();
 
+  const [activeView, setActiveView] = useState<"confirmed" | "pipeline">("confirmed");
   const [selectedPipelineId, setSelectedPipelineId] = useState<string>("");
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
@@ -314,7 +316,7 @@ export default function Pipeline() {
       <div className="page-header flex-wrap gap-3">
         <div>
           <h1>Ventas y Pedidos</h1>
-          <p>Seguí el estado de tus pedidos y ventas</p>
+          <p>Seguí pedidos confirmados de los últimos 3 días, reconfirmación humana y entregas</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <select value={selectedPipelineId} onChange={(e) => setSelectedPipelineId(e.target.value)}
@@ -329,18 +331,82 @@ export default function Pipeline() {
           >
             <Truck size={14} />Planilla reparto
           </Button>
-          <Button
-            variant={showFilters || quickFilter !== "all" || searchQuery ? "default" : "outline"}
-            size="sm"
-            className="h-9 rounded-xl"
-            onClick={() => setShowFilters((v) => !v)}
-          >
-            <Filter size={14} />Filtros
-          </Button>
+          {activeView === "pipeline" && (
+            <Button
+              variant={showFilters || quickFilter !== "all" || searchQuery ? "default" : "outline"}
+              size="sm"
+              className="h-9 rounded-xl"
+              onClick={() => setShowFilters((v) => !v)}
+            >
+              <Filter size={14} />Filtros
+            </Button>
+          )}
           <Button onClick={() => openCreateModal()} size="sm" className="h-9 rounded-xl"><Plus size={14} />Nuevo pedido</Button>
         </div>
       </div>
 
+      {/* Selector principal: Pedidos Confirmados vs Pipeline completo */}
+      <div className="flex flex-wrap items-center gap-2 mb-4">
+        <button
+          type="button"
+          onClick={() => setActiveView("confirmed")}
+          className={`h-10 px-4 rounded-xl text-[13px] font-semibold border transition-all inline-flex items-center gap-2 ${
+            activeView === "confirmed"
+              ? "bg-violet-600 text-white border-violet-600 shadow-sm"
+              : "border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink"
+          }`}
+        >
+          <Truck size={15} />
+          Pedidos Confirmados
+          {(() => {
+            const pendingHuman = deals.filter(
+              (d) => d.status === "OPEN" && deriveConfirmedOrderStage(d) === "bot_confirmed",
+            ).length;
+            return pendingHuman > 0 ? (
+              <span
+                className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                  activeView === "confirmed"
+                    ? "bg-white/20 text-white"
+                    : "bg-amber-500/20 text-amber-600 dark:text-amber-300"
+                }`}
+              >
+                {pendingHuman} sin reconfirmar
+              </span>
+            ) : null;
+          })()}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveView("pipeline")}
+          className={`h-10 px-4 rounded-xl text-[13px] font-semibold border transition-all inline-flex items-center gap-2 ${
+            activeView === "pipeline"
+              ? "bg-violet-600 text-white border-violet-600 shadow-sm"
+              : "border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink"
+          }`}
+        >
+          <BarChart3 size={15} />
+          Pipeline completo
+        </button>
+      </div>
+
+      {activeView === "confirmed" ? (
+        isLoading && !deals.length ? (
+          <div className="flex items-center justify-center py-12 text-ink-3">
+            <Loader2 className="animate-spin mr-2" size={20} />Cargando pedidos...
+          </div>
+        ) : (
+          <ConfirmedOrdersBoard
+            deals={deals}
+            onChangeOrderStage={async (dealId, stage) => {
+              await updateDealOrderStage(dealId, stage);
+              if (selectedPipelineId) fetchStats(selectedPipelineId);
+            }}
+            onOpenChat={(chatId) => navigate(`/conversations?chat=${encodeURIComponent(chatId)}`)}
+            onEditDeal={openEditModal}
+          />
+        )
+      ) : (
+        <>
       {(showFilters || quickFilter !== "all" || searchQuery) && (
         <div className="card mb-4 p-3 space-y-2.5">
           <div className="flex items-center gap-2">
@@ -433,6 +499,8 @@ export default function Pipeline() {
             {activeDeal ? <DealCard deal={activeDeal} isDragging /> : null}
           </DragOverlay>
         </DndContext>
+      )}
+        </>
       )}
 
       {showModal && (

@@ -66,6 +66,7 @@ export function renderWhatsAppText(text: string): ReactNode {
 }
 
 export function buildDeliveryDispatchText(params: {
+  orderCode?: string | null;
   clientName?: string | null;
   phone?: string | null;
   summary?: string | null;
@@ -87,7 +88,10 @@ export function buildDeliveryDispatchText(params: {
       ? `https://www.google.com/maps?q=${params.latitude},${params.longitude}`
       : null;
 
-  const lines = ["📦 *PEDIDO PARA REPARTO*"];
+  const header = params.orderCode?.trim()
+    ? `📦 *PEDIDO PARA REPARTO — ${params.orderCode.trim()}*`
+    : "📦 *PEDIDO PARA REPARTO*";
+  const lines = [header];
   lines.push(`👤 Cliente: ${(params.clientName || "").trim() || (digits ? `+${digits}` : "Cliente")}`);
   if (digits) lines.push(`📱 Tel: +${digits}`);
   if (params.summary?.trim()) lines.push(`🛒 Pedido: ${params.summary.trim()}`);

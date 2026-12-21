@@ -72,6 +72,10 @@ interface PipelineState {
   createDeal: (data: DealInput) => Promise<void>;
   updateDeal: (id: string, data: DealInput) => Promise<void>;
   moveDeal: (dealId: string, stageId: string) => Promise<void>;
+  updateDealOrderStage: (
+    dealId: string,
+    orderStage: "bot_confirmed" | "human_reconfirmed" | "in_transit" | "delivered" | "cancelled",
+  ) => Promise<void>;
   deleteDeal: (id: string) => Promise<void>;
   fetchStats: (pipelineId: string) => Promise<void>;
 }
@@ -175,6 +179,32 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       if (pid) get().fetchStats(pid).catch(() => {});
     } catch (err: any) {
       set({ error: err.response?.data?.error || "Error al mover deal" });
+    }
+  },
+
+  updateDealOrderStage: async (dealId, orderStage) => {
+    try {
+      const { data } = await api.patch(`/api/pipeline/deals/${dealId}/order-stage`, { orderStage });
+      set((state) => ({
+        deals: state.deals.map((d) =>
+          d.id === dealId
+            ? {
+                ...d,
+                stageId: data.stageId || d.stageId,
+                status: data.status || d.status,
+                tags: Array.isArray(data.tags) ? data.tags : d.tags,
+                stage: data.stage || d.stage,
+                contact: data.contact || d.contact,
+                metaOutcomeEvent: data.metaOutcomeEvent ?? d.metaOutcomeEvent,
+                metaOutcomeEventSentAt: data.metaOutcomeEventSentAt ?? d.metaOutcomeEventSentAt,
+              }
+            : d,
+        ),
+      }));
+      const pid = data.pipelineId || get().currentPipeline?.id;
+      if (pid) get().fetchStats(pid).catch(() => {});
+    } catch (err: any) {
+      set({ error: err.response?.data?.error || "Error al actualizar etapa del pedido" });
     }
   },
 

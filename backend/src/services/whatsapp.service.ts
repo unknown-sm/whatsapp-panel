@@ -23,7 +23,7 @@ import { prepareBotResponse, sanitizePromoOpenerText, isGenericOrEmojiContactNam
 import { normalizeParaguayPhone } from "./contact-import.service";
 import { MessageBatcher } from "./message-batcher.service";
 import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
-import { getParaguayClockNow } from "./dispatch.service";
+import { getDispatchConfig, getDispatchWindowStatus, getParaguayClockNow } from "./dispatch.service";
 import { detectInteriorTrustNeed, getEncomiendaProofConfig, selectEncomiendaProofPhotos } from "./encomienda-proof.service";
 import { cacheExternalProductImageLocally } from "./image-compat.service";
 import {
@@ -1332,6 +1332,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
         playbookPrompt,
         handoffPolicy,
         deliveryZones,
+        dispatchConfig,
         encomiendaProofConfig,
         contactRecord,
         pastDeals,
@@ -1343,6 +1344,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
         getPlaybookPromptForContact(conversation.contactId).catch(() => ""),
         getHandoffPolicyConfig(conversation.orgId),
         getDeliveryZonesConfig(conversation.orgId).catch(() => DEFAULT_DELIVERY_ZONES_CONFIG),
+        getDispatchConfig(conversation.orgId).catch(() => null),
         getEncomiendaProofConfig(conversation.orgId).catch(() => null),
         prisma.contact.findUnique({ where: { id: conversation.contactId } }),
         prisma.deal.findMany({
@@ -1394,6 +1396,9 @@ async function processBotFlow(conversation: any, userMessage: string) {
         hasAdReferral: Boolean(adRef?.headline || adRef?.body),
         humanOpenHour: handoffPolicy.humanOpenHour,
         humanCloseHour: handoffPolicy.humanCloseHour,
+        dispatchCutoffTime: dispatchConfig?.cutoffTime,
+        dispatchClosedManuallyToday: dispatchConfig ? getDispatchWindowStatus(dispatchConfig).closedManuallyToday : false,
+        dispatchClosedAtLabel: dispatchConfig ? getDispatchWindowStatus(dispatchConfig).closedAtLabel : null,
         deliveryZones,
         hasEncomiendaProofs: hasActiveProofs,
         encomiendaProofsAlreadySent: proofsAlreadySent,

@@ -364,9 +364,22 @@ export function getParaguayHumanAttentionStatus(
 
 export function formatParaguayDeliveryClock(
   now = new Date(),
-  options?: { cutoffMinutes?: number; extraHolidays?: string[]; openHour?: number; closeHour?: number },
+  options?: {
+    cutoffMinutes?: number;
+    cutoffTime?: string;
+    dispatchClosedManuallyToday?: boolean;
+    dispatchClosedAtLabel?: string | null;
+    extraHolidays?: string[];
+    openHour?: number;
+    closeHour?: number;
+  },
 ): string {
-  const cutoffMinutes = options?.cutoffMinutes ?? 13 * 60;
+  let cutoffMinutes = options?.cutoffMinutes ?? 13 * 60;
+  if (options?.cutoffTime && /^([01]\d|2[0-3]):[0-5]\d$/.test(options.cutoffTime.trim())) {
+    const [ch, cm] = options.cutoffTime.trim().split(":").map(Number);
+    cutoffMinutes = ch * 60 + cm;
+  }
+  const cutoffLabel = `${String(Math.floor(cutoffMinutes / 60)).padStart(2, "0")}:${String(cutoffMinutes % 60).padStart(2, "0")}`;
   const holidays = new Set<string>(PY_FIXED_HOLIDAYS);
   const extras = options?.extraHolidays ? new Set(options.extraHolidays) : parseHolidayList();
   for (const h of extras) holidays.add(h.trim());
@@ -378,17 +391,22 @@ export function formatParaguayDeliveryClock(
   const todayIsHoliday = holidays.has(`${today.mm}-${today.dd}`) || holidays.has(`${today.year}-${today.mm}-${today.dd}`);
   const todayIsSunday = today.weekdayIndex === 0;
   const totalMinutes = today.hour * 60 + today.minute;
+  const closedManuallyToday = Boolean(options?.dispatchClosedManuallyToday);
 
   let nextWindow = "hoy por la tarde";
-  let reason = "antes del corte de las 13:00 hs";
+  let reason = `antes del corte de las ${cutoffLabel} hs`;
 
-  if (isNonWorking(today) || totalMinutes >= cutoffMinutes) {
+  if (isNonWorking(today) || closedManuallyToday || totalMinutes >= cutoffMinutes) {
     if (todayIsSunday) {
       reason = "hoy es domingo (no sale delivery)";
     } else if (todayIsHoliday) {
       reason = "hoy es feriado (no sale delivery)";
+    } else if (closedManuallyToday) {
+      reason = options?.dispatchClosedAtLabel
+        ? `el delivery de hoy ya salió a ruta a las ${options.dispatchClosedAtLabel} hs (despacho de hoy cerrado)`
+        : "el delivery de hoy ya salió a ruta (despacho de hoy cerrado)";
     } else {
-      reason = "el delivery de hoy ya salió a ruta tras el corte de las 13:00 hs";
+      reason = `el delivery de hoy ya salió a ruta tras el corte de las ${cutoffLabel} hs`;
     }
 
     for (let daysAhead = 1; daysAhead <= 10; daysAhead++) {
@@ -417,8 +435,11 @@ export function formatParaguayDeliveryClock(
   return [
     "## Fecha y hora actual en Paraguay (Delivery)",
     `- Ahora en Paraguay es: ${today.weekdayLabel} ${today.dd}/${today.mm} ${today.hh}:${today.minStr} hs.`,
-    "- Horario habitual de salidas: lunes a sábado (no salimos domingos ni feriados), con corte de pedidos a las 13:00 hs.",
+    `- Horario habitual de salidas: lunes a sábado (no salimos domingos ni feriados), con corte de pedidos a las ${cutoffLabel} hs.`,
     `- Próxima salida disponible del delivery normal (Asunción y alrededores): *${nextWindow}* (${reason}).`,
+    ...(closedManuallyToday
+      ? [`- AVISO IMPORTANTE: El despacho de hoy YA CERRÓ porque el delivery ya salió con los pedidos. NO prometas entrega normal para hoy; todos los pedidos nuevos van para *${nextWindow}* (o MotoBolt con costo del cliente si lo necesita hoy).`]
+      : []),
     `- Horario de atención de vendedoras: lunes a sábado de ${openLabel} a ${closeLabel} hs (cerrado domingos y feriados).`,
     `- Estado actual de vendedoras: ${
       attention.isOpen
@@ -817,6 +838,9 @@ export async function generateResponse(
     hasAdReferral?: boolean;
     humanOpenHour?: number;
     humanCloseHour?: number;
+    dispatchCutoffTime?: string;
+    dispatchClosedManuallyToday?: boolean;
+    dispatchClosedAtLabel?: string | null;
     hasEncomiendaProofs?: boolean;
     encomiendaProofsAlreadySent?: boolean;
     deliveryZones?: DeliveryZonesConfig;
@@ -871,6 +895,9 @@ export async function generateResponse(
     }
     const deliveryZonesBlock = formatDeliveryZonesPrompt(options?.deliveryZones);
     systemPrompt += `\n\n${formatParaguayDeliveryClock(new Date(), {
+      cutoffTime: options?.dispatchCutoffTime,
+      dispatchClosedManuallyToday: options?.dispatchClosedManuallyToday,
+      dispatchClosedAtLabel: options?.dispatchClosedAtLabel,
       openHour: options?.humanOpenHour,
       closeHour: options?.humanCloseHour,
     })}${deliveryZonesBlock ? `\n\n${deliveryZonesBlock}` : ""}

@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
-import ConfirmedOrdersBoard, { deriveConfirmedOrderStage } from "../components/pipeline/ConfirmedOrdersBoard";
+import ConfirmedOrdersBoard, { deriveConfirmedOrderStage, type DispatchWindowStatusInfo } from "../components/pipeline/ConfirmedOrdersBoard";
 
 function formatMoney(value: number, currency?: string | null): string {
   const num = Number(value || 0);
@@ -75,15 +75,75 @@ export default function Pipeline() {
   const [dispatchConfig, setDispatchConfig] = useState<{
     enabled: boolean;
     sendTime: string;
+    cutoffTime?: string;
+    autoTransitMinutes?: number;
     lastSentDate: string | null;
-  }>({ enabled: true, sendTime: "13:05", lastSentDate: null });
+  }>({ enabled: true, sendTime: "13:05", cutoffTime: "13:00", autoTransitMinutes: 15, lastSentDate: null });
+  const [dispatchStatus, setDispatchStatus] = useState<DispatchWindowStatusInfo | null>(null);
+  const [dispatchActionLoading, setDispatchActionLoading] = useState(false);
+  const [dispatchStatusNotice, setDispatchStatusNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
   );
 
-  useEffect(() => { fetchPipelines(); }, [fetchPipelines]);
+  useEffect(() => {
+    fetchPipelines();
+    api.get("/api/dispatch/status")
+      .then(({ data }) => {
+        if (data?.status) setDispatchStatus(data.status);
+        if (data?.config) setDispatchConfig(data.config);
+      })
+      .catch(() => {});
+  }, [fetchPipelines]);
+
+  async function handleCloseDispatchToday() {
+    if (dispatchActionLoading) return;
+    if (!confirm("¿Confirmar que el delivery ya salió hoy?\n\n• Los pedidos reconfirmados con GPS pasarán a En camino.\n• El bot dejará de ofrecer entrega para hoy y agendará los nuevos pedidos para mañana.")) {
+      return;
+    }
+    setDispatchActionLoading(true);
+    setDispatchStatusNotice(null);
+    try {
+      const { data } = await api.post("/api/dispatch/close-today", { promoteReconfirmed: true });
+      if (data?.status) setDispatchStatus(data.status);
+      if (data?.config) setDispatchConfig(data.config);
+      if (selectedPipelineId) {
+        await fetchDeals({ pipelineId: selectedPipelineId });
+      }
+      const moved = Number(data?.promotedCount || 0);
+      setDispatchStatusNotice({
+        ok: true,
+        text: moved > 0
+          ? `Despacho cerrado hoy: ${moved} pedido(s) pasaron a En camino y el bot ya agenda nuevos pedidos para mañana.`
+          : "Despacho cerrado hoy: el bot ya agenda los nuevos pedidos para mañana.",
+      });
+    } catch (err: any) {
+      setDispatchStatusNotice({ ok: false, text: err?.response?.data?.error || "No se pudo cerrar el despacho de hoy." });
+    } finally {
+      setDispatchActionLoading(false);
+    }
+  }
+
+  async function handleReopenDispatchToday() {
+    if (dispatchActionLoading) return;
+    setDispatchActionLoading(true);
+    setDispatchStatusNotice(null);
+    try {
+      const { data } = await api.post("/api/dispatch/reopen-today");
+      if (data?.status) setDispatchStatus(data.status);
+      if (data?.config) setDispatchConfig(data.config);
+      if (selectedPipelineId) {
+        await fetchDeals({ pipelineId: selectedPipelineId });
+      }
+      setDispatchStatusNotice({ ok: true, text: "Despacho de hoy reabierto." });
+    } catch (err: any) {
+      setDispatchStatusNotice({ ok: false, text: err?.response?.data?.error || "No se pudo reabrir el despacho." });
+    } finally {
+      setDispatchActionLoading(false);
+    }
+  }
   useEffect(() => {
     if (pipelines.length > 0 && !selectedPipelineId) {
       const def = pipelines.find((p) => p.isDefault) || pipelines[0];
@@ -319,10 +379,12 @@ export default function Pipeline() {
           <p>Seguí pedidos confirmados de los últimos 3 días, reconfirmación humana y entregas</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <select value={selectedPipelineId} onChange={(e) => setSelectedPipelineId(e.target.value)}
-            className="h-9 text-[13px] px-3 rounded-xl border border-border bg-background text-ink">
-            {pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
+          {pipelines.length > 1 && (
+            <select value={selectedPipelineId} onChange={(e) => setSelectedPipelineId(e.target.value)}
+              className="h-9 text-[13px] px-3 rounded-xl border border-border bg-background text-ink">
+              {pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -397,6 +459,11 @@ export default function Pipeline() {
         ) : (
           <ConfirmedOrdersBoard
             deals={deals}
+            dispatchStatus={dispatchStatus}
+            dispatchActionLoading={dispatchActionLoading}
+            dispatchStatusNotice={dispatchStatusNotice}
+            onCloseDispatchToday={handleCloseDispatchToday}
+            onReopenDispatchToday={handleReopenDispatchToday}
             onChangeOrderStage={async (dealId, stage) => {
               await updateDealOrderStage(dealId, stage);
               if (selectedPipelineId) fetchStats(selectedPipelineId);

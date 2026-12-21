@@ -44,8 +44,28 @@ export type ConfirmedOrderStage =
 type WindowRange = "today" | "3d" | "7d" | "all_pending";
 type UrgencyFilter = "all" | "needs_human" | "today_only" | "overdue" | "missing_gps";
 
+export interface DispatchWindowStatusInfo {
+  todayKey: string;
+  displayDate: string;
+  isWorkingDay: boolean;
+  cutoffTime: string;
+  cutoffMinutes: number;
+  autoTransitMinutes: number;
+  closedManuallyToday: boolean;
+  closedAt: string | null;
+  closedAtLabel: string | null;
+  isCutoffPassed: boolean;
+  isOpenForToday: boolean;
+  reason: "open" | "closed_manually" | "cutoff_passed" | "non_working_day";
+}
+
 interface ConfirmedOrdersBoardProps {
   deals: Deal[];
+  dispatchStatus?: DispatchWindowStatusInfo | null;
+  dispatchActionLoading?: boolean;
+  dispatchStatusNotice?: { ok: boolean; text: string } | null;
+  onCloseDispatchToday?: () => Promise<void>;
+  onReopenDispatchToday?: () => Promise<void>;
   onChangeOrderStage: (dealId: string, stage: ConfirmedOrderStage) => Promise<void>;
   onOpenChat: (chatId: string) => void;
   onEditDeal: (deal: Deal) => void;
@@ -158,7 +178,9 @@ export function deriveConfirmedOrderStage(deal: Deal): ConfirmedOrderStage {
   if (deal.status === "WON") return "delivered";
   const lowerTags = (deal.tags || []).map((t) => t.toLowerCase());
   if (lowerTags.includes("en-camino")) return "in_transit";
+  if (deal.orderTracking?.autoStage === "in_transit") return "in_transit";
   if (lowerTags.includes("reconfirmado-humano")) return "human_reconfirmed";
+  if (deal.orderTracking?.autoStage === "human_reconfirmed") return "human_reconfirmed";
   return "bot_confirmed";
 }
 
@@ -212,6 +234,11 @@ const COLUMNS: Array<{
 
 export default function ConfirmedOrdersBoard({
   deals,
+  dispatchStatus,
+  dispatchActionLoading = false,
+  dispatchStatusNotice,
+  onCloseDispatchToday,
+  onReopenDispatchToday,
   onChangeOrderStage,
   onOpenChat,
   onEditDeal,
@@ -387,6 +414,85 @@ export default function ConfirmedOrdersBoard({
 
   return (
     <div className="space-y-4">
+      {/* ── Barra de estado del despacho de hoy ── */}
+      {dispatchStatus && (
+        <div
+          className={`card p-3 flex flex-wrap items-center justify-between gap-3 border ${
+            dispatchStatus.isOpenForToday
+              ? "border-emerald-500/35 bg-emerald-500/5"
+              : "border-amber-500/40 bg-amber-500/5"
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div
+              className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 ${
+                dispatchStatus.isOpenForToday
+                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                  : "bg-amber-500/15 text-amber-600 dark:text-amber-300"
+              }`}
+            >
+              <Truck size={16} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[13px] font-semibold text-ink">
+                {dispatchStatus.isOpenForToday
+                  ? `Despacho abierto hoy · Corte ${dispatchStatus.cutoffTime} hs`
+                  : dispatchStatus.reason === "closed_manually"
+                    ? `Delivery de hoy ya salió${dispatchStatus.closedAtLabel ? ` (${dispatchStatus.closedAtLabel} hs)` : ""} · Nuevos pedidos van para mañana`
+                    : dispatchStatus.reason === "cutoff_passed"
+                      ? `Corte de despacho pasado (${dispatchStatus.cutoffTime} hs) · Pedidos nuevos van para mañana`
+                      : "Hoy no hay salida de delivery · Pedidos quedan para próximo día hábil"}
+              </p>
+              <p className="text-[11.5px] text-ink-3">
+                {dispatchStatus.isOpenForToday
+                  ? dispatchStatus.autoTransitMinutes > 0
+                    ? `Los pedidos reconfirmados con GPS pasan solos a En camino tras ${dispatchStatus.autoTransitMinutes} min.`
+                    : "Paso automático a En camino desactivado (solo manual o al cerrar despacho)."
+                  : "El bot de WhatsApp ya sabe que hoy no sale más delivery y agenda los pedidos nuevos para el próximo día hábil."}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            {dispatchStatus.closedManuallyToday ? (
+              onReopenDispatchToday && (
+                <button
+                  type="button"
+                  disabled={dispatchActionLoading}
+                  onClick={onReopenDispatchToday}
+                  className="h-9 px-3.5 rounded-xl text-[12.5px] font-semibold border border-amber-500/40 bg-background text-amber-700 dark:text-amber-300 hover:bg-amber-500/10 disabled:opacity-50 inline-flex items-center gap-1.5"
+                >
+                  <Clock size={14} />
+                  {dispatchActionLoading ? "Actualizando..." : "Reabrir despacho de hoy"}
+                </button>
+              )
+            ) : (
+              onCloseDispatchToday && (
+                <button
+                  type="button"
+                  disabled={dispatchActionLoading}
+                  onClick={onCloseDispatchToday}
+                  className="h-9 px-3.5 rounded-xl text-[12.5px] font-semibold bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-50 inline-flex items-center gap-1.5 shadow-sm"
+                >
+                  <Truck size={14} />
+                  {dispatchActionLoading ? "Cerrando..." : "El delivery ya salió hoy"}
+                </button>
+              )
+            )}
+          </div>
+          {dispatchStatusNotice && (
+            <div
+              className={`w-full rounded-lg px-3 py-1.5 text-[12px] ${
+                dispatchStatusNotice.ok
+                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                  : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+              }`}
+            >
+              {dispatchStatusNotice.text}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ── Tarjetas de urgencia clicables ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <button
@@ -702,9 +808,31 @@ function OrderCard({
           >
             {age.label}
           </span>
-          {columnId === "bot_confirmed" && (
+          {columnId === "bot_confirmed" && deal.orderTracking?.stateLabel === "awaiting_customer" && (
+            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-300">
+              Esperando cliente
+            </span>
+          )}
+          {columnId === "bot_confirmed" && deal.orderTracking?.stateLabel !== "awaiting_customer" && (
             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300">
-              Falta humano
+              Sin contacto humano
+            </span>
+          )}
+          {(deal.orderTracking?.stateLabel === "auto_reconfirmed" ||
+            deal.orderTracking?.stateLabel === "auto_in_transit") && (
+            <span
+              className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-600 dark:text-violet-300"
+              title="Detectado automáticamente"
+            >
+              Auto
+            </span>
+          )}
+          {columnId === "human_reconfirmed" && deal.orderTracking?.scheduledForTomorrow && (
+            <span
+              className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300"
+              title="El despacho de hoy ya cerró; este pedido queda para el próximo día hábil"
+            >
+              Despacho mañana
             </span>
           )}
         </div>

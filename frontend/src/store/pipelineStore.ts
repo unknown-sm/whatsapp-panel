@@ -43,6 +43,17 @@ export interface Deal {
   metaOrderEventSentAt?: string | null;
   metaOutcomeEvent?: string | null;
   metaOutcomeEventSentAt?: string | null;
+  orderTracking?: {
+    humanContacted: boolean;
+    autoStage: "human_reconfirmed" | "in_transit" | null;
+    stateLabel:
+      | "no_contact"
+      | "awaiting_customer"
+      | "auto_reconfirmed"
+      | "auto_in_transit"
+      | "manual";
+    scheduledForTomorrow?: boolean;
+  };
   stage?: { id: string; name: string; kind?: string | null; color?: string } | null;
   contact: {
     id: string;

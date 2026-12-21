@@ -9,7 +9,7 @@ import {
   Check, CheckCheck, X, Clock, ChevronRight,
   AlertCircle, AlertTriangle, UserCheck, ArrowRight, ArrowLeft, Hash, Plus, Loader2,
   FileText, Mic, Bot, Pause, Play,
-  Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info, Copy, Pencil, Upload,
+  Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info, Copy, Pencil, Upload, Eye,
 } from "lucide-react";
 import { Avatar } from "../components/ui/Avatar";
 import { Badge } from "../components/ui/Badge";
@@ -509,6 +509,9 @@ export default function Conversations() {
       setSelectedConv((current) => current?.id === conversationId ? { ...current, ...updated } : current);
       setConversations((current) => current.map((item) => item.id === conversationId ? { ...item, ...updated } : item));
       await Promise.all([refreshConversation(conversationId), fetchData()]);
+      if (status === "curious") {
+        setOutcomeNotice("Marcado como Curioso: se agregó la etiqueta y el bot quedó activo por si vuelve a escribir.");
+      }
     } catch (error: any) {
       setActionError(apiError(error, "No se pudo actualizar el estado de la conversación."));
     } finally {
@@ -1132,6 +1135,7 @@ export default function Conversations() {
                   <option value="active">Bot activo</option>
                   <option value="waiting_agent">Por atender</option>
                   <option value="human_attended">Atendido (humano)</option>
+                  <option value="curious">Curioso (reactivar bot)</option>
                   <option value="silenced">Silenciada</option>
                   <option value="closed">Cerrada</option>
                 </select>
@@ -1154,6 +1158,16 @@ export default function Conversations() {
                 >
                   <XCircle size={13} />
                   <span>Perdida</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateStatus("curious")}
+                  disabled={statusSaving || outcomeSaving}
+                  className="h-8 px-3 rounded-xl border border-cyan-500/40 bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 hover:bg-cyan-500/20 text-[12.5px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  title="Marcar como curioso y reactivar el bot"
+                >
+                  <Eye size={13} />
+                  <span>Curioso</span>
                 </button>
                 {isAdmin && (
                   <button
@@ -1277,6 +1291,7 @@ export default function Conversations() {
                   <option value="active">Bot activo</option>
                   <option value="waiting_agent">Por atender</option>
                   <option value="human_attended">Atendido (humano)</option>
+                  <option value="curious">Curioso (reactivar bot)</option>
                   <option value="silenced">Silenciada</option>
                   <option value="closed">Cerrada</option>
                 </select>

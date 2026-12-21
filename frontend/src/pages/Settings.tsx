@@ -1390,6 +1390,10 @@ function AISettings() {
   const [confirmCitiesText, setConfirmCitiesText] = useState("Limpio");
   const [zonesSaving, setZonesSaving] = useState(false);
   const [zonesNotice, setZonesNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [dispatchCutoffTime, setDispatchCutoffTime] = useState("13:00");
+  const [dispatchAutoTransitMin, setDispatchAutoTransitMin] = useState(15);
+  const [dispatchCfgSaving, setDispatchCfgSaving] = useState(false);
+  const [dispatchCfgNotice, setDispatchCfgNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [autoWinConfig, setAutoWinConfig] = useState({ enabled: true, delayHours: 48, skipSundays: true });
   const [autoWinSaving, setAutoWinSaving] = useState(false);
   const [autoWinNotice, setAutoWinNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -1398,8 +1402,39 @@ function AISettings() {
     fetchConfigs();
     fetchHandoffSettings();
     fetchDeliveryZones();
+    fetchDispatchCutoff();
     fetchOrderAutoWin();
   }, []);
+
+  async function fetchDispatchCutoff() {
+    try {
+      const { data }: any = await api.get("/api/dispatch/status");
+      const cfg = data?.config;
+      if (cfg?.cutoffTime) setDispatchCutoffTime(cfg.cutoffTime);
+      if (typeof cfg?.autoTransitMinutes === "number") setDispatchAutoTransitMin(cfg.autoTransitMinutes);
+    } catch {}
+  }
+
+  async function handleSaveDispatchCutoff() {
+    setDispatchCfgSaving(true);
+    setDispatchCfgNotice(null);
+    try {
+      const { data }: any = await api.put("/api/dispatch/config", {
+        cutoffTime: dispatchCutoffTime,
+        autoTransitMinutes: dispatchAutoTransitMin,
+      });
+      if (data?.cutoffTime) setDispatchCutoffTime(data.cutoffTime);
+      if (typeof data?.autoTransitMinutes === "number") setDispatchAutoTransitMin(data.autoTransitMinutes);
+      setDispatchCfgNotice({
+        ok: true,
+        text: `Horario de cierre de despacho guardado (${data?.cutoffTime || dispatchCutoffTime} hs). Ya aplica al bot y a Pedidos Confirmados.`,
+      });
+    } catch (e: any) {
+      setDispatchCfgNotice({ ok: false, text: "Error: " + (e.response?.data?.error || e.message) });
+    } finally {
+      setDispatchCfgSaving(false);
+    }
+  }
 
   async function fetchOrderAutoWin() {
     try {
@@ -2202,6 +2237,78 @@ function AISettings() {
           >
             <Save size={15} />
             {zonesSaving ? "Guardando..." : "Guardar zonas"}
+          </button>
+        )}
+      </div>
+
+      {/* Horario de cierre de despacho y paso automático a En camino */}
+      <div className="card mb-6 space-y-4">
+        <div>
+          <h3 className="text-lg font-semibold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
+            <Clock size={18} className="text-amber-500" />
+            Horario de cierre de despacho (Delivery)
+          </h3>
+          <p className="text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>
+            Definí manualmente la hora límite diaria para despachar pedidos en el día. Después de esa hora (o cuando toques &ldquo;El delivery ya salió hoy&rdquo; en Pedidos Confirmados), el bot y el CRM agendan automáticamente los nuevos pedidos para el próximo día hábil.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>
+              Hora de cierre de despacho (Paraguay)
+            </label>
+            <input
+              type="time"
+              value={dispatchCutoffTime}
+              onChange={(e) => setDispatchCutoffTime(e.target.value)}
+              disabled={!isAdmin}
+              className="input w-full rounded-xl text-sm"
+            />
+            <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>
+              Ej.: 13:00 hs. Podés cambiarlo cuando haya cambios de horario del delivery.
+            </p>
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>
+              Espera antes de pasar a En camino (minutos)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={180}
+              value={dispatchAutoTransitMin}
+              onChange={(e) => setDispatchAutoTransitMin(Math.max(0, Math.min(180, Number(e.target.value) || 0)))}
+              disabled={!isAdmin}
+              className="input w-full rounded-xl text-sm"
+            />
+            <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>
+              Tras reconfirmar un pedido con GPS dentro del horario de despacho, pasa solo a En camino luego de estos minutos (0 = desactivar).
+            </p>
+          </div>
+        </div>
+
+        {dispatchCfgNotice && (
+          <div
+            className={`rounded-xl px-3 py-2 text-xs ${
+              dispatchCfgNotice.ok
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+            }`}
+          >
+            {dispatchCfgNotice.text}
+          </div>
+        )}
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={handleSaveDispatchCutoff}
+            disabled={dispatchCfgSaving}
+            className="btn-primary rounded-xl text-sm disabled:opacity-50 inline-flex items-center gap-1.5"
+          >
+            <Save size={15} />
+            {dispatchCfgSaving ? "Guardando..." : "Guardar horario de despacho"}
           </button>
         )}
       </div>

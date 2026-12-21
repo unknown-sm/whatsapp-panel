@@ -12,6 +12,7 @@ import {
   sendOrderCanceledEvent,
   type MetaEventResult,
 } from "./meta-conversions.service";
+import { getDispatchConfig, getDispatchWindowStatus, type DispatchWindowStatus } from "./dispatch.service";
 
 export function inferStageKind(stage: { name?: string | null; kind?: string | null }): "won" | "lost" | "open" {
   if (stage.kind === "won" || stage.kind === "lost" || stage.kind === "open") {
@@ -140,13 +141,22 @@ export async function getDeals(filters?: { pipelineId?: string; stageId?: string
   if (filters?.status) where.status = filters.status;
   if (filters?.assignedToId) where.assignedToId = filters.assignedToId;
 
-  return prisma.deal.findMany({
+  const deals = await prisma.deal.findMany({
     where,
     include: {
       contact: {
         include: {
           conversations: {
-            select: { id: true },
+            select: {
+              id: true,
+              humanTakeover: true,
+              contextVars: true,
+              messages: {
+                select: { direction: true, content: true, timestamp: true },
+                orderBy: { timestamp: "desc" },
+                take: 12,
+              },
+            },
             orderBy: { updatedAt: "desc" },
             take: 1,
           },
@@ -157,6 +167,40 @@ export async function getDeals(filters?: { pipelineId?: string; stageId?: string
       pipeline: true,
     },
     orderBy: { createdAt: "desc" },
+  });
+
+  const dispatchCfg = orgId ? await getDispatchConfig(orgId).catch(() => null) : null;
+  const dispatchStatus = dispatchCfg ? getDispatchWindowStatus(dispatchCfg) : undefined;
+
+  return deals.map((deal) => {
+    const conv = deal.contact?.conversations?.[0];
+    const lowerTags = (deal.tags || []).map((t) => t.toLowerCase());
+    const hasGps =
+      !lowerTags.some((t) => /falta-gps|falta gps/i.test(t)) &&
+      deal.contact?.latitude !== null &&
+      deal.contact?.latitude !== undefined;
+    const orderTracking = detectHumanOrderFollowUpState({
+      dealCreatedAt: deal.createdAt,
+      dealUpdatedAt: deal.updatedAt,
+      status: deal.status,
+      tags: deal.tags,
+      hasGps,
+      humanTakeover: Boolean(conv?.humanTakeover),
+      humanTakeoverAt: (conv?.contextVars as any)?.humanTakeoverAt || null,
+      messages: conv?.messages || [],
+      dispatchStatus,
+    });
+
+    return {
+      ...deal,
+      orderTracking,
+      contact: deal.contact
+        ? {
+            ...deal.contact,
+            conversations: conv ? [{ id: conv.id }] : [],
+          }
+        : null,
+    };
   });
 }
 
@@ -225,6 +269,145 @@ export type ConfirmedOrderStage =
 
 const TAG_HUMAN_RECONFIRMED = "reconfirmado-humano";
 const TAG_IN_TRANSIT = "en-camino";
+
+export interface OrderTrackingInfo {
+  humanContacted: boolean;
+  autoStage: "human_reconfirmed" | "in_transit" | null;
+  stateLabel:
+    | "no_contact"
+    | "awaiting_customer"
+    | "auto_reconfirmed"
+    | "auto_in_transit"
+    | "manual";
+  scheduledForTomorrow?: boolean;
+}
+
+const HUMAN_IN_TRANSIT_RE =
+  /\b(en\s+camino|ya\s+sali[oó]|sali[oó]\s+el\s+delivery|sali[oó]\s+tu\s+pedido|va\s+en\s+camino|ya\s+despachamos|ya\s+enviamos\s+por\s+encomienda|motoboy\s+en\s+camino|chofer\s+en\s+camino)\b/i;
+
+const HUMAN_RECONFIRMED_RE =
+  /\b(pedido\s+confirmado|reconfirmad[oa]|coordinad[oa]|sale\s+hoy|te\s+enviamos\s+hoy|te\s+entregamos|llega\s+hoy|llega\s+ma[ñn]ana|te\s+llega\s+entre|agendad[oa]\s+para)\b/i;
+
+const CUSTOMER_CONFIRM_RE =
+  /\b(s[ií]|dale|ok|okay|okey|perfecto|listo|genial|confirmo|confirmado|te\s+espero|espero|pas[aá]\s+nom[aá]s|excelente|bueno|de\s+acuerdo|todo\s+bien|gracias)\b/i;
+
+const CUSTOMER_REJECT_RE =
+  /\b(cancelar|cancel[oó]|no\s+quiero|ya\s+no|no\s+puedo|otro\s+d[ií]a|la\s+pr[oó]xima|sin\s+efecto|no\s+voy\s+a\s+recibir)\b/i;
+
+/**
+ * Detecta automáticamente desde los mensajes posteriores al pedido si una humana
+ * ya escribió, si está esperando respuesta del cliente, si se reconfirmó o si ya
+ * salió en camino (sin depender de que toquen el botón manual).
+ */
+export function detectHumanOrderFollowUpState(params: {
+  dealCreatedAt: Date;
+  dealUpdatedAt?: Date;
+  status?: string | null;
+  tags?: string[] | null;
+  hasGps?: boolean;
+  humanTakeover: boolean;
+  humanTakeoverAt?: string | null;
+  messages: Array<{ direction: string; content: string; timestamp: Date }>;
+  dispatchStatus?: Pick<DispatchWindowStatus, "isOpenForToday" | "autoTransitMinutes">;
+  now?: Date;
+}): OrderTrackingInfo {
+  const nowMs = (params.now || new Date()).getTime();
+  const lowerTags = (params.tags || []).map((t) => t.toLowerCase());
+
+  const maybeAutoTransit = (
+    base: OrderTrackingInfo,
+    reconfirmedAtMs: number | null,
+  ): OrderTrackingInfo => {
+    const ds = params.dispatchStatus;
+    if (!ds) return base;
+    if (!ds.isOpenForToday) {
+      return { ...base, scheduledForTomorrow: true };
+    }
+    if (
+      ds.autoTransitMinutes > 0 &&
+      params.hasGps !== false &&
+      reconfirmedAtMs !== null &&
+      Number.isFinite(reconfirmedAtMs) &&
+      nowMs - reconfirmedAtMs >= ds.autoTransitMinutes * 60_000
+    ) {
+      return { humanContacted: true, autoStage: "in_transit", stateLabel: "auto_in_transit" };
+    }
+    return base;
+  };
+
+  if (
+    params.status === "WON" ||
+    params.status === "LOST" ||
+    lowerTags.includes(TAG_IN_TRANSIT)
+  ) {
+    return { humanContacted: true, autoStage: null, stateLabel: "manual" };
+  }
+
+  if (lowerTags.includes(TAG_HUMAN_RECONFIRMED)) {
+    const reconfirmedAtMs = params.dealUpdatedAt
+      ? new Date(params.dealUpdatedAt).getTime()
+      : new Date(params.dealCreatedAt).getTime();
+    return maybeAutoTransit(
+      { humanContacted: true, autoStage: null, stateLabel: "manual" },
+      reconfirmedAtMs,
+    );
+  }
+
+  const createdMs = new Date(params.dealCreatedAt).getTime();
+  const takeoverMs = params.humanTakeoverAt ? new Date(params.humanTakeoverAt).getTime() : NaN;
+  const hasHumanTakeoverAfterOrder =
+    params.humanTakeover && Number.isFinite(takeoverMs) && takeoverMs >= createdMs;
+
+  const afterOrder = [...(params.messages || [])]
+    .filter((m) => new Date(m.timestamp).getTime() > createdMs)
+    .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+
+  const humanStartMs = Number.isFinite(takeoverMs)
+    ? Math.max(createdMs, takeoverMs - 5000)
+    : createdMs;
+
+  const humanOutbound = params.humanTakeover
+    ? afterOrder.filter((m) => m.direction === "outbound" && new Date(m.timestamp).getTime() >= humanStartMs)
+    : [];
+
+  const humanContacted = hasHumanTakeoverAfterOrder || humanOutbound.length > 0;
+  if (!humanContacted) {
+    return { humanContacted: false, autoStage: null, stateLabel: "no_contact" };
+  }
+
+  if (humanOutbound.some((m) => HUMAN_IN_TRANSIT_RE.test(m.content || ""))) {
+    return { humanContacted: true, autoStage: "in_transit", stateLabel: "auto_in_transit" };
+  }
+
+  const reconfirmedMsg = humanOutbound.find((m) => HUMAN_RECONFIRMED_RE.test(m.content || ""));
+  if (reconfirmedMsg) {
+    return maybeAutoTransit(
+      { humanContacted: true, autoStage: "human_reconfirmed", stateLabel: "auto_reconfirmed" },
+      new Date(reconfirmedMsg.timestamp).getTime(),
+    );
+  }
+
+  const firstHumanMs =
+    humanOutbound.length > 0
+      ? new Date(humanOutbound[0].timestamp).getTime()
+      : takeoverMs;
+  const customerRepliesAfterHuman = Number.isFinite(firstHumanMs)
+    ? afterOrder.filter((m) => m.direction === "inbound" && new Date(m.timestamp).getTime() > firstHumanMs)
+    : [];
+
+  const customerConfirmMsg = !customerRepliesAfterHuman.some((m) => CUSTOMER_REJECT_RE.test(m.content || ""))
+    ? customerRepliesAfterHuman.find((m) => CUSTOMER_CONFIRM_RE.test(m.content || ""))
+    : undefined;
+
+  if (customerConfirmMsg) {
+    return maybeAutoTransit(
+      { humanContacted: true, autoStage: "human_reconfirmed", stateLabel: "auto_reconfirmed" },
+      new Date(customerConfirmMsg.timestamp).getTime(),
+    );
+  }
+
+  return { humanContacted: true, autoStage: null, stateLabel: "awaiting_customer" };
+}
 
 /**
  * Calcula las etiquetas resultantes al mover un pedido confirmado entre etapas

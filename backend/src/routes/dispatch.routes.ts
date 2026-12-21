@@ -3,6 +3,9 @@ import { authMiddleware, requireAdmin, AuthRequest } from "../middleware/auth";
 import {
   getDailyDispatchPreview,
   getDispatchConfig,
+  getDispatchWindowStatus,
+  markDispatchClosedToday,
+  reopenDispatchToday,
   saveDispatchConfig,
   sendDailyDispatchNow,
 } from "../services/dispatch.service";
@@ -15,6 +18,34 @@ function getOrgId(req: AuthRequest): string {
   if (!orgId) throw new Error("Usuario sin organizacion");
   return orgId;
 }
+
+router.get("/status", async (req: AuthRequest, res: Response) => {
+  try {
+    const config = await getDispatchConfig(getOrgId(req));
+    res.json({ config, status: getDispatchWindowStatus(config) });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post("/close-today", async (req: AuthRequest, res: Response) => {
+  try {
+    const promoteReconfirmed = req.body?.promoteReconfirmed !== false;
+    const result = await markDispatchClosedToday(getOrgId(req), { promoteReconfirmed });
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+router.post("/reopen-today", async (req: AuthRequest, res: Response) => {
+  try {
+    const result = await reopenDispatchToday(getOrgId(req));
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+});
 
 router.get("/preview", async (req: AuthRequest, res: Response) => {
   try {
@@ -52,7 +83,7 @@ router.get("/config", requireAdmin, async (req: AuthRequest, res: Response) => {
 router.put("/config", requireAdmin, async (req: AuthRequest, res: Response) => {
   try {
     const updated = await saveDispatchConfig(getOrgId(req), req.body || {});
-    res.json(updated);
+    res.json({ ...updated, status: getDispatchWindowStatus(updated) });
   } catch (err: any) {
     res.status(400).json({ error: err.message });
   }

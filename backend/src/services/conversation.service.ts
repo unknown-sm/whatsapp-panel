@@ -289,6 +289,42 @@ export async function updateStatus(conversationId: string, status: string, agent
     return updated;
   }
 
+  if (status === "curious") {
+    const { humanTakeoverAt: _drop, unattendedTagAppliedAt: _dropU, ...cleanVars } = clearConversationTelegramAlerts(existing?.contextVars);
+    const updated = await prisma.conversation.update({
+      where: { id: conversationId },
+      data: {
+        status: "active",
+        humanTakeover: false,
+        contextVars: cleanVars,
+      },
+      include: { assignedAgent: { select: { id: true, name: true, email: true } } },
+    });
+
+    if (existing?.contactId) {
+      const curiousTag = await prisma.tag.upsert({
+        where: { name: "Curioso" },
+        create: { name: "Curioso", color: "#06B6D4" },
+        update: {},
+      });
+      await prisma.contactTags.upsert({
+        where: { contactId_tagId: { contactId: existing.contactId, tagId: curiousTag.id } },
+        create: { contactId: existing.contactId, tagId: curiousTag.id },
+        update: {},
+      });
+      await prisma.contactTags
+        .deleteMany({
+          where: {
+            contactId: existing.contactId,
+            tag: { name: { in: ["Atender humano", "Cliente desatendido"] } },
+          },
+        })
+        .catch(() => {});
+    }
+
+    return updated;
+  }
+
   const releasingTakeover = status === "active" || status === "closed";
   let nextVars: Record<string, any> | undefined;
   if (releasingTakeover && existing?.contextVars && typeof existing.contextVars === "object") {

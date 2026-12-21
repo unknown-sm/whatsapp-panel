@@ -47,8 +47,27 @@ const ENCOMIENDA_RE =
 export interface DispatchConfig {
   enabled: boolean;
   sendTime: string;
+  cutoffTime: string;
+  autoTransitMinutes: number;
   includeDays: number[];
   lastSentDate: string | null;
+  closedDate: string | null;
+  closedAt: string | null;
+}
+
+export interface DispatchWindowStatus {
+  todayKey: string;
+  displayDate: string;
+  isWorkingDay: boolean;
+  cutoffTime: string;
+  cutoffMinutes: number;
+  autoTransitMinutes: number;
+  closedManuallyToday: boolean;
+  closedAt: string | null;
+  closedAtLabel: string | null;
+  isCutoffPassed: boolean;
+  isOpenForToday: boolean;
+  reason: "open" | "closed_manually" | "cutoff_passed" | "non_working_day";
 }
 
 export interface DispatchDealItem {
@@ -88,6 +107,64 @@ export interface DispatchSummary {
 
 export function isValidSendTime(value: string): boolean {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(value || "").trim());
+}
+
+export function parseTimeToMinutes(hhmm: string | null | undefined, fallbackMinutes = 13 * 60): number {
+  if (!hhmm || !isValidSendTime(hhmm)) return fallbackMinutes;
+  const [h, m] = hhmm.trim().split(":").map(Number);
+  return h * 60 + m;
+}
+
+export function formatParaguayHHMM(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat("es-PY", {
+    timeZone: "America/Asuncion",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(d);
+}
+
+export function getDispatchWindowStatus(
+  config: Pick<DispatchConfig, "cutoffTime" | "autoTransitMinutes" | "includeDays" | "closedDate" | "closedAt">,
+  now = new Date(),
+): DispatchWindowStatus {
+  const clock = getParaguayClockNow(now);
+  const cutoffTime = isValidSendTime(config.cutoffTime || "") ? config.cutoffTime.trim() : "13:00";
+  const cutoffMinutes = parseTimeToMinutes(cutoffTime, 13 * 60);
+  const autoTransitMinutes = Math.max(0, Math.min(180, Math.round(Number(config.autoTransitMinutes ?? 15))));
+  const includeDays = Array.isArray(config.includeDays) && config.includeDays.length > 0
+    ? config.includeDays
+    : [1, 2, 3, 4, 5, 6];
+
+  const extraHolidays = parseHolidayList();
+  const isHoliday = PY_FIXED_HOLIDAYS.has(clock.mmDd) || extraHolidays.has(clock.mmDd) || extraHolidays.has(clock.dateKey);
+  const isWorkingDay = !isHoliday && includeDays.includes(clock.weekdayIndex);
+  const closedManuallyToday = Boolean(config.closedDate && config.closedDate === clock.dateKey);
+  const nowMinutes = clock.hour * 60 + clock.minute;
+  const isCutoffPassed = nowMinutes >= cutoffMinutes;
+
+  let reason: DispatchWindowStatus["reason"] = "open";
+  if (!isWorkingDay) reason = "non_working_day";
+  else if (closedManuallyToday) reason = "closed_manually";
+  else if (isCutoffPassed) reason = "cutoff_passed";
+
+  return {
+    todayKey: clock.dateKey,
+    displayDate: clock.displayDate,
+    isWorkingDay,
+    cutoffTime,
+    cutoffMinutes,
+    autoTransitMinutes,
+    closedManuallyToday,
+    closedAt: closedManuallyToday ? config.closedAt || null : null,
+    closedAtLabel: closedManuallyToday ? formatParaguayHHMM(config.closedAt) : null,
+    isCutoffPassed,
+    isOpenForToday: reason === "open",
+    reason,
+  };
 }
 
 export function getParaguayClockNow(now = new Date()): {
@@ -387,19 +464,28 @@ export async function getDispatchConfig(orgId: string): Promise<DispatchConfig> 
   const defaults: DispatchConfig = {
     enabled: true,
     sendTime: "13:05",
+    cutoffTime: "13:00",
+    autoTransitMinutes: 15,
     includeDays: [1, 2, 3, 4, 5, 6],
     lastSentDate: null,
+    closedDate: null,
+    closedAt: null,
   };
   if (!row?.value) return defaults;
   try {
     const parsed = JSON.parse(row.value) as Partial<DispatchConfig>;
+    const rawAuto = Number(parsed.autoTransitMinutes);
     return {
       enabled: parsed.enabled !== false,
       sendTime: isValidSendTime(parsed.sendTime || "") ? parsed.sendTime! : "13:05",
+      cutoffTime: isValidSendTime(parsed.cutoffTime || "") ? parsed.cutoffTime! : "13:00",
+      autoTransitMinutes: Number.isFinite(rawAuto) ? Math.max(0, Math.min(180, Math.round(rawAuto))) : 15,
       includeDays: Array.isArray(parsed.includeDays) && parsed.includeDays.length > 0
         ? parsed.includeDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
         : [1, 2, 3, 4, 5, 6],
       lastSentDate: typeof parsed.lastSentDate === "string" ? parsed.lastSentDate : null,
+      closedDate: typeof parsed.closedDate === "string" ? parsed.closedDate : null,
+      closedAt: typeof parsed.closedAt === "string" ? parsed.closedAt : null,
     };
   } catch {
     return defaults;
@@ -408,20 +494,35 @@ export async function getDispatchConfig(orgId: string): Promise<DispatchConfig> 
 
 export async function saveDispatchConfig(
   orgId: string,
-  input: Partial<Pick<DispatchConfig, "enabled" | "sendTime" | "includeDays" | "lastSentDate">>,
+  input: Partial<Pick<DispatchConfig, "enabled" | "sendTime" | "cutoffTime" | "autoTransitMinutes" | "includeDays" | "lastSentDate" | "closedDate" | "closedAt">>,
 ): Promise<DispatchConfig> {
   const existing = await getDispatchConfig(orgId);
   if (input.sendTime !== undefined && !isValidSendTime(input.sendTime)) {
-    throw new Error("Horario inválido. Usá formato HH:MM (ej: 13:05).");
+    throw new Error("Horario de planilla inválido. Usá formato HH:MM (ej: 13:05).");
+  }
+  if (input.cutoffTime !== undefined && !isValidSendTime(input.cutoffTime)) {
+    throw new Error("Horario de cierre de despacho inválido. Usá formato HH:MM (ej: 13:00).");
+  }
+  let autoTransitMinutes = existing.autoTransitMinutes;
+  if (input.autoTransitMinutes !== undefined) {
+    const n = Number(input.autoTransitMinutes);
+    if (!Number.isFinite(n) || n < 0 || n > 180) {
+      throw new Error("Los minutos de espera para despacho deben estar entre 0 y 180.");
+    }
+    autoTransitMinutes = Math.round(n);
   }
 
   const next: DispatchConfig = {
     enabled: typeof input.enabled === "boolean" ? input.enabled : existing.enabled,
     sendTime: input.sendTime ? input.sendTime.trim() : existing.sendTime,
+    cutoffTime: input.cutoffTime ? input.cutoffTime.trim() : existing.cutoffTime,
+    autoTransitMinutes,
     includeDays: Array.isArray(input.includeDays)
       ? Array.from(new Set(input.includeDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))).sort()
       : existing.includeDays,
     lastSentDate: input.lastSentDate !== undefined ? input.lastSentDate : existing.lastSentDate,
+    closedDate: input.closedDate !== undefined ? input.closedDate : existing.closedDate,
+    closedAt: input.closedAt !== undefined ? input.closedAt : existing.closedAt,
   };
 
   await prisma.setting.upsert({
@@ -431,6 +532,53 @@ export async function saveDispatchConfig(
   });
 
   return next;
+}
+
+export async function markDispatchClosedToday(
+  orgId: string,
+  options?: { promoteReconfirmed?: boolean; now?: Date },
+): Promise<{ config: DispatchConfig; status: DispatchWindowStatus; promotedCount: number }> {
+  const now = options?.now || new Date();
+  const clock = getParaguayClockNow(now);
+  const config = await saveDispatchConfig(orgId, {
+    closedDate: clock.dateKey,
+    closedAt: now.toISOString(),
+  });
+
+  let promotedCount = 0;
+  if (options?.promoteReconfirmed !== false) {
+    const openDeals = await prisma.deal.findMany({
+      where: { ...(orgId ? { orgId } : {}), status: "OPEN" },
+      include: { contact: { select: { latitude: true, longitude: true } } },
+    });
+    for (const deal of openDeals) {
+      const tags = deal.tags || [];
+      const lower = tags.map((t) => t.toLowerCase());
+      const isReconfirmed = lower.includes("reconfirmado-humano");
+      const alreadyInTransit = lower.includes("en-camino");
+      const missingGps = lower.some((t) => /falta-gps|falta gps/i.test(t)) || deal.contact?.latitude == null;
+      if (isReconfirmed && !alreadyInTransit && !missingGps) {
+        await prisma.deal.update({
+          where: { id: deal.id },
+          data: { tags: [...tags, "en-camino"] },
+        });
+        promotedCount += 1;
+      }
+    }
+  }
+
+  return { config, status: getDispatchWindowStatus(config, now), promotedCount };
+}
+
+export async function reopenDispatchToday(
+  orgId: string,
+  now = new Date(),
+): Promise<{ config: DispatchConfig; status: DispatchWindowStatus }> {
+  const config = await saveDispatchConfig(orgId, {
+    closedDate: null,
+    closedAt: null,
+  });
+  return { config, status: getDispatchWindowStatus(config, now) };
 }
 
 async function loadOpenDealsForOrg(orgId: string): Promise<DispatchDealItem[]> {

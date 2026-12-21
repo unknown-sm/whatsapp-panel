@@ -513,6 +513,7 @@ test("detecta nombre y apellido temprano y actualiza contactos genericos o de un
   assert.equal(shouldUpgradeContactName(".", "Rosa Benítez"), true);
   assert.equal(shouldUpgradeContactName("🤍", "Paola Ríos"), true);
   assert.equal(shouldUpgradeContactName("Selva", "Selva Benítez"), true);
+  assert.equal(shouldUpgradeContactName("franky", "Francisco Franco Gauto"), true);
   assert.equal(shouldUpgradeContactName("Paola Ríos", "Otra Persona"), false);
 
   const earlyPrepared = prepareBotResponse("¡Gracias María!", "maría gonzález", knowledge, askedNameHistory);

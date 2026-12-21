@@ -402,8 +402,8 @@ export function extractCustomerNameFromMessage(
 /**
  * Decide si actualizar el nombre guardado del contacto en el CRM:
  * - Siempre si el nombre actual es genérico, vacío, solo números o emojis (ej. ".", "🤍").
- * - También si el nombre actual es una sola palabra (ej. "Selva") y el nuevo incluye
- *   nombre + apellido empezando igual (ej. "Selva Benítez").
+ * - También si el nombre actual es una sola palabra / apodo de WhatsApp (ej. "Selva", "franky")
+ *   y el nuevo es un nombre completo de 2+ palabras (ej. "Selva Benítez", "Francisco Franco Gauto").
  * - Nunca sobreescribe un nombre completo ya guardado (ej. "Paola Ríos").
  */
 export function shouldUpgradeContactName(
@@ -418,7 +418,7 @@ export function shouldUpgradeContactName(
 
   const curWords = normalize(cur).split(/\s+/).filter(Boolean);
   const nextWords = normalize(next).split(/\s+/).filter(Boolean);
-  if (curWords.length === 1 && nextWords.length >= 2 && nextWords[0] === curWords[0]) {
+  if (curWords.length === 1 && nextWords.length >= 2) {
     return true;
   }
 

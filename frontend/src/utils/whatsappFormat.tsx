@@ -101,10 +101,19 @@ export function buildDeliveryDispatchText(params: {
   if (mapsUrl) {
     lines.push(`📍 Ubicación: ${mapsUrl}`);
   }
-  const refText = [params.locationName, params.address].filter(Boolean).join(" · ");
-  if (refText) {
-    lines.push(`🏠 Referencia: ${refText}`);
-  } else if (!mapsUrl) {
+  const addressText = (params.address || "").trim();
+  const refText = (params.locationName || "").trim();
+  const hasDistinctRef =
+    Boolean(refText) &&
+    (!addressText || refText.toLowerCase() !== addressText.toLowerCase());
+
+  if (addressText) {
+    lines.push(`🏠 Dirección: ${addressText}`);
+  }
+  if (hasDistinctRef) {
+    lines.push(`🧭 Referencia: ${refText}`);
+  }
+  if (!mapsUrl && !addressText && !hasDistinctRef) {
     lines.push("📍 Ubicación: Pendiente de pin GPS");
   }
   if (params.notes?.trim()) {

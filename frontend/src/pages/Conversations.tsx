@@ -44,6 +44,7 @@ interface ConversationDeal {
   currency?: string;
   status: "OPEN" | "WON" | "LOST";
   stageId: string;
+  notes?: string | null;
   metaOrderEventSentAt?: string | null;
   metaOutcomeEvent?: string | null;
   stage: PipelineStage;
@@ -1733,6 +1734,7 @@ function ContactPanel({ conversation, contact, customValues, messages, isAdmin, 
                     longitude: contact.longitude,
                     address: contact.address,
                     locationName: contact.locationName,
+                    notes: activeDeal?.notes,
                   });
                   navigator.clipboard?.writeText(dispatchText).then(() => {
                     setCopiedDispatch(true);
@@ -2659,6 +2661,7 @@ function LocationContent({ msg, contact, deal }: { msg: any; contact?: Conversat
               longitude: msg.longitude ?? contact?.longitude,
               address: msg.locationAddress ?? contact?.address,
               locationName: msg.locationName ?? contact?.locationName,
+              notes: deal?.notes,
             });
             navigator.clipboard?.writeText(txt).then(() => {
               setCopied(true);

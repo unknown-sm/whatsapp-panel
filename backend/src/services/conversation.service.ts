@@ -366,11 +366,26 @@ export async function addNote(contactId: string, content: string, agentId?: stri
 }
 
 export async function addTag(contactId: string, tagId: string) {
-  return prisma.contactTags.create({ data: { contactId, tagId } });
+  const tag = await prisma.tag.findUnique({ where: { id: tagId }, select: { name: true } });
+  const normalized = (tag?.name || "").trim().toLowerCase();
+  if (normalized === "gps recibido") {
+    await prisma.contactTags.deleteMany({
+      where: { contactId, tag: { name: { equals: "Falta GPS", mode: "insensitive" } } },
+    });
+  } else if (normalized === "falta gps") {
+    await prisma.contactTags.deleteMany({
+      where: { contactId, tag: { name: { equals: "GPS recibido", mode: "insensitive" } } },
+    });
+  }
+  return prisma.contactTags.upsert({
+    where: { contactId_tagId: { contactId, tagId } },
+    create: { contactId, tagId },
+    update: {},
+  });
 }
 
 export async function removeTag(contactId: string, tagId: string) {
-  return prisma.contactTags.delete({ where: { contactId_tagId: { contactId, tagId } } });
+  return prisma.contactTags.deleteMany({ where: { contactId, tagId } });
 }
 
 export async function getOwnedConversation(id: string, orgId: string) {

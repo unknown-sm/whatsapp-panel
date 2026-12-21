@@ -35,6 +35,30 @@ export async function deleteTag(req: Request, res: Response) {
   } catch (err: any) { res.status(400).json({ error: err.message }); }
 }
 
+async function enforceExclusiveGpsTag(contactId: string, tagId: string) {
+  const tag = await prisma.tag.findUnique({ where: { id: tagId }, select: { name: true } });
+  const normalized = (tag?.name || "").trim().toLowerCase();
+  if (normalized === "gps recibido") {
+    await prisma.contactTags.deleteMany({
+      where: { contactId, tag: { name: { equals: "Falta GPS", mode: "insensitive" } } },
+    });
+    const openDeals = await prisma.deal.findMany({
+      where: { contactId, status: "OPEN" },
+      select: { id: true, tags: true },
+    });
+    for (const deal of openDeals) {
+      const cleaned = (deal.tags || []).filter((t) => !/falta-gps|falta gps/i.test(t));
+      if (cleaned.length !== (deal.tags || []).length) {
+        await prisma.deal.update({ where: { id: deal.id }, data: { tags: cleaned } });
+      }
+    }
+  } else if (normalized === "falta gps") {
+    await prisma.contactTags.deleteMany({
+      where: { contactId, tag: { name: { equals: "GPS recibido", mode: "insensitive" } } },
+    });
+  }
+}
+
 export async function assignTag(req: AuthRequest, res: Response) {
   try {
     const orgId = requireOrgId(req, res);
@@ -43,6 +67,7 @@ export async function assignTag(req: AuthRequest, res: Response) {
     if (!contactId || !tagId) return res.status(400).json({ error: "contactId y tagId requeridos" });
     const owned = await getOwnedContact(contactId, orgId);
     if (!owned) return res.status(404).json({ error: "Contacto no encontrado" });
+    await enforceExclusiveGpsTag(contactId, tagId);
     await prisma.contactTags.upsert({
       where: { contactId_tagId: { contactId, tagId } },
       create: { contactId, tagId },
@@ -56,7 +81,8 @@ export async function removeTag(req: AuthRequest, res: Response) {
   try {
     const orgId = requireOrgId(req, res);
     if (!orgId) return;
-    const { contactId, tagId } = req.body;
+    const contactId = String(req.body?.contactId || req.query?.contactId || "").trim();
+    const tagId = String(req.body?.tagId || req.query?.tagId || "").trim();
     if (!contactId || !tagId) return res.status(400).json({ error: "contactId y tagId requeridos" });
     const owned = await getOwnedContact(contactId, orgId);
     if (!owned) return res.status(404).json({ error: "Contacto no encontrado" });

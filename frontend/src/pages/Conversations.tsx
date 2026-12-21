@@ -424,7 +424,7 @@ export default function Conversations() {
     setTogglingTagId(tagId);
     try {
       if (hasTag) {
-        await api.delete("/api/tags/assign", { data: { contactId: contact.id, tagId } });
+        await api.delete(`/api/conversations/${contact.id}/tags/${tagId}`);
       } else {
         await api.post("/api/tags/assign", { contactId: contact.id, tagId });
       }

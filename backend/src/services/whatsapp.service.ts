@@ -23,7 +23,7 @@ import { prepareBotResponse, sanitizePromoOpenerText, isGenericOrEmojiContactNam
 import { normalizeParaguayPhone } from "./contact-import.service";
 import { MessageBatcher } from "./message-batcher.service";
 import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
-import { getDispatchConfig, getDispatchWindowStatus, getParaguayClockNow } from "./dispatch.service";
+import { getDispatchConfig, getDispatchWindowStatus, getParaguayClockNow, isEncomiendaText } from "./dispatch.service";
 import { detectInteriorTrustNeed, getEncomiendaProofConfig, selectEncomiendaProofPhotos } from "./encomienda-proof.service";
 import { cacheExternalProductImageLocally } from "./image-compat.service";
 import {
@@ -647,18 +647,48 @@ export async function processIncomingMessage(data: any, organizationId?: string)
         continue;
       }
 
-      // Si el cliente envia GPS cuando ya paso a atencion humana, avisar a la vendedora y limpiar tag Falta GPS
-      if (location && (conversation.humanTakeover || conversation.status === "waiting_agent")) {
+      // Siempre que llegue un pin GPS: limpiar Falta GPS. Solo marcar GPS recibido si NO es encomienda (para no mezclar con delivery).
+      if (location) {
         removeContactTagByName(contact.id, "Falta GPS").catch(() => {});
-        ensureContactTag(contact.id, "GPS recibido", "#10B981").catch(() => {});
-        notifyTelegramEscalation(conversation.orgId || contact.orgId || orgId, {
-          contactName: contact.name,
-          contactPhone: contact.phone,
-          lastUserMessage: `📍 Ubicación GPS recibida (${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)})`,
-          botReply: "El cliente envió su pin GPS mientras esperaba atención humana.",
-          conversationId: conversation.id,
-          appUrl: resolveAppUrl(),
-        }).catch(() => {});
+        const [contactTagRows, openDealsForGps] = await Promise.all([
+          prisma.contactTags.findMany({ where: { contactId: contact.id }, include: { tag: true } }).catch(() => []),
+          prisma.deal
+            .findMany({
+              where: { contactId: contact.id, status: "OPEN" },
+              select: { id: true, name: true, notes: true, tags: true },
+            })
+            .catch(() => []),
+        ]);
+        const isContactEncomienda =
+          contactTagRows.some((ct) => /encomienda/i.test(ct.tag.name)) ||
+          openDealsForGps.some(
+            (d) =>
+              (d.tags || []).some((t) => /encomienda/i.test(t)) ||
+              isEncomiendaText(`${d.name || ""} ${d.notes || ""}`),
+          );
+        if (!isContactEncomienda) {
+          ensureContactTag(contact.id, "GPS recibido", "#10B981").catch(() => {});
+        }
+        Promise.all(
+          openDealsForGps
+            .filter((d) => (d.tags || []).some((t) => /falta-gps|falta gps/i.test(t)))
+            .map((d) =>
+              prisma.deal.update({
+                where: { id: d.id },
+                data: { tags: (d.tags || []).filter((t) => !/falta-gps|falta gps/i.test(t)) },
+              }),
+            ),
+        ).catch(() => {});
+        if (conversation.humanTakeover || conversation.status === "waiting_agent") {
+          notifyTelegramEscalation(conversation.orgId || contact.orgId || orgId, {
+            contactName: contact.name,
+            contactPhone: contact.phone,
+            lastUserMessage: `📍 Ubicación GPS recibida (${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)})`,
+            botReply: "El cliente envió su pin GPS mientras esperaba atención humana.",
+            conversationId: conversation.id,
+            appUrl: resolveAppUrl(),
+          }).catch(() => {});
+        }
       }
 
       // Auto-reactivación inteligente de la IA tras inactividad humana o entrada por nueva promo/anuncio
@@ -1575,14 +1605,23 @@ async function processBotFlow(conversation: any, userMessage: string) {
           if (prepared.confirmedOrder) {
             const orderZone = matchDeliveryZone(prepared.confirmedOrder.city || "", deliveryZones);
             const isGroupedZone = orderZone.zone === "grouped";
+            const isEncomiendaOrder = isEncomiendaText(`${prepared.confirmedOrder.city || ""} ${prepared.confirmedOrder.summary || ""}`);
             removeContactTagByName(contact.id, "Falta GPS").catch(() => {});
             ensureContactTag(contact.id, "Pedido confirmado", "#10B981").catch(() => {});
+            if (isEncomiendaOrder) {
+              ensureContactTag(contact.id, "Encomienda", "#6366F1").catch(() => {});
+              removeContactTagByName(contact.id, "GPS recibido").catch(() => {});
+            }
             prisma.conversation
               .update({ where: { id: conversation.id }, data: { nextFollowUpDueAt: null } })
               .catch(() => {});
-            if (isGroupedZone) {
+            if (isGroupedZone && !isEncomiendaOrder) {
               ensureContactTag(contact.id, "Zona alejada", "#F59E0B").catch(() => {});
             }
+            const confirmedExtraTags = [
+              ...(isEncomiendaOrder ? ["encomienda"] : []),
+              ...(isGroupedZone && !isEncomiendaOrder ? ["zona-alejada"] : []),
+            ];
             let createdDealId: string | undefined;
             try {
               const { deal } = await createOrUpdateOrderDealForContact({
@@ -1593,7 +1632,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
                 summary: prepared.confirmedOrder.summary,
                 value: prepared.confirmedOrder.value,
                 city: prepared.confirmedOrder.city,
-                ...(isGroupedZone ? { extraTags: ["zona-alejada"] } : {}),
+                ...(confirmedExtraTags.length > 0 ? { extraTags: confirmedExtraTags } : {}),
               });
               createdDealId = deal.id;
               if (!deal.metaOrderEventSentAt) {
@@ -1624,10 +1663,21 @@ async function processBotFlow(conversation: any, userMessage: string) {
           if (prepared.pendingOrder && !prepared.confirmedOrder) {
             const pendingZone = matchDeliveryZone(prepared.pendingOrder.city || "", deliveryZones);
             const isGroupedPending = pendingZone.zone === "grouped";
-            ensureContactTag(contact.id, "Falta GPS", "#F59E0B").catch(() => {});
-            if (isGroupedPending) {
+            const isEncomiendaPending = isEncomiendaText(`${prepared.pendingOrder.city || ""} ${prepared.pendingOrder.summary || ""}`);
+            if (isEncomiendaPending) {
+              ensureContactTag(contact.id, "Encomienda", "#6366F1").catch(() => {});
+              removeContactTagByName(contact.id, "Falta GPS").catch(() => {});
+            } else {
+              ensureContactTag(contact.id, "Falta GPS", "#F59E0B").catch(() => {});
+            }
+            if (isGroupedPending && !isEncomiendaPending) {
               ensureContactTag(contact.id, "Zona alejada", "#F59E0B").catch(() => {});
             }
+            const pendingExtraTags = isEncomiendaPending
+              ? ["encomienda"]
+              : isGroupedPending
+                ? ["falta-gps", "zona-alejada"]
+                : ["falta-gps"];
             try {
               const { deal } = await createOrUpdateOrderDealForContact({
                 contactId: contact.id,
@@ -1637,7 +1687,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
                 summary: prepared.pendingOrder.summary,
                 value: prepared.pendingOrder.value,
                 city: prepared.pendingOrder.city,
-                extraTags: isGroupedPending ? ["falta-gps", "zona-alejada"] : ["falta-gps"],
+                extraTags: pendingExtraTags,
                 notePrefix: `Pedido confirmado (${prepared.pendingOrder.reason})`,
               });
               getIo().emit("deal:updated", { contactId: contact.id, dealId: deal.id });

@@ -184,7 +184,22 @@ export function deriveConfirmedOrderStage(deal: Deal): ConfirmedOrderStage {
   return "bot_confirmed";
 }
 
+const ENCOMIENDA_RE =
+  /\b(encomienda|interior|agencia|concepci[oó]n|encarnaci[oó]n|ciudad\s+del\s+este|cde|pedro\s+juan|coronel\s+oviedo|caaguaz[uú]|villarrica|pilar|salto\s+del\s+guair[aá]|caacup[eé]|paraguar[ií]|san\s+pedro|horqueta|san\s+ignacio|santa\s+rita|hernandarias|minga\s+guaz[uú])\b/i;
+
+function isEncomiendaDeal(deal: Deal): boolean {
+  if ((deal.tags || []).some((t) => /encomienda/i.test(t))) return true;
+  const text = [
+    deal.name,
+    deal.notes,
+    deal.contact?.address,
+    deal.contact?.locationName,
+  ].filter(Boolean).join(" ");
+  return ENCOMIENDA_RE.test(text);
+}
+
 function hasMissingGps(deal: Deal): boolean {
+  if (isEncomiendaDeal(deal)) return false;
   const missingTag = (deal.tags || []).some((t) => /falta-gps|falta gps/i.test(t));
   const hasCoords = deal.contact?.latitude !== null && deal.contact?.latitude !== undefined;
   return missingTag || (deal.status === "OPEN" && !hasCoords);
@@ -808,6 +823,14 @@ function OrderCard({
           >
             {age.label}
           </span>
+          {isEncomiendaDeal(deal) && (
+            <span
+              className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300"
+              title="Envío al interior por encomienda (no se mezcla con delivery local)"
+            >
+              Encomienda
+            </span>
+          )}
           {columnId === "bot_confirmed" && deal.orderTracking?.stateLabel === "awaiting_customer" && (
             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-300">
               Esperando cliente

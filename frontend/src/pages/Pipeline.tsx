@@ -38,7 +38,7 @@ export default function Pipeline() {
   const isAdmin = user?.role === "ADMIN";
   const {
     pipelines, deals, isLoading, stats,
-    fetchPipelines, fetchDeals, moveDeal, updateDealOrderStage, createDeal, updateDeal, deleteDeal, fetchStats,
+    fetchPipelines, fetchDeals, moveDeal, updateDealOrderStage, rescheduleDeal, createDeal, updateDeal, deleteDeal, fetchStats,
   } = usePipelineStore();
 
   const [activeView, setActiveView] = useState<"confirmed" | "pipeline">("confirmed");
@@ -46,7 +46,12 @@ export default function Pipeline() {
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const [quickFilter, setQuickFilter] = useState<"all" | "new" | "missing_gps" | "won" | "lost">("all");
+  const [quickFilter, setQuickFilter] = useState<
+    "all" | "new" | "delivery" | "encomienda" | "rescheduled" | "missing_gps" | "won" | "lost"
+  >("all");
+  const [pipelineSortBy, setPipelineSortBy] = useState<
+    "newest" | "oldest" | "amount_desc" | "amount_asc"
+  >("newest");
   const [showModal, setShowModal] = useState(false);
   const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
   const [dealForm, setDealForm] = useState({
@@ -100,7 +105,7 @@ export default function Pipeline() {
 
   async function handleCloseDispatchToday() {
     if (dispatchActionLoading) return;
-    if (!confirm("¿Confirmar que el delivery ya salió hoy?\n\n• Los pedidos reconfirmados con GPS pasarán a En camino.\n• El bot dejará de ofrecer entrega para hoy y agendará los nuevos pedidos para mañana.")) {
+    if (!confirm("¿Confirmar que el delivery ya salió hoy?\n\n• Todos los pedidos de delivery listos para HOY con GPS pasarán a En Camino / Despachado (inicia el contador de 24h para auto-ganado).\n• El bot dejará de ofrecer entrega para hoy y agendará los nuevos pedidos para mañana.")) {
       return;
     }
     setDispatchActionLoading(true);
@@ -164,11 +169,24 @@ export default function Pipeline() {
 
   const filteredDeals = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return deals.filter((deal) => {
+    const encomiendaRe = /\b(encomienda|interior|agencia|concepci[oó]n|encarnaci[oó]n|ciudad\s+del\s+este|cde|pedro\s+juan|coronel\s+oviedo|caaguaz[uú]|villarrica|pilar|salto\s+del\s+guair[aá]|caacup[eé]|paraguar[ií]|san\s+pedro|horqueta|san\s+ignacio|santa\s+rita|hernandarias|minga\s+guaz[uú])\b/i;
+    const filtered = deals.filter((deal) => {
+      const lowerTags = (deal.tags || []).map((t) => t.toLowerCase());
+      const hayText = [deal.name, deal.notes, deal.contact?.address, deal.contact?.locationName, ...lowerTags]
+        .filter(Boolean)
+        .join(" ");
+      const isEncomienda = lowerTags.some((t) => /encomienda/i.test(t)) || encomiendaRe.test(hayText);
+      const isRescheduled =
+        lowerTags.includes("reprogramado") || lowerTags.includes("otro-dia-sin-fecha");
+
       if (quickFilter === "won" && deal.status !== "WON") return false;
       if (quickFilter === "lost" && deal.status !== "LOST") return false;
+      if (quickFilter === "delivery" && isEncomienda) return false;
+      if (quickFilter === "encomienda" && !isEncomienda) return false;
+      if (quickFilter === "rescheduled" && !isRescheduled) return false;
       if (quickFilter === "missing_gps") {
-        const hasMissingTag = (deal.tags || []).some((t) => /falta-gps|falta gps/i.test(t));
+        if (isEncomienda) return false;
+        const hasMissingTag = lowerTags.some((t) => /falta-gps|falta gps/i.test(t));
         const hasGps = deal.contact?.latitude !== null && deal.contact?.latitude !== undefined;
         if (!hasMissingTag && !(deal.status === "OPEN" && !hasGps)) return false;
       }
@@ -192,7 +210,19 @@ export default function Pipeline() {
       }
       return true;
     });
-  }, [deals, quickFilter, searchQuery, stages]);
+    return filtered.sort((a, b) => {
+      if (pipelineSortBy === "oldest") {
+        return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      }
+      if (pipelineSortBy === "amount_desc") {
+        return Number(b.value || 0) - Number(a.value || 0);
+      }
+      if (pipelineSortBy === "amount_asc") {
+        return Number(a.value || 0) - Number(b.value || 0);
+      }
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+  }, [deals, quickFilter, searchQuery, stages, pipelineSortBy]);
 
   const dealsByStage = useMemo(() => {
     const map: Record<string, Deal[]> = {};
@@ -432,7 +462,7 @@ export default function Pipeline() {
                     : "bg-amber-500/20 text-amber-600 dark:text-amber-300"
                 }`}
               >
-                {pendingHuman} sin reconfirmar
+                {pendingHuman} por coordinar
               </span>
             ) : null;
           })()}
@@ -468,6 +498,10 @@ export default function Pipeline() {
               await updateDealOrderStage(dealId, stage);
               if (selectedPipelineId) fetchStats(selectedPipelineId);
             }}
+            onRescheduleDeal={async (dealId, date) => {
+              await rescheduleDeal(dealId, date);
+              if (selectedPipelineId) fetchStats(selectedPipelineId);
+            }}
             onOpenChat={(chatId) => navigate(`/conversations?chat=${encodeURIComponent(chatId)}`)}
             onEditDeal={openEditModal}
           />
@@ -496,27 +530,43 @@ export default function Pipeline() {
               </button>
             )}
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {([
-              ["all", "Todos"],
-              ["new", "Pedidos nuevos"],
-              ["missing_gps", "Falta GPS"],
-              ["won", "Ganados"],
-              ["lost", "Perdidos"],
-            ] as const).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setQuickFilter(key)}
-                className={`h-8 px-3 rounded-full text-xs font-medium border transition-colors ${
-                  quickFilter === key
-                    ? "bg-violet-600 text-white border-violet-600"
-                    : "border-border text-ink-2 hover:bg-[var(--bg-hover)]"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              {([
+                ["all", "Todos"],
+                ["new", "Pedidos nuevos"],
+                ["delivery", "Delivery"],
+                ["encomienda", "Encomienda"],
+                ["rescheduled", "Reprogramados"],
+                ["missing_gps", "Falta GPS"],
+                ["won", "Ganados"],
+                ["lost", "Perdidos"],
+              ] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setQuickFilter(key)}
+                  className={`h-8 px-3 rounded-full text-xs font-medium border transition-colors ${
+                    quickFilter === key
+                      ? "bg-violet-600 text-white border-violet-600"
+                      : "border-border text-ink-2 hover:bg-[var(--bg-hover)]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <select
+              value={pipelineSortBy}
+              onChange={(e) => setPipelineSortBy(e.target.value as any)}
+              className="h-8 text-xs px-2.5 rounded-lg border border-border bg-background text-ink"
+              aria-label="Ordenar pedidos"
+            >
+              <option value="newest">Más recientes primero</option>
+              <option value="oldest">Más antiguos primero</option>
+              <option value="amount_desc">Mayor monto</option>
+              <option value="amount_asc">Menor monto</option>
+            </select>
           </div>
         </div>
       )}

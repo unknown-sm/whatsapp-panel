@@ -189,6 +189,16 @@ export async function updateDealOrderStage(req: Request, res: Response) {
   }
 }
 
+export async function rescheduleDeal(req: Request, res: Response) {
+  try {
+    const { date } = req.body || {};
+    const deal = await pipelineService.rescheduleDeal(req.params.id, String(date || ""), getOrgId(req));
+    res.json(deal);
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
 export async function moveDeal(req: Request, res: Response) {
   try {
     const { dealId, stageId } = req.body;

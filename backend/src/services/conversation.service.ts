@@ -1,6 +1,7 @@
 import prisma from "../lib/prisma";
 import { z } from "zod";
 import { clearConversationTelegramAlerts } from "./telegram.service";
+import { BLACKLIST_TAG_PRISMA_OR, isBlacklistTagName } from "./blacklist.service";
 
 type WindowRecord = {
   windowExpiresAt: Date;
@@ -28,7 +29,17 @@ export function withWindowFields<T extends { contact?: { conversationWindow?: Wi
   };
 }
 
-export async function getConversations(filters: { status?: string; botId?: string; agentId?: string; search?: string; tagId?: string; page?: number; pageSize?: number; orgId: string }) {
+export async function getConversations(filters: {
+  status?: string;
+  botId?: string;
+  agentId?: string;
+  search?: string;
+  tagId?: string;
+  onlyBlacklist?: boolean;
+  page?: number;
+  pageSize?: number;
+  orgId: string;
+}) {
   const where: any = { orgId: filters.orgId };
   if (filters.status === "human_attended") {
     where.status = "active";
@@ -42,6 +53,15 @@ export async function getConversations(filters: { status?: string; botId?: strin
   if (filters.botId) where.botId = filters.botId;
   if (filters.agentId) where.assignedAgentId = filters.agentId;
 
+  const blacklistSomeFilter = { tags: { some: { tag: { OR: BLACKLIST_TAG_PRISMA_OR } } } };
+  let isFilteringBlacklistTag = false;
+  if (filters.tagId && !filters.onlyBlacklist) {
+    const selectedTag = await prisma.tag
+      .findUnique({ where: { id: filters.tagId }, select: { name: true } })
+      .catch(() => null);
+    isFilteringBlacklistTag = isBlacklistTagName(selectedTag?.name);
+  }
+
   const contactFilter: any = {};
   if (filters.search) {
     contactFilter.OR = [
@@ -49,8 +69,15 @@ export async function getConversations(filters: { status?: string; botId?: strin
       { name: { contains: filters.search, mode: "insensitive" } },
     ];
   }
-  if (filters.tagId) {
+  if (filters.onlyBlacklist) {
+    contactFilter.tags = blacklistSomeFilter.tags;
+  } else if (filters.tagId) {
     contactFilter.tags = { some: { tagId: filters.tagId } };
+    if (!isFilteringBlacklistTag) {
+      contactFilter.NOT = blacklistSomeFilter;
+    }
+  } else {
+    contactFilter.NOT = blacklistSomeFilter;
   }
   if (Object.keys(contactFilter).length > 0) {
     where.contact = contactFilter;
@@ -60,7 +87,7 @@ export async function getConversations(filters: { status?: string; botId?: strin
   const pageSize = Math.min(100, Math.max(1, filters.pageSize || 20));
   const skip = (page - 1) * pageSize;
 
-  const [conversations, total, waitingCount] = await Promise.all([
+  const [conversations, total, waitingCount, blacklistCount] = await Promise.all([
     prisma.conversation.findMany({
       where,
       include: {
@@ -74,12 +101,18 @@ export async function getConversations(filters: { status?: string; botId?: strin
       take: pageSize,
     }),
     prisma.conversation.count({ where }),
-    prisma.conversation.count({ where: { orgId: filters.orgId, status: "waiting_agent" } }),
+    prisma.conversation.count({
+      where: { orgId: filters.orgId, status: "waiting_agent", contact: { NOT: blacklistSomeFilter } },
+    }),
+    prisma.conversation.count({
+      where: { orgId: filters.orgId, contact: blacklistSomeFilter },
+    }),
   ]);
 
   return {
     conversations: conversations.map(withWindowFields),
     waitingCount,
+    blacklistCount,
     pagination: {
       page,
       pageSize,
@@ -170,10 +203,13 @@ export async function sendMessage(conversationId: string, content: string, direc
     },
   });
 
-  // Si una vendedora respondió desde el CRM, limpiar etiqueta de desatendido y reprogramar follow-ups
+  // Si una vendedora respondió desde el CRM, limpiar etiqueta de desatendido, detectar "en camino" y reprogramar follow-ups
   if (direction === "outbound") {
     prisma.contactTags
       .deleteMany({ where: { contactId: conv.contactId, tag: { name: "Cliente desatendido" } } })
+      .catch(() => {});
+    import("./pipeline.service")
+      .then((m) => m.markOpenDealInTransitFromHumanMessage(conv.contactId, content))
       .catch(() => {});
     import("./followup.service").then((m) => m.refreshFollowUpSchedule(conversationId)).catch(() => {});
   }

@@ -2,8 +2,13 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   applyConfirmedOrderStageTransition,
+  computeNextDeliveryDate,
   detectHumanOrderFollowUpState,
+  extractInTransitTimestamp,
+  parseRescheduleSignal,
+  withDispatchTimestamp,
 } from "../src/services/pipeline.service";
+import { isBlacklistTagName } from "../src/services/blacklist.service";
 
 describe("applyConfirmedOrderStageTransition (Pedidos Confirmados)", () => {
   it("marca reconfirmado-humano preservando etiquetas previas como falta-gps", () => {
@@ -197,5 +202,79 @@ describe("Despacho diario: hora de cierre manual y aviso de delivery salido", ()
     assert.match(prompt, /corte de pedidos a las 14:30 hs/);
     assert.match(prompt, /mañana por la tarde/);
     assert.match(prompt, /El despacho de hoy YA CERRÓ/);
+  });
+});
+
+describe("Reprogramación con fecha, timestamps de despacho y lista negra", () => {
+  it("parseRescheduleSignal distingue fechas concretas de 'otro día' sin fecha", () => {
+    const monday = new Date("2026-12-21T15:00:00Z"); // Lunes 12:00 PY
+    const thu = parseRescheduleSignal("mejor mandame para el jueves por favor", { fromCustomer: true, now: monday });
+    assert.ok(thu && thu.kind === "dated");
+    assert.equal(thu.dateKey, "2026-12-24");
+
+    const dayAfter = parseRescheduleSignal("pasado mañana recién voy a estar", { fromCustomer: true, now: monday });
+    assert.ok(dayAfter && dayAfter.kind === "dated");
+    assert.equal(dayAfter.dateKey, "2026-12-23");
+
+    const explicit = parseRescheduleSignal("para el 26/12", { fromCustomer: true, now: monday });
+    assert.ok(explicit && explicit.kind === "dated");
+    assert.equal(explicit.dateKey, "2026-12-26");
+
+    const vague = parseRescheduleSignal("mejor otro día te aviso", { fromCustomer: true, now: monday });
+    assert.deepEqual(vague, { kind: "undated" });
+
+    // No disparar falso positivo desde mensaje del bot
+    assert.equal(parseRescheduleSignal("te llega mañana por la tarde", { fromCustomer: false, now: monday }), null);
+  });
+
+  it("withDispatchTimestamp y extractInTransitTimestamp guardan y leen la hora exacta de despacho", () => {
+    const ts = new Date("2026-12-22T17:20:00.000Z");
+    const tags = withDispatchTimestamp(["pedido-bot", "en-camino", "despachado-at:2026-12-20T10:00:00.000Z"], ts);
+    assert.equal(tags.filter((t) => t.startsWith("despachado-at:")).length, 1);
+    assert.equal(extractInTransitTimestamp(tags)?.toISOString(), "2026-12-22T17:20:00.000Z");
+  });
+
+  it("detectHumanOrderFollowUpState frena auto-promoción para reprogramados y fechas futuras", () => {
+    const monday = new Date("2026-12-21T15:00:00Z");
+    const res = detectHumanOrderFollowUpState({
+      dealCreatedAt: monday,
+      tags: ["pedido-bot", "reprogramado"],
+      expectedCloseDate: new Date("2026-12-24T15:00:00Z"),
+      hasGps: true,
+      humanTakeover: false,
+      messages: [],
+      dispatchStatus: { isOpenForToday: true, autoTransitMinutes: 15 },
+      now: monday,
+    });
+    assert.equal(res.autoStage, null);
+    assert.equal(res.stateLabel, "manual");
+
+    const futureDateRes = detectHumanOrderFollowUpState({
+      dealCreatedAt: monday,
+      dealUpdatedAt: monday,
+      tags: ["pedido-bot", "reconfirmado-humano"],
+      expectedCloseDate: new Date("2026-12-22T15:00:00Z"),
+      hasGps: true,
+      humanTakeover: true,
+      messages: [],
+      dispatchStatus: { isOpenForToday: true, autoTransitMinutes: 15 },
+      now: new Date("2026-12-21T16:00:00Z"),
+    });
+    assert.equal(futureDateRes.autoStage, null);
+    assert.equal(futureDateRes.scheduledForTomorrow, true);
+  });
+
+  it("computeNextDeliveryDate salta domingos cuando despacho cerró el sábado", () => {
+    const saturdayAfternoon = new Date("2026-12-19T18:00:00Z");
+    const next = computeNextDeliveryDate(false, saturdayAfternoon);
+    assert.equal(next.toISOString(), "2026-12-21T15:00:00.000Z"); // Lunes
+  });
+
+  it("isBlacklistTagName reconoce blacklist y lista negra sin distinguir mayúsculas ni tildes", () => {
+    assert.equal(isBlacklistTagName("blacklist"), true);
+    assert.equal(isBlacklistTagName("Blacklist"), true);
+    assert.equal(isBlacklistTagName("Lista negra"), true);
+    assert.equal(isBlacklistTagName("LISTA NEGRA"), true);
+    assert.equal(isBlacklistTagName("Pedido confirmado"), false);
   });
 });

@@ -62,7 +62,7 @@ const upload = multer({
 
 export async function listConversations(req: Request, res: Response) {
   try {
-    const { status, botId, agentId, search, tagId, page, pageSize } = req.query;
+    const { status, botId, agentId, search, tagId, blacklist, page, pageSize } = req.query;
     const orgId = requireOrgId(req, res);
     if (!orgId) return;
     const result = await convService.getConversations({
@@ -71,6 +71,7 @@ export async function listConversations(req: Request, res: Response) {
       agentId: agentId as string,
       search: search as string,
       tagId: tagId as string,
+      onlyBlacklist: blacklist === "true",
       page: page ? parseInt(page as string) : undefined,
       pageSize: pageSize ? parseInt(pageSize as string) : undefined,
       orgId,

@@ -41,8 +41,10 @@ export type ConfirmedOrderStage =
   | "delivered"
   | "cancelled";
 
-type WindowRange = "today" | "3d" | "7d" | "all_pending";
+type WindowRange = "today" | "yesterday" | "3d" | "7d" | "30d" | "all_pending";
 type UrgencyFilter = "all" | "needs_human" | "today_only" | "overdue" | "missing_gps";
+type TypeFilter = "all" | "delivery" | "grouped" | "encomienda" | "rescheduled" | "missing_gps";
+type SortOption = "newest" | "oldest" | "priority" | "amount_desc" | "amount_asc";
 
 export interface DispatchWindowStatusInfo {
   todayKey: string;
@@ -67,6 +69,7 @@ interface ConfirmedOrdersBoardProps {
   onCloseDispatchToday?: () => Promise<void>;
   onReopenDispatchToday?: () => Promise<void>;
   onChangeOrderStage: (dealId: string, stage: ConfirmedOrderStage) => Promise<void>;
+  onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
   onEditDeal: (deal: Deal) => void;
 }
@@ -198,6 +201,47 @@ function isEncomiendaDeal(deal: Deal): boolean {
   return ENCOMIENDA_RE.test(text);
 }
 
+function isGroupedZoneDeal(deal: Deal): boolean {
+  return (deal.tags || []).some((t) => /zona-alejada/i.test(t));
+}
+
+function isRescheduledDeal(deal: Deal): boolean {
+  const lower = (deal.tags || []).map((t) => t.toLowerCase());
+  return lower.includes("reprogramado") || lower.includes("otro-dia-sin-fecha");
+}
+
+function isUndatedDeferDeal(deal: Deal): boolean {
+  return (deal.tags || []).some((t) => t.toLowerCase() === "otro-dia-sin-fecha");
+}
+
+function getTomorrowParaguayKey(): string {
+  const todayKey = getParaguayDayKey(new Date());
+  const [y, m, d] = todayKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + 1));
+  if (dt.getUTCDay() === 0) dt.setUTCDate(dt.getUTCDate() + 1);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+function formatScheduledDateLabel(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("es-PY", {
+    timeZone: PY_TZ,
+    weekday: "short",
+    day: "2-digit",
+    month: "2-digit",
+  }).format(d);
+}
+
+function extractProductGroupLabel(dealName: string): string {
+  const clean = String(dealName || "")
+    .replace(/^\s*\d+\s*x\s*/i, "")
+    .split(/[—\-|+]/)[0]
+    .trim();
+  return clean || String(dealName || "").trim();
+}
+
 function hasMissingGps(deal: Deal): boolean {
   if (isEncomiendaDeal(deal)) return false;
   const missingTag = (deal.tags || []).some((t) => /falta-gps|falta gps/i.test(t));
@@ -215,24 +259,24 @@ const COLUMNS: Array<{
 }> = [
   {
     id: "bot_confirmed",
-    title: "Confirmado por Bot",
-    subtitle: "Falta reconfirmación humana",
+    title: "Por coordinar",
+    subtitle: "Falta GPS, otro día o encomienda",
     accentColor: "#F59E0B",
     badgeBg: "bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/30",
     icon: Bot,
   },
   {
     id: "human_reconfirmed",
-    title: "Reconfirmado por Humano",
-    subtitle: "Listo para preparar / reparto",
+    title: "Listo para Despacho",
+    subtitle: "Con GPS · listo para reparto",
     accentColor: "#3B82F6",
     badgeBg: "bg-blue-500/15 text-blue-600 dark:text-blue-300 border-blue-500/30",
     icon: UserCheck,
   },
   {
     id: "in_transit",
-    title: "En camino / Despachado",
-    subtitle: "Seguimiento hasta entrega",
+    title: "En Camino / Despachado",
+    subtitle: "En reparto · auto-ganado 24h",
     accentColor: "#8B5CF6",
     badgeBg: "bg-violet-500/15 text-violet-600 dark:text-violet-300 border-violet-500/30",
     icon: Truck,
@@ -255,11 +299,16 @@ export default function ConfirmedOrdersBoard({
   onCloseDispatchToday,
   onReopenDispatchToday,
   onChangeOrderStage,
+  onRescheduleDeal,
   onOpenChat,
   onEditDeal,
 }: ConfirmedOrdersBoardProps) {
   const [windowRange, setWindowRange] = useState<WindowRange>("3d");
   const [urgencyFilter, setUrgencyFilter] = useState<UrgencyFilter>("all");
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
+  const [sortBy, setSortBy] = useState<SortOption>("newest");
+  const [productFilter, setProductFilter] = useState<string>("all");
+  const [showCancelled, setShowCancelled] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
   const [busyDealId, setBusyDealId] = useState<string | null>(null);
@@ -273,18 +322,30 @@ export default function ConfirmedOrdersBoard({
   // para que si se cancela uno, los demás conserven su número original.
   const dailyOrderNumbers = useMemo(() => computeDailyOrderNumbers(deals), [deals]);
 
-  // Pedidos activos o entregados (excluye LOST/cancelados) dentro de la ventana de tiempo elegida
+  // Pedidos dentro de la ventana de tiempo elegida (incluye cancelados solo si el usuario activa "Ver cancelados")
   const windowDeals = useMemo(() => {
     return deals.filter((deal) => {
-      if (deal.status === "LOST") return false;
+      if (deal.status === "LOST" && !showCancelled) return false;
       const diff = getParaguayDaysDiff(deal.createdAt);
       if (windowRange === "today") return diff === 0;
-      if (windowRange === "3d") return diff <= 2; // Hoy, ayer y anteayer (ej. Lunes incluye Sábado y Domingo)
+      if (windowRange === "yesterday") return diff === 1;
+      if (windowRange === "3d") return diff <= 2; // Hoy, ayer y anteayer
       if (windowRange === "7d") return diff <= 6;
-      // all_pending: todos los pedidos abiertos sin entregar sin importar antigüedad + entregados de últimos 3 días
+      if (windowRange === "30d") return diff <= 29;
+      // all_pending: todos los pedidos abiertos sin entregar + entregados de últimos 3 días
       return deal.status === "OPEN" || diff <= 2;
     });
-  }, [deals, windowRange]);
+  }, [deals, windowRange, showCancelled]);
+
+  const productOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const deal of windowDeals) {
+      const label = extractProductGroupLabel(deal.name);
+      if (!label) continue;
+      counts.set(label, (counts.get(label) || 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "es"));
+  }, [windowDeals]);
 
   // Contadores de urgencia calculados sobre la ventana seleccionada
   const kpis = useMemo(() => {
@@ -336,6 +397,16 @@ export default function ConfirmedOrdersBoard({
       if (urgencyFilter === "overdue" && !(deal.status === "OPEN" && diff >= 1)) return false;
       if (urgencyFilter === "missing_gps" && !(deal.status === "OPEN" && hasMissingGps(deal))) return false;
 
+      if (typeFilter === "delivery" && (isEncomiendaDeal(deal) || isGroupedZoneDeal(deal))) return false;
+      if (typeFilter === "grouped" && !isGroupedZoneDeal(deal)) return false;
+      if (typeFilter === "encomienda" && !isEncomiendaDeal(deal)) return false;
+      if (typeFilter === "rescheduled" && !isRescheduledDeal(deal)) return false;
+      if (typeFilter === "missing_gps" && !(deal.status === "OPEN" && hasMissingGps(deal))) return false;
+
+      if (productFilter !== "all" && extractProductGroupLabel(deal.name) !== productFilter) {
+        return false;
+      }
+
       if (q) {
         const hay = [
           deal.name,
@@ -344,7 +415,7 @@ export default function ConfirmedOrdersBoard({
           deal.contact?.address,
           deal.contact?.locationName,
           deal.notes,
-          ...(deal.tags || []),
+          ...(deal.tags || []).filter((t) => !t.toLowerCase().startsWith("despachado-at:")),
         ]
           .filter(Boolean)
           .join(" ")
@@ -353,7 +424,7 @@ export default function ConfirmedOrdersBoard({
       }
       return true;
     });
-  }, [windowDeals, urgencyFilter, searchQuery]);
+  }, [windowDeals, urgencyFilter, typeFilter, productFilter, searchQuery]);
 
   const dealsByColumn = useMemo(() => {
     const map: Record<ConfirmedOrderStage, Deal[]> = {
@@ -367,27 +438,39 @@ export default function ConfirmedOrdersBoard({
       map[deriveConfirmedOrderStage(deal)].push(deal);
     }
 
-    // En columnas pendientes: primero atrasados (más antiguos primero para no olvidar pedidos del sábado),
-    // luego pedidos de HOY (más recientes primero). En entregados: más recientes primero.
-    const sortPending = (a: Deal, b: Deal) => {
-      const diffA = getParaguayDaysDiff(a.createdAt);
-      const diffB = getParaguayDaysDiff(b.createdAt);
-      const aOverdue = diffA >= 1 ? 1 : 0;
-      const bOverdue = diffB >= 1 ? 1 : 0;
-      if (aOverdue !== bOverdue) return bOverdue - aOverdue;
-      if (aOverdue === 1) {
+    const comparator = (a: Deal, b: Deal) => {
+      if (sortBy === "oldest") {
         return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
       }
+      if (sortBy === "amount_desc") {
+        return Number(b.value || 0) - Number(a.value || 0);
+      }
+      if (sortBy === "amount_asc") {
+        return Number(a.value || 0) - Number(b.value || 0);
+      }
+      if (sortBy === "priority") {
+        const diffA = getParaguayDaysDiff(a.createdAt);
+        const diffB = getParaguayDaysDiff(b.createdAt);
+        const aOverdue = diffA >= 1 ? 1 : 0;
+        const bOverdue = diffB >= 1 ? 1 : 0;
+        if (aOverdue !== bOverdue) return bOverdue - aOverdue;
+        if (aOverdue === 1) {
+          return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        }
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      }
+      // newest (default)
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     };
 
-    map.bot_confirmed.sort(sortPending);
-    map.human_reconfirmed.sort(sortPending);
-    map.in_transit.sort(sortPending);
-    map.delivered.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    map.bot_confirmed.sort(comparator);
+    map.human_reconfirmed.sort(comparator);
+    map.in_transit.sort(comparator);
+    map.delivered.sort(comparator);
+    map.cancelled.sort(comparator);
 
     return map;
-  }, [filteredDeals]);
+  }, [filteredDeals, sortBy]);
 
   const activeDeal = activeDealId ? deals.find((d) => d.id === activeDealId) || null : null;
 
@@ -460,9 +543,7 @@ export default function ConfirmedOrdersBoard({
               </p>
               <p className="text-[11.5px] text-ink-3">
                 {dispatchStatus.isOpenForToday
-                  ? dispatchStatus.autoTransitMinutes > 0
-                    ? `Los pedidos reconfirmados con GPS pasan solos a En camino tras ${dispatchStatus.autoTransitMinutes} min.`
-                    : "Paso automático a En camino desactivado (solo manual o al cerrar despacho)."
+                  ? "Los pedidos con GPS entran directo a Listo para Despacho. Al cerrar despacho o enviar planilla pasan a En Camino y se ganan en 24h hábiles."
                   : "El bot de WhatsApp ya sabe que hoy no sale más delivery y agenda los pedidos nuevos para el próximo día hábil."}
               </p>
             </div>
@@ -523,7 +604,7 @@ export default function ConfirmedOrdersBoard({
         >
           <div className="flex items-center justify-between gap-2 mb-1">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-300">
-              Falta reconfirmar humano
+              Por coordinar
             </span>
             <AlertTriangle size={15} className="text-amber-500" />
           </div>
@@ -585,49 +666,128 @@ export default function ConfirmedOrdersBoard({
         </button>
       </div>
 
-      {/* ── Barra de ventana de tiempo + buscador ── */}
-      <div className="card p-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(
-            [
-              ["3d", "Últimos 3 días"],
-              ["today", "Solo HOY"],
-              ["7d", "Últimos 7 días"],
-              ["all_pending", "Todos pendientes"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setWindowRange(key)}
-              className={`h-8 px-3 rounded-full text-xs font-semibold border transition-colors ${
-                windowRange === key
-                  ? "bg-violet-600 text-white border-violet-600"
-                  : "border-border text-ink-2 hover:text-ink hover:bg-[var(--bg-hover)]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-          {urgencyFilter !== "all" && (
-            <button
-              type="button"
-              onClick={() => setUrgencyFilter("all")}
-              className="h-8 px-2.5 rounded-full text-xs font-medium border border-border text-ink-2 hover:text-ink inline-flex items-center gap-1"
-            >
-              <X size={12} /> Quitar filtro
-            </button>
-          )}
+      {/* ── Barra de ventana de tiempo, filtros, orden y buscador ── */}
+      <div className="card p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ["today", "Solo HOY"],
+                ["yesterday", "Ayer"],
+                ["3d", "Últimos 3 días"],
+                ["7d", "Últimos 7 días"],
+                ["30d", "30 días"],
+                ["all_pending", "Todos pendientes"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setWindowRange(key)}
+                className={`h-8 px-3 rounded-full text-xs font-semibold border transition-colors ${
+                  windowRange === key
+                    ? "bg-violet-600 text-white border-violet-600"
+                    : "border-border text-ink-2 hover:text-ink hover:bg-[var(--bg-hover)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full sm:w-72">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar cliente, teléfono o producto..."
+              className="input pl-9 h-8 text-xs"
+            />
+          </div>
         </div>
 
-        <div className="relative w-full sm:w-72">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Buscar cliente, teléfono o producto..."
-            className="input pl-9 h-8 text-xs"
-          />
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ["all", "Todos"],
+                ["delivery", "Delivery"],
+                ["grouped", "Zona alejada"],
+                ["encomienda", "Encomienda"],
+                ["rescheduled", "Reprogramados"],
+                ["missing_gps", "Falta GPS"],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTypeFilter(key)}
+                className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium border transition-colors ${
+                  typeFilter === key
+                    ? "bg-blue-600 text-white border-blue-600"
+                    : "border-border text-ink-2 hover:text-ink hover:bg-[var(--bg-hover)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setShowCancelled((v) => !v)}
+              className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium border transition-colors ${
+                showCancelled
+                  ? "bg-rose-600 text-white border-rose-600"
+                  : "border-border text-ink-3 hover:text-rose-500 hover:border-rose-500/40"
+              }`}
+            >
+              {showCancelled ? "Ocultar cancelados" : "Ver cancelados"}
+            </button>
+            {(urgencyFilter !== "all" || typeFilter !== "all" || productFilter !== "all") && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUrgencyFilter("all");
+                  setTypeFilter("all");
+                  setProductFilter("all");
+                }}
+                className="h-7 px-2.5 rounded-full text-[11.5px] font-medium border border-border text-ink-2 hover:text-ink inline-flex items-center gap-1"
+              >
+                <X size={12} /> Limpiar filtros
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {productOptions.length > 1 && (
+              <select
+                value={productFilter}
+                onChange={(e) => setProductFilter(e.target.value)}
+                className="h-7 text-[11.5px] px-2 rounded-lg border border-border bg-background text-ink max-w-[200px]"
+                aria-label="Filtrar por producto"
+              >
+                <option value="all">Todos los productos</option>
+                {productOptions.map(([label, count]) => (
+                  <option key={label} value={label}>
+                    {label} ({count})
+                  </option>
+                ))}
+              </select>
+            )}
+            <label className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-3">
+              <span>Ordenar:</span>
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortOption)}
+                className="h-7 text-[11.5px] px-2 rounded-lg border border-border bg-background text-ink font-medium"
+              >
+                <option value="newest">Más recientes primero</option>
+                <option value="oldest">Más antiguos primero</option>
+                <option value="priority">Prioridad (atrasados)</option>
+                <option value="amount_desc">Mayor monto (Gs.)</option>
+                <option value="amount_asc">Menor monto (Gs.)</option>
+              </select>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -647,11 +807,35 @@ export default function ConfirmedOrdersBoard({
               orderNumbers={dailyOrderNumbers}
               busyDealId={busyDealId}
               onMoveStage={handleStageMove}
+              onRescheduleDeal={onRescheduleDeal}
               onOpenChat={onOpenChat}
               onEditDeal={onEditDeal}
             />
           ))}
         </div>
+
+        {showCancelled && dealsByColumn.cancelled.length > 0 && (
+          <div className="mt-4 rounded-2xl border border-rose-500/30 p-3 bg-rose-500/5 space-y-2.5">
+            <h4 className="text-[12.5px] font-semibold text-rose-600 dark:text-rose-300">
+              Cancelados / No recibió ({dealsByColumn.cancelled.length})
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5">
+              {dealsByColumn.cancelled.map((deal) => (
+                <OrderCard
+                  key={deal.id}
+                  deal={deal}
+                  orderNumber={dailyOrderNumbers.get(deal.id)}
+                  columnId="cancelled"
+                  isBusy={busyDealId === deal.id}
+                  onMoveStage={handleStageMove}
+                  onRescheduleDeal={onRescheduleDeal}
+                  onOpenChat={onOpenChat}
+                  onEditDeal={onEditDeal}
+                />
+              ))}
+            </div>
+          </div>
+        )}
 
         <DragOverlay dropAnimation={null}>
           {activeDeal ? (
@@ -677,6 +861,7 @@ function ConfirmedColumn({
   orderNumbers,
   busyDealId,
   onMoveStage,
+  onRescheduleDeal,
   onOpenChat,
   onEditDeal,
 }: {
@@ -685,6 +870,7 @@ function ConfirmedColumn({
   orderNumbers: Map<string, string>;
   busyDealId: string | null;
   onMoveStage: (deal: Deal, target: ConfirmedOrderStage) => Promise<void>;
+  onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
   onEditDeal: (deal: Deal) => void;
 }) {
@@ -734,6 +920,7 @@ function ConfirmedColumn({
               columnId={column.id}
               isBusy={busyDealId === deal.id}
               onMoveStage={onMoveStage}
+              onRescheduleDeal={onRescheduleDeal}
               onOpenChat={onOpenChat}
               onEditDeal={onEditDeal}
             />
@@ -751,6 +938,7 @@ function OrderCard({
   isDragging = false,
   isBusy = false,
   onMoveStage,
+  onRescheduleDeal,
   onOpenChat,
   onEditDeal,
 }: {
@@ -760,17 +948,38 @@ function OrderCard({
   isDragging?: boolean;
   isBusy?: boolean;
   onMoveStage: (deal: Deal, target: ConfirmedOrderStage) => Promise<void>;
+  onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
   onEditDeal: (deal: Deal) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform } = useDraggable({ id: deal.id });
   const [copied, setCopied] = useState(false);
+  const [showReschedule, setShowReschedule] = useState(false);
+  const [rescheduleDate, setRescheduleDate] = useState("");
+  const [savingReschedule, setSavingReschedule] = useState(false);
 
-  const isPending = columnId !== "delivered";
+  const isPending = columnId !== "delivered" && columnId !== "cancelled";
   const age = formatOrderAgeBadge(deal.createdAt, isPending, orderNumber);
   const missingGps = hasMissingGps(deal);
+  const rescheduled = isRescheduledDeal(deal);
+  const undatedDefer = isUndatedDeferDeal(deal);
+  const tomorrowKey = getTomorrowParaguayKey();
   const chatId = deal.contact?.conversations?.[0]?.id;
   const locationText = deal.contact?.locationName || deal.contact?.address || "";
+
+  async function handleSaveReschedule(dateValue: string) {
+    if (!onRescheduleDeal || !dateValue) return;
+    setSavingReschedule(true);
+    try {
+      await onRescheduleDeal(deal.id, dateValue);
+      setShowReschedule(false);
+      setRescheduleDate("");
+    } catch {
+      // error mostrado por el store
+    } finally {
+      setSavingReschedule(false);
+    }
+  }
 
   const style = transform
     ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
@@ -850,7 +1059,23 @@ function OrderCard({
               Auto
             </span>
           )}
-          {columnId === "human_reconfirmed" && deal.orderTracking?.scheduledForTomorrow && (
+          {rescheduled && !undatedDefer && deal.expectedCloseDate && (
+            <span
+              className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 inline-flex items-center gap-1"
+              title="Pedido reprogramado para fecha concreta"
+            >
+              <CalendarClock size={10} /> Para {formatScheduledDateLabel(deal.expectedCloseDate)}
+            </span>
+          )}
+          {undatedDefer && (
+            <span
+              className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300"
+              title="El cliente dijo otro día sin dar fecha — pedir fecha concreta o cancelar"
+            >
+              Otro día sin fecha
+            </span>
+          )}
+          {!rescheduled && columnId === "human_reconfirmed" && deal.orderTracking?.scheduledForTomorrow && (
             <span
               className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300"
               title="El despacho de hoy ya cerró; este pedido queda para el próximo día hábil"
@@ -936,13 +1161,28 @@ function OrderCard({
           {copied ? "Copiado" : "Delivery"}
         </button>
 
+        {isPending && onRescheduleDeal && (
+          <button
+            type="button"
+            onClick={() => setShowReschedule((v) => !v)}
+            className={`h-7 px-2 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 ${
+              showReschedule
+                ? "border-sky-500 text-sky-600 bg-sky-500/10"
+                : "border-border text-ink-2 hover:text-ink"
+            }`}
+            title="Reprogramar con fecha obligatoria"
+          >
+            <CalendarClock size={12} /> Fecha
+          </button>
+        )}
+
         {columnId === "bot_confirmed" && (
           <button
             type="button"
             onClick={() => onMoveStage(deal, "human_reconfirmed")}
             className="h-7 px-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 ml-auto"
           >
-            <CheckCircle2 size={12} /> Reconfirmé
+            <CheckCircle2 size={12} /> A despacho
           </button>
         )}
 
@@ -977,6 +1217,49 @@ function OrderCard({
           </button>
         )}
       </div>
+
+      {isPending && showReschedule && onRescheduleDeal && (
+        <div className="mt-2 p-2 rounded-lg border border-sky-500/30 bg-sky-500/5 space-y-2">
+          <p className="text-[11px] font-medium text-ink-2">
+            Elegí una fecha concreta (obligatoria):
+          </p>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={savingReschedule}
+              onClick={() => handleSaveReschedule(tomorrowKey)}
+              className="h-7 px-2 rounded-md border border-sky-500/40 bg-background text-[11px] font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/10 disabled:opacity-50"
+            >
+              Mañana
+            </button>
+            <input
+              type="date"
+              min={tomorrowKey}
+              required
+              value={rescheduleDate}
+              onChange={(e) => setRescheduleDate(e.target.value)}
+              className="h-7 px-2 rounded-md border border-border bg-background text-[11px] text-ink flex-1 min-w-0"
+            />
+          </div>
+          <div className="flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={() => { setShowReschedule(false); setRescheduleDate(""); }}
+              className="h-6 px-2 rounded text-[11px] text-ink-3 hover:text-ink"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={!rescheduleDate || savingReschedule}
+              onClick={() => handleSaveReschedule(rescheduleDate)}
+              className="h-6 px-2.5 rounded bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-semibold disabled:opacity-40"
+            >
+              {savingReschedule ? "Guardando..." : "Guardar"}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

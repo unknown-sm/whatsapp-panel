@@ -238,12 +238,14 @@ export default function Conversations() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
+  const [showBlacklist, setShowBlacklist] = useState(false);
+  const [blacklistCount, setBlacklistCount] = useState(0);
   const [showAllTagsFilter, setShowAllTagsFilter] = useState(false);
   const [availableTags, setAvailableTags] = useState<{ id: string; name: string; color: string }[]>([]);
   const [showHeaderTags, setShowHeaderTags] = useState(false);
   const [togglingTagId, setTogglingTagId] = useState<string | null>(null);
   const headerTagRef = useRef<HTMLDivElement>(null);
-  const filtersRef = useRef({ statusFilter: "", tagFilter: "", search: "" });
+  const filtersRef = useRef({ statusFilter: "", tagFilter: "", search: "", showBlacklist: false });
   const didMountFiltersRef = useRef(false);
   const [waitingCount, setWaitingCount] = useState(0);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -287,8 +289,8 @@ export default function Conversations() {
   }, [selectedConv]);
 
   useEffect(() => {
-    filtersRef.current = { statusFilter, tagFilter, search };
-  }, [statusFilter, tagFilter, search]);
+    filtersRef.current = { statusFilter, tagFilter, search, showBlacklist };
+  }, [statusFilter, tagFilter, search, showBlacklist]);
 
   useEffect(() => {
     fetchData();
@@ -323,7 +325,7 @@ export default function Conversations() {
       fetchData();
     }, search ? 200 : 0);
     return () => window.clearTimeout(timer);
-  }, [statusFilter, tagFilter, search]);
+  }, [statusFilter, tagFilter, search, showBlacklist]);
 
   useEffect(() => {
     if (!showHeaderTags) return;
@@ -404,6 +406,7 @@ export default function Conversations() {
       params.set("pageSize", "100");
       if (f.statusFilter) params.set("status", f.statusFilter);
       if (f.tagFilter) params.set("tagId", f.tagFilter);
+      if (f.showBlacklist) params.set("blacklist", "true");
       if (f.search) params.set("search", f.search);
       const [convRes, contactRes] = await Promise.all([
         api.get(`/api/conversations?${params}`),
@@ -411,6 +414,7 @@ export default function Conversations() {
       ]);
       setConversations(convRes.data.conversations || []);
       setWaitingCount(Number(convRes.data.waitingCount || 0));
+      setBlacklistCount(Number(convRes.data.blacklistCount || 0));
       setContacts(contactRes.data.contacts || []);
     } catch (err: any) {
       setActionError(apiError(err, "No se pudieron cargar las conversaciones."));
@@ -421,6 +425,10 @@ export default function Conversations() {
     if (!selectedConv || togglingTagId) return;
     const contact = selectedConv.contact;
     const hasTag = contact.tags?.some((ct) => ct.tag.id === tagId);
+    const targetTag = availableTags.find((t) => t.id === tagId);
+    const isBlacklistTag = /^(blacklist|lista\s+negra)$/i.test(
+      (targetTag?.name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim(),
+    );
     setTogglingTagId(tagId);
     try {
       if (hasTag) {
@@ -428,7 +436,17 @@ export default function Conversations() {
       } else {
         await api.post("/api/tags/assign", { contactId: contact.id, tagId });
       }
-      await Promise.all([refreshConversation(selectedConv.id), fetchData()]);
+      if (!hasTag && isBlacklistTag && !showBlacklist) {
+        setShowHeaderTags(false);
+        setSelectedConv(null);
+        await fetchData();
+      } else if (hasTag && isBlacklistTag && showBlacklist) {
+        setShowHeaderTags(false);
+        setSelectedConv(null);
+        await fetchData();
+      } else {
+        await Promise.all([refreshConversation(selectedConv.id), fetchData()]);
+      }
     } catch {
       setActionError("No se pudo actualizar la etiqueta.");
     } finally {
@@ -742,12 +760,15 @@ export default function Conversations() {
           </div>
           <div className="flex flex-wrap gap-1.5">
             {["", "waiting_agent", "human_attended", "active", "silenced"].map((s) => {
-              const isSelected = statusFilter === s;
+              const isSelected = !showBlacklist && statusFilter === s;
               return (
                 <button
                   key={s}
                   type="button"
-                  onClick={() => setStatusFilter(s)}
+                  onClick={() => {
+                    setShowBlacklist(false);
+                    setStatusFilter(s);
+                  }}
                   className={`text-[12px] sm:text-[11.5px] px-2.5 py-1 rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 transition-colors border ${
                     isSelected
                       ? "bg-violet-600 text-white border-violet-500 font-semibold shadow-sm"
@@ -763,9 +784,41 @@ export default function Conversations() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => {
+                setShowBlacklist((prev) => {
+                  const next = !prev;
+                  if (next) {
+                    setStatusFilter("");
+                    setTagFilter("");
+                  }
+                  return next;
+                });
+              }}
+              className={`text-[12px] sm:text-[11.5px] px-2.5 py-1 rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 transition-colors border ${
+                showBlacklist
+                  ? "bg-rose-600 text-white border-rose-500 font-semibold shadow-sm"
+                  : "border-transparent text-ink-3 hover:bg-rose-500/10 hover:text-rose-500"
+              }`}
+              title="Ver únicamente contactos en lista negra (ocultos en la bandeja normal)"
+            >
+              <span>Lista negra</span>
+              {blacklistCount > 0 && (
+                <span className={`rounded-full px-1.5 text-[10px] font-semibold leading-4 ${showBlacklist ? "bg-white/20 text-white" : "bg-rose-500/15 text-rose-500"}`}>
+                  {blacklistCount}
+                </span>
+              )}
+            </button>
           </div>
           {availableTags.length > 0 && (() => {
-            const sortedTags = [...availableTags].sort((a, b) => {
+            const isBlacklistTag = (n: string) =>
+              /^(blacklist|lista\s+negra)$/i.test(
+                n.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim(),
+              );
+            const sortedTags = [...availableTags]
+              .filter((t) => !isBlacklistTag(t.name))
+              .sort((a, b) => {
               const prio = (n: string) =>
                 n === "Atender humano" ? 0
                 : n === "Pedido confirmado" ? 1
@@ -1654,6 +1707,10 @@ function ContactPanel({ conversation, contact, customValues, messages, isAdmin, 
   async function toggleTag(tagId: string) {
     if (!contact) return;
     const hasTag = contact.tags?.some((ct) => ct.tag.id === tagId);
+    const targetTag = availableTags.find((t) => t.id === tagId);
+    const isBlTag = /^(blacklist|lista\s+negra)$/i.test(
+      (targetTag?.name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim(),
+    );
     try {
       if (hasTag) {
         await api.delete("/api/tags/assign", { data: { contactId: contact.id, tagId } });
@@ -1661,6 +1718,9 @@ function ContactPanel({ conversation, contact, customValues, messages, isAdmin, 
         await api.post("/api/tags/assign", { contactId: contact.id, tagId });
       }
       setShowTagDropdown(false);
+      if (isBlTag) {
+        onClose();
+      }
       await onTagsChanged?.();
     } catch {}
   }

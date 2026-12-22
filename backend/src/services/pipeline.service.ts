@@ -182,6 +182,7 @@ export async function getDeals(filters?: { pipelineId?: string; stageId?: string
     const orderTracking = detectHumanOrderFollowUpState({
       dealCreatedAt: deal.createdAt,
       dealUpdatedAt: deal.updatedAt,
+      expectedCloseDate: deal.expectedCloseDate,
       status: deal.status,
       tags: deal.tags,
       hasGps,
@@ -267,8 +268,221 @@ export type ConfirmedOrderStage =
   | "delivered"
   | "cancelled";
 
-const TAG_HUMAN_RECONFIRMED = "reconfirmado-humano";
-const TAG_IN_TRANSIT = "en-camino";
+export const TAG_HUMAN_RECONFIRMED = "reconfirmado-humano";
+export const TAG_IN_TRANSIT = "en-camino";
+export const TAG_RESCHEDULED = "reprogramado";
+export const TAG_UNDATED_DEFER = "otro-dia-sin-fecha";
+export const DISPATCH_AT_PREFIX = "despachado-at:";
+
+export function isDispatchAtTag(tag: string): boolean {
+  return String(tag || "").toLowerCase().startsWith(DISPATCH_AT_PREFIX);
+}
+
+export function extractInTransitTimestamp(tags?: string[] | null): Date | null {
+  if (!Array.isArray(tags)) return null;
+  for (const tag of tags) {
+    if (isDispatchAtTag(tag)) {
+      const iso = tag.slice(DISPATCH_AT_PREFIX.length).trim();
+      const parsed = new Date(iso);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+  }
+  return null;
+}
+
+export function stripDispatchTimestamp(tags: string[]): string[] {
+  return (tags || []).filter((t) => !isDispatchAtTag(t));
+}
+
+export function withDispatchTimestamp(tags: string[], now = new Date()): string[] {
+  return [...stripDispatchTimestamp(tags), `${DISPATCH_AT_PREFIX}${now.toISOString()}`];
+}
+
+export function getParaguayDateKey(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Asuncion",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+  const y = parts.find((p) => p.type === "year")?.value || "2026";
+  const m = parts.find((p) => p.type === "month")?.value || "01";
+  const d = parts.find((p) => p.type === "day")?.value || "01";
+  return `${y}-${m}-${d}`;
+}
+
+function dateFromParaguayKey(dateKey: string): Date {
+  // Mediodía en Paraguay (UTC-3) para evitar saltos de fecha por huso horario
+  return new Date(`${dateKey}T15:00:00.000Z`);
+}
+
+function addDaysToDateKey(dateKey: string, days: number): string {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + days));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
+function getWeekdayFromDateKey(dateKey: string): number {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+}
+
+export function computeNextDeliveryDate(isOpenForToday: boolean, now = new Date()): Date {
+  let key = getParaguayDateKey(now);
+  if (!isOpenForToday) {
+    key = addDaysToDateKey(key, 1);
+  }
+  while (getWeekdayFromDateKey(key) === 0) {
+    key = addDaysToDateKey(key, 1);
+  }
+  return dateFromParaguayKey(key);
+}
+
+const WEEKDAY_MAP_ES: Record<string, number> = {
+  domingo: 0,
+  lunes: 1,
+  martes: 2,
+  miercoles: 3,
+  jueves: 4,
+  viernes: 5,
+  sabado: 6,
+};
+
+const MONTH_MAP_ES: Record<string, number> = {
+  enero: 1,
+  febrero: 2,
+  marzo: 3,
+  abril: 4,
+  mayo: 5,
+  junio: 6,
+  julio: 7,
+  agosto: 8,
+  septiembre: 9,
+  setiembre: 9,
+  octubre: 10,
+  noviembre: 11,
+  diciembre: 12,
+};
+
+export type RescheduleSignal =
+  | { kind: "dated"; date: Date; dateKey: string }
+  | { kind: "undated" };
+
+function buildValidDateKey(year: number, month: number, day: number): string | null {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (dt.getUTCFullYear() !== year || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== day) {
+    return null;
+  }
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/**
+ * Detecta si el cliente (o una confirmación humana) reprograma la entrega para otro día.
+ * Si hay fecha concreta ("para el jueves", "pasado mañana", "el 26/12") devuelve `dated`.
+ * Si el cliente dice algo vago sin fecha ("otro día", "la semana que viene", "cuando cobre"),
+ * devuelve `undated` para frenar el despacho y exigir una fecha real.
+ */
+export function parseRescheduleSignal(
+  text: string,
+  options?: { fromCustomer?: boolean; now?: Date },
+): RescheduleSignal | null {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  const fromCustomer = options?.fromCustomer ?? true;
+  const now = options?.now || new Date();
+  const todayKey = getParaguayDateKey(now);
+  const [todayY, todayM] = todayKey.split("-").map(Number);
+
+  const normalized = raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+  // 1) "pasado mañana"
+  if (/\bpasado\s+manana\b/.test(normalized)) {
+    let key = addDaysToDateKey(todayKey, 2);
+    if (getWeekdayFromDateKey(key) === 0) key = addDaysToDateKey(key, 1);
+    return { kind: "dated", date: dateFromParaguayKey(key), dateKey: key };
+  }
+
+  // 2) Fecha explícita: "para el 26/12", "el 26 de diciembre", "para el 26"
+  const explicitDateMonthMatch = normalized.match(
+    /(?:para\s+(?:el\s+)?|recien\s+(?:el\s+)?|entreg\w*\s+(?:el\s+)?|mand\w*\s+(?:el\s+)?|pas\w*\s+(?:el\s+)?|el\s+)(\d{1,2})\s*(?:\/|-|\s+de\s+)(\d{1,2}|enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\b/,
+  );
+  if (explicitDateMonthMatch) {
+    const day = Number(explicitDateMonthMatch[1]);
+    const monthToken = explicitDateMonthMatch[2];
+    const month = /^\d+$/.test(monthToken) ? Number(monthToken) : MONTH_MAP_ES[monthToken];
+    if (month) {
+      let year = todayY;
+      let candidate = buildValidDateKey(year, month, day);
+      if (candidate && candidate < todayKey) {
+        year += 1;
+        candidate = buildValidDateKey(year, month, day);
+      }
+      if (candidate) {
+        return { kind: "dated", date: dateFromParaguayKey(candidate), dateKey: candidate };
+      }
+    }
+  }
+
+  const explicitDayOnlyMatch = normalized.match(
+    /(?:para\s+el|recien\s+el|entreg\w*\s+el|mand\w*\s+el)\s+(\d{1,2})\b(?!\s*(?:hs|hora|am|pm|gs|mil|unidad|frasco|filtro|cap))/,
+  );
+  if (explicitDayOnlyMatch) {
+    const day = Number(explicitDayOnlyMatch[1]);
+    let year = todayY;
+    let month = todayM;
+    let candidate = buildValidDateKey(year, month, day);
+    if (!candidate || candidate <= todayKey) {
+      month += 1;
+      if (month > 12) {
+        month = 1;
+        year += 1;
+      }
+      candidate = buildValidDateKey(year, month, day);
+    }
+    if (candidate) {
+      return { kind: "dated", date: dateFromParaguayKey(candidate), dateKey: candidate };
+    }
+  }
+
+  // 3) Día de la semana explícito (próxima ocurrencia estrictamente posterior a hoy)
+  const weekdayMatch = normalized.match(
+    /(?:para\s+(?:el\s+)?|recien\s+(?:el\s+)?|entreg\w*\s+(?:el\s+)?|mand\w*\s+(?:el\s+)?|el\s+)(lunes|martes|miercoles|jueves|viernes|sabado)\b/,
+  );
+  if (weekdayMatch) {
+    const targetDay = WEEKDAY_MAP_ES[weekdayMatch[1]];
+    const currentDay = getWeekdayFromDateKey(todayKey);
+    let delta = (targetDay - currentDay + 7) % 7;
+    if (delta === 0) delta = 7;
+    const key = addDaysToDateKey(todayKey, delta);
+    return { kind: "dated", date: dateFromParaguayKey(key), dateKey: key };
+  }
+
+  // 4) "para mañana" / "recién mañana" (solo cuando lo dice el cliente)
+  if (fromCustomer && /\b(?:para|recien)\s+manana\b/.test(normalized)) {
+    let key = addDaysToDateKey(todayKey, 1);
+    if (getWeekdayFromDateKey(key) === 0) key = addDaysToDateKey(key, 1);
+    return { kind: "dated", date: dateFromParaguayKey(key), dateKey: key };
+  }
+
+  // 5) Postergación vaga sin fecha (solo cliente)
+  if (
+    fromCustomer &&
+    /\b(otro\s+dia|despues\s+te\s+aviso|mas\s+adelante|la\s+proxima\s+semana|la\s+semana\s+que\s+viene|cuando\s+cobre|fin\s+de\s+mes|te\s+aviso\s+cuando|otro\s+momento)\b/.test(
+      normalized,
+    )
+  ) {
+    return { kind: "undated" };
+  }
+
+  return null;
+}
 
 export interface OrderTrackingInfo {
   humanContacted: boolean;
@@ -302,6 +516,7 @@ const CUSTOMER_REJECT_RE =
 export function detectHumanOrderFollowUpState(params: {
   dealCreatedAt: Date;
   dealUpdatedAt?: Date;
+  expectedCloseDate?: Date | string | null;
   status?: string | null;
   tags?: string[] | null;
   hasGps?: boolean;
@@ -311,13 +526,32 @@ export function detectHumanOrderFollowUpState(params: {
   dispatchStatus?: Pick<DispatchWindowStatus, "isOpenForToday" | "autoTransitMinutes">;
   now?: Date;
 }): OrderTrackingInfo {
-  const nowMs = (params.now || new Date()).getTime();
+  const now = params.now || new Date();
+  const nowMs = now.getTime();
   const lowerTags = (params.tags || []).map((t) => t.toLowerCase());
+  const todayKey = getParaguayDateKey(now);
+  const expectedKey = params.expectedCloseDate
+    ? getParaguayDateKey(new Date(params.expectedCloseDate))
+    : null;
+  const isFutureScheduled = Boolean(expectedKey && expectedKey > todayKey);
+
+  // Pedidos reprogramados o diferidos sin fecha jamás se autopromueven a En Camino
+  if (lowerTags.includes(TAG_RESCHEDULED) || lowerTags.includes(TAG_UNDATED_DEFER)) {
+    return {
+      humanContacted: Boolean(params.humanTakeover),
+      autoStage: null,
+      stateLabel: "manual",
+      scheduledForTomorrow: false,
+    };
+  }
 
   const maybeAutoTransit = (
     base: OrderTrackingInfo,
     reconfirmedAtMs: number | null,
   ): OrderTrackingInfo => {
+    if (isFutureScheduled) {
+      return { ...base, scheduledForTomorrow: true };
+    }
     const ds = params.dispatchStatus;
     if (!ds) return base;
     if (!ds.isOpenForToday) {
@@ -417,9 +651,16 @@ export function applyConfirmedOrderStageTransition(
   currentTags: string[] | null | undefined,
   targetStage: ConfirmedOrderStage,
 ): string[] {
-  const cleaned = (currentTags || []).filter(
-    (t) => t.toLowerCase() !== TAG_HUMAN_RECONFIRMED && t.toLowerCase() !== TAG_IN_TRANSIT,
-  );
+  const cleaned = (currentTags || []).filter((t) => {
+    const lower = t.toLowerCase();
+    return (
+      lower !== TAG_HUMAN_RECONFIRMED &&
+      lower !== TAG_IN_TRANSIT &&
+      lower !== TAG_RESCHEDULED &&
+      lower !== TAG_UNDATED_DEFER &&
+      !isDispatchAtTag(t)
+    );
+  });
   if (targetStage === "human_reconfirmed") {
     return [...cleaned, TAG_HUMAN_RECONFIRMED];
   }
@@ -447,7 +688,17 @@ export async function updateDealOrderStage(
   if (!existing) throw new Error("Pedido no encontrado");
 
   const stages = existing.pipeline?.stages || [];
-  const nextTags = applyConfirmedOrderStageTransition(existing.tags, targetStage);
+  let nextTags = applyConfirmedOrderStageTransition(existing.tags, targetStage);
+  let nextExpectedCloseDate: Date | null | undefined = undefined;
+
+  if (targetStage === "in_transit") {
+    nextTags = withDispatchTimestamp(nextTags, new Date());
+  } else if (targetStage === "human_reconfirmed") {
+    const effectiveOrgId = orgId || existing.orgId || "";
+    const dispatchCfg = effectiveOrgId ? await getDispatchConfig(effectiveOrgId).catch(() => null) : null;
+    const isOpenForToday = dispatchCfg ? getDispatchWindowStatus(dispatchCfg).isOpenForToday : true;
+    nextExpectedCloseDate = computeNextDeliveryDate(isOpenForToday);
+  }
 
   let nextStageId = existing.stageId;
   let nextStatus: "OPEN" | "WON" | "LOST" = existing.status as any;
@@ -478,6 +729,75 @@ export async function updateDealOrderStage(
       tags: nextTags,
       stageId: nextStageId,
       status: nextStatus,
+      ...(nextExpectedCloseDate !== undefined ? { expectedCloseDate: nextExpectedCloseDate } : {}),
+    },
+    include: {
+      contact: {
+        include: {
+          conversations: {
+            select: { id: true },
+            orderBy: { updatedAt: "desc" },
+            take: 1,
+          },
+        },
+      },
+      assignedTo: { select: { id: true, name: true, email: true } },
+      stage: true,
+      pipeline: true,
+    },
+  });
+}
+
+export async function rescheduleDeal(dealId: string, dateStr: string, orgId?: string) {
+  const cleanDate = String(dateStr || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    throw new Error("Debés elegir una fecha concreta para reprogramar el pedido.");
+  }
+  const [y, m, d] = cleanDate.split("-").map(Number);
+  const validKey = buildValidDateKey(y, m, d);
+  if (!validKey) {
+    throw new Error("Debés elegir una fecha concreta válida para reprogramar el pedido.");
+  }
+
+  const existing = await prisma.deal.findFirst({
+    where: { id: dealId, ...(orgId ? { orgId } : {}) },
+    include: {
+      pipeline: { include: { stages: { orderBy: { order: "asc" } } } },
+    },
+  });
+  if (!existing) throw new Error("Pedido no encontrado");
+
+  const cleanedTags = (existing.tags || []).filter((t) => {
+    const lower = t.toLowerCase();
+    return (
+      lower !== TAG_HUMAN_RECONFIRMED &&
+      lower !== TAG_IN_TRANSIT &&
+      lower !== TAG_RESCHEDULED &&
+      lower !== TAG_UNDATED_DEFER &&
+      !isDispatchAtTag(t)
+    );
+  });
+  const nextTags = [...cleanedTags, TAG_RESCHEDULED];
+  const targetDate = dateFromParaguayKey(validKey);
+
+  const stages = existing.pipeline?.stages || [];
+  let nextStageId = existing.stageId;
+  const currentStage = stages.find((s) => s.id === existing.stageId);
+  if (!currentStage || inferStageKind(currentStage) !== "open") {
+    const openStages = stages.filter((s) => inferStageKind(s) === "open");
+    const deliveryStage =
+      openStages.find((s) => /entregar|pedido|confirmad/i.test(s.name)) ||
+      openStages[openStages.length - 1];
+    if (deliveryStage) nextStageId = deliveryStage.id;
+  }
+
+  return prisma.deal.update({
+    where: { id: existing.id },
+    data: {
+      status: "OPEN",
+      stageId: nextStageId,
+      expectedCloseDate: targetDate,
+      tags: nextTags,
     },
     include: {
       contact: {
@@ -549,6 +869,9 @@ export async function createOrUpdateOrderDealForContact(params: {
   city?: string;
   extraTags?: string[];
   notePrefix?: string;
+  hasGps?: boolean;
+  reschedule?: RescheduleSignal | null;
+  dispatchOpenForToday?: boolean;
 }) {
   const pipeline = await ensureDefaultPipelineWithStages(params.orgId);
   const openStages = pipeline.stages.filter((s) => inferStageKind(s) === "open");
@@ -562,8 +885,32 @@ export async function createOrUpdateOrderDealForContact(params: {
   const dealTitle = params.summary.trim() || `Pedido WhatsApp — ${params.contactName || params.contactPhone || "Cliente"}`;
   const prefix = params.notePrefix?.trim() || "Pedido detectado por IA";
   const noteText = `${prefix}${params.city ? ` (${params.city})` : ""}: ${params.summary}`;
+  const incomingTags = params.extraTags || [];
+  const isEncomienda = incomingTags.some((t) => /encomienda/i.test(t));
+  const isGrouped = incomingTags.some((t) => /zona-alejada/i.test(t));
+  const isMissingGps = incomingTags.some((t) => /falta[- ]?gps/i.test(t));
+  const readyForDispatch =
+    !isEncomienda &&
+    !isGrouped &&
+    !isMissingGps &&
+    params.hasGps === true &&
+    !params.reschedule;
+
+  const autoTags: string[] = [];
+  let expectedCloseDate: Date | null | undefined = undefined;
+  if (params.reschedule?.kind === "dated") {
+    autoTags.push(TAG_RESCHEDULED);
+    expectedCloseDate = params.reschedule.date;
+  } else if (params.reschedule?.kind === "undated") {
+    autoTags.push(TAG_UNDATED_DEFER);
+    expectedCloseDate = null;
+  } else if (readyForDispatch) {
+    autoTags.push(TAG_HUMAN_RECONFIRMED);
+    expectedCloseDate = computeNextDeliveryDate(params.dispatchOpenForToday ?? true);
+  }
+
   const baseTags = Array.from(
-    new Set(["pedido-bot", ...(params.city ? [params.city] : []), ...(params.extraTags || [])]),
+    new Set(["pedido-bot", ...(params.city ? [params.city] : []), ...incomingTags, ...autoTags]),
   );
 
   const twelveHoursAgo = new Date(Date.now() - 12 * 60 * 60 * 1000);
@@ -577,9 +924,40 @@ export async function createOrUpdateOrderDealForContact(params: {
   });
 
   if (recentOpenDeal) {
-    const mergedTags = params.extraTags?.length
-      ? Array.from(new Set([...(recentOpenDeal.tags || []), ...params.extraTags]))
-      : (recentOpenDeal.tags || []).filter((t) => t !== "falta-gps");
+    let mergedTags = incomingTags.length
+      ? Array.from(new Set([...(recentOpenDeal.tags || []), ...incomingTags]))
+      : (recentOpenDeal.tags || []).filter((t) => !/falta[- ]?gps/i.test(t));
+
+    if (params.reschedule?.kind === "dated") {
+      mergedTags = mergedTags.filter((t) => {
+        const lower = t.toLowerCase();
+        return (
+          lower !== TAG_HUMAN_RECONFIRMED &&
+          lower !== TAG_IN_TRANSIT &&
+          lower !== TAG_UNDATED_DEFER &&
+          !isDispatchAtTag(t)
+        );
+      });
+      if (!mergedTags.some((t) => t.toLowerCase() === TAG_RESCHEDULED)) {
+        mergedTags.push(TAG_RESCHEDULED);
+      }
+    } else if (params.reschedule?.kind === "undated") {
+      mergedTags = mergedTags.filter((t) => {
+        const lower = t.toLowerCase();
+        return lower !== TAG_HUMAN_RECONFIRMED && lower !== TAG_IN_TRANSIT && !isDispatchAtTag(t);
+      });
+      if (!mergedTags.some((t) => t.toLowerCase() === TAG_UNDATED_DEFER)) {
+        mergedTags.push(TAG_UNDATED_DEFER);
+      }
+    } else if (readyForDispatch) {
+      mergedTags = mergedTags.filter(
+        (t) => t.toLowerCase() !== TAG_RESCHEDULED && t.toLowerCase() !== TAG_UNDATED_DEFER,
+      );
+      if (!mergedTags.some((t) => t.toLowerCase() === TAG_HUMAN_RECONFIRMED)) {
+        mergedTags.push(TAG_HUMAN_RECONFIRMED);
+      }
+    }
+
     const deal = await prisma.deal.update({
       where: { id: recentOpenDeal.id },
       data: {
@@ -588,6 +966,7 @@ export async function createOrUpdateOrderDealForContact(params: {
         currency: recentOpenDeal.currency || "PYG",
         tags: mergedTags,
         notes: noteText,
+        ...(expectedCloseDate !== undefined ? { expectedCloseDate } : {}),
       },
       include: { contact: true, stage: true },
     });
@@ -608,12 +987,224 @@ export async function createOrUpdateOrderDealForContact(params: {
       source: "whatsapp_bot",
       tags: baseTags,
       notes: noteText,
+      ...(expectedCloseDate !== undefined ? { expectedCloseDate } : {}),
     },
     include: { contact: true, stage: true },
   });
 
   addScoreByCondition(deal.orgId || "", params.contactId, "DEAL_CREATED", `Pedido IA: ${deal.name}`).catch(() => {});
   return { deal, created: true };
+}
+
+/**
+ * Promueve automáticamente a "Listo para Despacho" (reconfirmado-humano) los pedidos
+ * abiertos de delivery cuando llega el GPS (o se asigna la etiqueta GPS recibido),
+ * respetando cualquier señal previa de reprogramación ("para otro día").
+ */
+export async function promoteGpsReceivedDealsForContact(
+  contactId: string,
+  orgId?: string | null,
+): Promise<number> {
+  const openDeals = await prisma.deal.findMany({
+    where: { contactId, status: "OPEN" },
+    select: {
+      id: true,
+      orgId: true,
+      name: true,
+      notes: true,
+      tags: true,
+      createdAt: true,
+      expectedCloseDate: true,
+    },
+  });
+  if (!openDeals.length) return 0;
+
+  const latestConv = await prisma.conversation
+    .findFirst({
+      where: { contactId },
+      orderBy: { updatedAt: "desc" },
+      select: {
+        messages: {
+          where: { direction: "inbound" },
+          orderBy: { timestamp: "desc" },
+          take: 12,
+          select: { content: true, timestamp: true },
+        },
+      },
+    })
+    .catch(() => null);
+
+  const inboundMessages = latestConv?.messages || [];
+  const effectiveOrgId = orgId || openDeals[0].orgId || "";
+  const dispatchCfg = effectiveOrgId ? await getDispatchConfig(effectiveOrgId).catch(() => null) : null;
+  const isOpenForToday = dispatchCfg ? getDispatchWindowStatus(dispatchCfg).isOpenForToday : true;
+  const todayKey = getParaguayDateKey(new Date());
+
+  let updatedCount = 0;
+  for (const deal of openDeals) {
+    const prevTags = deal.tags || [];
+    let nextTags = prevTags.filter((t) => !/falta[- ]?gps/i.test(t));
+    const lower = nextTags.map((t) => t.toLowerCase());
+    const isEncomienda = lower.some((t) => /encomienda/i.test(t));
+    const isGrouped = lower.some((t) => /zona-alejada/i.test(t));
+    const alreadyInTransit = lower.includes(TAG_IN_TRANSIT);
+
+    let signal: RescheduleSignal | null = null;
+    for (const msg of inboundMessages) {
+      if (new Date(msg.timestamp).getTime() >= deal.createdAt.getTime() - 60_000) {
+        const s = parseRescheduleSignal(msg.content, { fromCustomer: true });
+        if (s) {
+          signal = s;
+          break;
+        }
+      }
+    }
+
+    let nextExpectedCloseDate: Date | null | undefined = undefined;
+    if (signal?.kind === "dated" && !alreadyInTransit) {
+      nextTags = nextTags.filter((t) => {
+        const l = t.toLowerCase();
+        return l !== TAG_HUMAN_RECONFIRMED && l !== TAG_UNDATED_DEFER && !isDispatchAtTag(t);
+      });
+      if (!nextTags.some((t) => t.toLowerCase() === TAG_RESCHEDULED)) {
+        nextTags.push(TAG_RESCHEDULED);
+      }
+      nextExpectedCloseDate = signal.date;
+    } else if (signal?.kind === "undated" && !alreadyInTransit) {
+      nextTags = nextTags.filter(
+        (t) => t.toLowerCase() !== TAG_HUMAN_RECONFIRMED && !isDispatchAtTag(t),
+      );
+      if (!nextTags.some((t) => t.toLowerCase() === TAG_UNDATED_DEFER)) {
+        nextTags.push(TAG_UNDATED_DEFER);
+      }
+      nextExpectedCloseDate = null;
+    } else if (
+      !isEncomienda &&
+      !isGrouped &&
+      !alreadyInTransit &&
+      !lower.includes(TAG_RESCHEDULED) &&
+      !lower.includes(TAG_UNDATED_DEFER)
+    ) {
+      if (!nextTags.some((t) => t.toLowerCase() === TAG_HUMAN_RECONFIRMED)) {
+        nextTags.push(TAG_HUMAN_RECONFIRMED);
+      }
+      const existingKey = deal.expectedCloseDate ? getParaguayDateKey(deal.expectedCloseDate) : null;
+      if (!existingKey || existingKey <= todayKey) {
+        nextExpectedCloseDate = computeNextDeliveryDate(isOpenForToday);
+      }
+    }
+
+    const tagsChanged =
+      nextTags.length !== prevTags.length || nextTags.some((t, i) => t !== prevTags[i]);
+    if (tagsChanged || nextExpectedCloseDate !== undefined) {
+      await prisma.deal.update({
+        where: { id: deal.id },
+        data: {
+          tags: nextTags,
+          ...(nextExpectedCloseDate !== undefined ? { expectedCloseDate: nextExpectedCloseDate } : {}),
+        },
+      });
+      updatedCount += 1;
+      try {
+        getIo().emit("deal:updated", { contactId, dealId: deal.id });
+      } catch {}
+    }
+  }
+  return updatedCount;
+}
+
+/**
+ * Si un cliente con pedido abierto (aún no en camino) escribe una fecha futura o
+ * pide dejarlo para otro día, actualiza el pedido automáticamente para frenar despacho/auto-ganado.
+ */
+export async function applyInboundRescheduleToOpenDeals(
+  contactId: string,
+  text: string,
+  now = new Date(),
+): Promise<number> {
+  const signal = parseRescheduleSignal(text, { fromCustomer: true, now });
+  if (!signal) return 0;
+
+  const openDeals = await prisma.deal.findMany({
+    where: { contactId, status: "OPEN" },
+    select: { id: true, tags: true },
+  });
+  let updated = 0;
+  for (const deal of openDeals) {
+    const prevTags = deal.tags || [];
+    const lower = prevTags.map((t) => t.toLowerCase());
+    if (lower.includes(TAG_IN_TRANSIT)) continue;
+
+    let nextTags = prevTags.filter((t) => {
+      const l = t.toLowerCase();
+      return l !== TAG_HUMAN_RECONFIRMED && !isDispatchAtTag(t);
+    });
+    if (signal.kind === "dated") {
+      nextTags = nextTags.filter((t) => t.toLowerCase() !== TAG_UNDATED_DEFER);
+      if (!nextTags.some((t) => t.toLowerCase() === TAG_RESCHEDULED)) {
+        nextTags.push(TAG_RESCHEDULED);
+      }
+      await prisma.deal.update({
+        where: { id: deal.id },
+        data: { tags: nextTags, expectedCloseDate: signal.date },
+      });
+    } else {
+      nextTags = nextTags.filter((t) => t.toLowerCase() !== TAG_RESCHEDULED);
+      if (!nextTags.some((t) => t.toLowerCase() === TAG_UNDATED_DEFER)) {
+        nextTags.push(TAG_UNDATED_DEFER);
+      }
+      await prisma.deal.update({
+        where: { id: deal.id },
+        data: { tags: nextTags, expectedCloseDate: null },
+      });
+    }
+    updated += 1;
+    try {
+      getIo().emit("deal:updated", { contactId, dealId: deal.id });
+    } catch {}
+  }
+  return updated;
+}
+
+/**
+ * Si una vendedora escribe desde el CRM "ya salió el delivery / en camino",
+ * persiste `en-camino` y `despachado-at:<ISO>` en los pedidos abiertos del cliente.
+ */
+export async function markOpenDealInTransitFromHumanMessage(
+  contactId: string,
+  text: string,
+  now = new Date(),
+): Promise<number> {
+  if (!HUMAN_IN_TRANSIT_RE.test(String(text || ""))) return 0;
+  const openDeals = await prisma.deal.findMany({
+    where: { contactId, status: "OPEN" },
+    select: { id: true, tags: true },
+  });
+  let updated = 0;
+  for (const deal of openDeals) {
+    const prevTags = deal.tags || [];
+    const lower = prevTags.map((t) => t.toLowerCase());
+    if (lower.includes(TAG_IN_TRANSIT)) continue;
+
+    let nextTags = prevTags.filter(
+      (t) => t.toLowerCase() !== TAG_RESCHEDULED && t.toLowerCase() !== TAG_UNDATED_DEFER,
+    );
+    if (!nextTags.some((t) => t.toLowerCase() === TAG_HUMAN_RECONFIRMED)) {
+      nextTags.push(TAG_HUMAN_RECONFIRMED);
+    }
+    nextTags.push(TAG_IN_TRANSIT);
+    nextTags = withDispatchTimestamp(nextTags, now);
+
+    await prisma.deal.update({
+      where: { id: deal.id },
+      data: { tags: nextTags },
+    });
+    updated += 1;
+    try {
+      getIo().emit("deal:updated", { contactId, dealId: deal.id });
+    } catch {}
+  }
+  return updated;
 }
 
 export async function dispatchOrderCreatedToMeta(deal: {

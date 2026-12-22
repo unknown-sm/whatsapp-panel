@@ -1394,7 +1394,7 @@ function AISettings() {
   const [dispatchAutoTransitMin, setDispatchAutoTransitMin] = useState(15);
   const [dispatchCfgSaving, setDispatchCfgSaving] = useState(false);
   const [dispatchCfgNotice, setDispatchCfgNotice] = useState<{ ok: boolean; text: string } | null>(null);
-  const [autoWinConfig, setAutoWinConfig] = useState({ enabled: true, delayHours: 48, skipSundays: true });
+  const [autoWinConfig, setAutoWinConfig] = useState({ enabled: true, delayHours: 24, skipSundays: true });
   const [autoWinSaving, setAutoWinSaving] = useState(false);
   const [autoWinNotice, setAutoWinNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -2347,9 +2347,9 @@ function AISettings() {
               disabled={!isAdmin || !autoWinConfig.enabled}
               className="input w-full rounded-xl text-sm"
             >
-              <option value={24}>24 horas</option>
-              <option value={48}>48 horas (recomendado)</option>
-              <option value={72}>72 horas</option>
+              <option value={24}>24 horas desde salida a reparto (recomendado)</option>
+              <option value={48}>48 horas desde salida a reparto</option>
+              <option value={72}>72 horas desde salida a reparto</option>
             </select>
           </div>
           <div className="flex items-end pb-2">

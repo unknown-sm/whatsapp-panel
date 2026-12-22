@@ -26,6 +26,7 @@ router.post("/deals", authenticate, ctrl.createDeal);
 router.get("/deals/:id", authenticate, ctrl.getDealById);
 router.patch("/deals/:id", authenticate, ctrl.updateDeal);
 router.patch("/deals/:id/order-stage", authenticate, ctrl.updateDealOrderStage);
+router.patch("/deals/:id/reschedule", authenticate, ctrl.rescheduleDeal);
 router.delete("/deals/:id", authenticate, requireAdmin, ctrl.deleteDeal);
 router.post("/deals/move", authenticate, ctrl.moveDeal);
 

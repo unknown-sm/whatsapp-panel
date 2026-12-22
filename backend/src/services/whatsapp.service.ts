@@ -22,7 +22,13 @@ import { hasExplicitOrderOrDeliverySignal, isConsultativeDiscoveryTurn } from ".
 import { prepareBotResponse, sanitizePromoOpenerText, isGenericOrEmojiContactName, shouldUpgradeContactName } from "./bot-response.service";
 import { normalizeParaguayPhone } from "./contact-import.service";
 import { MessageBatcher } from "./message-batcher.service";
-import { createOrUpdateOrderDealForContact, dispatchOrderCreatedToMeta } from "./pipeline.service";
+import {
+  applyInboundRescheduleToOpenDeals,
+  createOrUpdateOrderDealForContact,
+  dispatchOrderCreatedToMeta,
+  parseRescheduleSignal,
+  promoteGpsReceivedDealsForContact,
+} from "./pipeline.service";
 import { getDispatchConfig, getDispatchWindowStatus, getParaguayClockNow, isEncomiendaText } from "./dispatch.service";
 import { detectInteriorTrustNeed, getEncomiendaProofConfig, selectEncomiendaProofPhotos } from "./encomienda-proof.service";
 import { cacheExternalProductImageLocally } from "./image-compat.service";
@@ -647,7 +653,7 @@ export async function processIncomingMessage(data: any, organizationId?: string)
         continue;
       }
 
-      // Siempre que llegue un pin GPS: limpiar Falta GPS. Solo marcar GPS recibido si NO es encomienda (para no mezclar con delivery).
+      // Siempre que llegue un pin GPS: limpiar Falta GPS, promover pedido de delivery a Listo para Despacho (salvo reprogramado) y marcar GPS recibido si NO es encomienda.
       if (location) {
         removeContactTagByName(contact.id, "Falta GPS").catch(() => {});
         const [contactTagRows, openDealsForGps] = await Promise.all([
@@ -669,16 +675,7 @@ export async function processIncomingMessage(data: any, organizationId?: string)
         if (!isContactEncomienda) {
           ensureContactTag(contact.id, "GPS recibido", "#10B981").catch(() => {});
         }
-        Promise.all(
-          openDealsForGps
-            .filter((d) => (d.tags || []).some((t) => /falta-gps|falta gps/i.test(t)))
-            .map((d) =>
-              prisma.deal.update({
-                where: { id: d.id },
-                data: { tags: (d.tags || []).filter((t) => !/falta-gps|falta gps/i.test(t)) },
-              }),
-            ),
-        ).catch(() => {});
+        promoteGpsReceivedDealsForContact(contact.id, conversation.orgId || contact.orgId || orgId).catch(() => {});
         if (conversation.humanTakeover || conversation.status === "waiting_agent") {
           notifyTelegramEscalation(conversation.orgId || contact.orgId || orgId, {
             contactName: contact.name,
@@ -689,6 +686,11 @@ export async function processIncomingMessage(data: any, organizationId?: string)
             appUrl: resolveAppUrl(),
           }).catch(() => {});
         }
+      }
+
+      // Detectar si el cliente pide reprogramar un pedido abierto ("para el jueves", "otro día", etc.)
+      if (!location && text.trim()) {
+        applyInboundRescheduleToOpenDeals(contact.id, text).catch(() => {});
       }
 
       // Auto-reactivación inteligente de la IA tras inactividad humana o entrada por nueva promo/anuncio
@@ -1624,6 +1626,23 @@ async function processBotFlow(conversation: any, userMessage: string) {
             ];
             let createdDealId: string | undefined;
             try {
+              const effectiveOrgId = conversation.orgId || contact.orgId || "";
+              const hasGpsNow = contact.latitude !== null && contact.latitude !== undefined;
+              const dispatchCfgForOrder = effectiveOrgId
+                ? await getDispatchConfig(effectiveOrgId).catch(() => null)
+                : null;
+              const dispatchOpenForToday = dispatchCfgForOrder
+                ? getDispatchWindowStatus(dispatchCfgForOrder).isOpenForToday
+                : true;
+              let rescheduleSignal = null;
+              for (const m of [...aiMessages].reverse()) {
+                if (m.role !== "user") continue;
+                const s = parseRescheduleSignal(m.content || "", { fromCustomer: true });
+                if (s) {
+                  rescheduleSignal = s;
+                  break;
+                }
+              }
               const { deal } = await createOrUpdateOrderDealForContact({
                 contactId: contact.id,
                 contactName: contact.name,
@@ -1632,6 +1651,9 @@ async function processBotFlow(conversation: any, userMessage: string) {
                 summary: prepared.confirmedOrder.summary,
                 value: prepared.confirmedOrder.value,
                 city: prepared.confirmedOrder.city,
+                hasGps: hasGpsNow,
+                reschedule: rescheduleSignal,
+                dispatchOpenForToday,
                 ...(confirmedExtraTags.length > 0 ? { extraTags: confirmedExtraTags } : {}),
               });
               createdDealId = deal.id;

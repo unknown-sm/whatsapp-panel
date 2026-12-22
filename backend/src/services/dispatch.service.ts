@@ -14,6 +14,14 @@ import {
   sendTelegramHtml,
   type TelegramInlineButton,
 } from "./telegram.service";
+import {
+  getParaguayDateKey,
+  TAG_HUMAN_RECONFIRMED,
+  TAG_IN_TRANSIT,
+  TAG_RESCHEDULED,
+  TAG_UNDATED_DEFER,
+  withDispatchTimestamp,
+} from "./pipeline.service";
 
 const DISPATCH_CONFIG_PREFIX = "dispatch_config_";
 const MAX_TELEGRAM_LEN = 3800;
@@ -138,7 +146,7 @@ export function getDispatchWindowStatus(
   const clock = getParaguayClockNow(now);
   const cutoffTime = isValidSendTime(config.cutoffTime || "") ? config.cutoffTime.trim() : "13:00";
   const cutoffMinutes = parseTimeToMinutes(cutoffTime, 13 * 60);
-  const autoTransitMinutes = Math.max(0, Math.min(180, Math.round(Number(config.autoTransitMinutes ?? 15))));
+  const autoTransitMinutes = Math.max(0, Math.min(180, Math.round(Number(config.autoTransitMinutes ?? 0))));
   const includeDays = Array.isArray(config.includeDays) && config.includeDays.length > 0
     ? config.includeDays
     : [1, 2, 3, 4, 5, 6];
@@ -469,7 +477,7 @@ export async function getDispatchConfig(orgId: string): Promise<DispatchConfig> 
     enabled: true,
     sendTime: "13:05",
     cutoffTime: "13:00",
-    autoTransitMinutes: 15,
+    autoTransitMinutes: 0,
     includeDays: [1, 2, 3, 4, 5, 6],
     lastSentDate: null,
     closedDate: null,
@@ -483,7 +491,7 @@ export async function getDispatchConfig(orgId: string): Promise<DispatchConfig> 
       enabled: parsed.enabled !== false,
       sendTime: isValidSendTime(parsed.sendTime || "") ? parsed.sendTime! : "13:05",
       cutoffTime: isValidSendTime(parsed.cutoffTime || "") ? parsed.cutoffTime! : "13:00",
-      autoTransitMinutes: Number.isFinite(rawAuto) ? Math.max(0, Math.min(180, Math.round(rawAuto))) : 15,
+      autoTransitMinutes: Number.isFinite(rawAuto) ? Math.max(0, Math.min(180, Math.round(rawAuto))) : 0,
       includeDays: Array.isArray(parsed.includeDays) && parsed.includeDays.length > 0
         ? parsed.includeDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
         : [1, 2, 3, 4, 5, 6],
@@ -538,6 +546,97 @@ export async function saveDispatchConfig(
   return next;
 }
 
+/**
+ * En días hábiles, mueve a "Listo para Despacho" los pedidos reprogramados cuya
+ * fecha concreta ya llegó (<= hoy) y que ya tienen GPS en zona delivery normal.
+ */
+export async function promoteDueRescheduledDeals(orgId: string, now = new Date()): Promise<number> {
+  const clock = getParaguayClockNow(now);
+  const extraHolidays = parseHolidayList();
+  const isHoliday =
+    PY_FIXED_HOLIDAYS.has(clock.mmDd) || extraHolidays.has(clock.mmDd) || extraHolidays.has(clock.dateKey);
+  if (isHoliday || clock.weekdayIndex === 0) return 0;
+
+  const openDeals = await prisma.deal.findMany({
+    where: {
+      ...(orgId ? { orgId } : {}),
+      status: "OPEN",
+      expectedCloseDate: { not: null },
+    },
+    include: { contact: { select: { latitude: true, longitude: true } } },
+  });
+
+  let promoted = 0;
+  for (const deal of openDeals) {
+    const tags = deal.tags || [];
+    const lower = tags.map((t) => t.toLowerCase());
+    if (!lower.includes(TAG_RESCHEDULED)) continue;
+    if (lower.includes(TAG_IN_TRANSIT) || lower.includes(TAG_UNDATED_DEFER)) continue;
+    if (lower.some((t) => /falta[- ]?gps|encomienda|zona-alejada/i.test(t))) continue;
+    if (deal.contact?.latitude == null) continue;
+    if (!deal.expectedCloseDate || getParaguayDateKey(deal.expectedCloseDate) > clock.dateKey) continue;
+
+    const nextTags = tags.filter((t) => t.toLowerCase() !== TAG_RESCHEDULED);
+    if (!nextTags.some((t) => t.toLowerCase() === TAG_HUMAN_RECONFIRMED)) {
+      nextTags.push(TAG_HUMAN_RECONFIRMED);
+    }
+    await prisma.deal.update({
+      where: { id: deal.id },
+      data: { tags: nextTags },
+    });
+    promoted += 1;
+  }
+  return promoted;
+}
+
+/**
+ * Promueve a "En Camino / Despachado" todos los pedidos de delivery listos para HOY
+ * (con GPS, sin reprogramar, no encomienda ni zona alejada), guardando despachado-at:<ISO>
+ * para que el auto-ganado de 24h cuente desde la salida real a reparto.
+ */
+export async function promoteReadyDealsForTodayToInTransit(
+  orgId: string,
+  now = new Date(),
+): Promise<number> {
+  const clock = getParaguayClockNow(now);
+  const openDeals = await prisma.deal.findMany({
+    where: { ...(orgId ? { orgId } : {}), status: "OPEN" },
+    include: { contact: { select: { latitude: true, longitude: true, address: true, locationName: true } } },
+  });
+
+  let promotedCount = 0;
+  for (const deal of openDeals) {
+    const tags = deal.tags || [];
+    const lower = tags.map((t) => t.toLowerCase());
+    if (lower.includes(TAG_IN_TRANSIT)) continue;
+    if (lower.includes(TAG_RESCHEDULED) || lower.includes(TAG_UNDATED_DEFER)) continue;
+    if (lower.some((t) => /falta[- ]?gps|encomienda|zona-alejada/i.test(t))) continue;
+    if (isEncomiendaText(`${deal.name || ""} ${deal.notes || ""} ${deal.contact?.address || ""} ${deal.contact?.locationName || ""}`)) continue;
+    if (deal.contact?.latitude == null) continue;
+    if (deal.expectedCloseDate && getParaguayDateKey(deal.expectedCloseDate) > clock.dateKey) continue;
+
+    const isReady =
+      lower.includes(TAG_HUMAN_RECONFIRMED) ||
+      deal.source === "whatsapp_bot" ||
+      lower.some((t) => /pedido-bot/i.test(t));
+    if (!isReady) continue;
+
+    let nextTags = [...tags];
+    if (!lower.includes(TAG_HUMAN_RECONFIRMED)) {
+      nextTags.push(TAG_HUMAN_RECONFIRMED);
+    }
+    nextTags.push(TAG_IN_TRANSIT);
+    nextTags = withDispatchTimestamp(nextTags, now);
+
+    await prisma.deal.update({
+      where: { id: deal.id },
+      data: { tags: nextTags },
+    });
+    promotedCount += 1;
+  }
+  return promotedCount;
+}
+
 export async function markDispatchClosedToday(
   orgId: string,
   options?: { promoteReconfirmed?: boolean; now?: Date },
@@ -549,27 +648,10 @@ export async function markDispatchClosedToday(
     closedAt: now.toISOString(),
   });
 
-  let promotedCount = 0;
-  if (options?.promoteReconfirmed !== false) {
-    const openDeals = await prisma.deal.findMany({
-      where: { ...(orgId ? { orgId } : {}), status: "OPEN" },
-      include: { contact: { select: { latitude: true, longitude: true } } },
-    });
-    for (const deal of openDeals) {
-      const tags = deal.tags || [];
-      const lower = tags.map((t) => t.toLowerCase());
-      const isReconfirmed = lower.includes("reconfirmado-humano");
-      const alreadyInTransit = lower.includes("en-camino");
-      const missingGps = lower.some((t) => /falta-gps|falta gps/i.test(t)) || deal.contact?.latitude == null;
-      if (isReconfirmed && !alreadyInTransit && !missingGps) {
-        await prisma.deal.update({
-          where: { id: deal.id },
-          data: { tags: [...tags, "en-camino"] },
-        });
-        promotedCount += 1;
-      }
-    }
-  }
+  const promotedCount =
+    options?.promoteReconfirmed !== false
+      ? await promoteReadyDealsForTodayToInTransit(orgId, now)
+      : 0;
 
   return { config, status: getDispatchWindowStatus(config, now), promotedCount };
 }
@@ -691,6 +773,9 @@ export async function sendDailyDispatchNow(
 
   if (sentCount > 0) {
     await saveDispatchConfig(orgId, { lastSentDate: clock.dateKey }).catch(() => {});
+    if (options?.isScheduled) {
+      await promoteReadyDealsForTodayToInTransit(orgId, now).catch(() => {});
+    }
   }
 
   return {
@@ -712,6 +797,7 @@ export async function checkScheduledDailyDispatches(now = new Date()): Promise<v
     const orgs = await prisma.organization.findMany({ select: { id: true } });
     for (const org of orgs) {
       try {
+        await promoteDueRescheduledDeals(org.id, now).catch(() => {});
         const [cfg, tgCfg] = await Promise.all([
           getDispatchConfig(org.id),
           getRawTelegramConfig(org.id),

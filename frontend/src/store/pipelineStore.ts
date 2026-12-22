@@ -87,6 +87,7 @@ interface PipelineState {
     dealId: string,
     orderStage: "bot_confirmed" | "human_reconfirmed" | "in_transit" | "delivered" | "cancelled",
   ) => Promise<void>;
+  rescheduleDeal: (dealId: string, date: string) => Promise<void>;
   deleteDeal: (id: string) => Promise<void>;
   fetchStats: (pipelineId: string) => Promise<void>;
 }
@@ -204,6 +205,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
                 stageId: data.stageId || d.stageId,
                 status: data.status || d.status,
                 tags: Array.isArray(data.tags) ? data.tags : d.tags,
+                expectedCloseDate: data.expectedCloseDate ?? d.expectedCloseDate,
                 stage: data.stage || d.stage,
                 contact: data.contact || d.contact,
                 metaOutcomeEvent: data.metaOutcomeEvent ?? d.metaOutcomeEvent,
@@ -216,6 +218,32 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       if (pid) get().fetchStats(pid).catch(() => {});
     } catch (err: any) {
       set({ error: err.response?.data?.error || "Error al actualizar etapa del pedido" });
+    }
+  },
+
+  rescheduleDeal: async (dealId, date) => {
+    try {
+      const { data } = await api.patch(`/api/pipeline/deals/${dealId}/reschedule`, { date });
+      set((state) => ({
+        deals: state.deals.map((d) =>
+          d.id === dealId
+            ? {
+                ...d,
+                stageId: data.stageId || d.stageId,
+                status: data.status || d.status,
+                tags: Array.isArray(data.tags) ? data.tags : d.tags,
+                expectedCloseDate: data.expectedCloseDate ?? d.expectedCloseDate,
+                stage: data.stage || d.stage,
+                contact: data.contact || d.contact,
+              }
+            : d,
+        ),
+      }));
+      const pid = data.pipelineId || get().currentPipeline?.id;
+      if (pid) get().fetchStats(pid).catch(() => {});
+    } catch (err: any) {
+      set({ error: err.response?.data?.error || "Error al reprogramar el pedido" });
+      throw err;
     }
   },
 

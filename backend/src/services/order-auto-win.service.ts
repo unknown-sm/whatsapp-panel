@@ -1,7 +1,7 @@
 import prisma from "../lib/prisma";
 import { getIo } from "../lib/socket";
 import { isExcludedTestContact } from "./meta-conversions.service";
-import { resolveContactSaleOutcome } from "./pipeline.service";
+import { extractInTransitTimestamp, resolveContactSaleOutcome } from "./pipeline.service";
 
 export interface OrderAutoWinConfig {
   enabled: boolean;
@@ -11,7 +11,7 @@ export interface OrderAutoWinConfig {
 
 export const DEFAULT_ORDER_AUTO_WIN_CONFIG: OrderAutoWinConfig = {
   enabled: true,
-  delayHours: 48,
+  delayHours: 24,
   skipSundays: true,
 };
 
@@ -88,6 +88,8 @@ export function isDealEligibleForAutoWin(
     source?: string | null;
     tags?: string[] | null;
     createdAt: Date;
+    updatedAt?: Date | null;
+    expectedCloseDate?: Date | null;
     contactId?: string | null;
     contact?: { phone?: string | null; customFields?: any } | null;
   },
@@ -100,16 +102,44 @@ export function isDealEligibleForAutoWin(
   if (isExcludedTestContact(deal.contact)) return false;
 
   const tags = Array.isArray(deal.tags) ? deal.tags : [];
+  const lowerTags = tags.map((t) => String(t).toLowerCase());
   const isBotOrder =
-    deal.source === "whatsapp_bot" || tags.some((t) => /pedido-bot/i.test(String(t)));
+    deal.source === "whatsapp_bot" || lowerTags.some((t) => /pedido-bot/i.test(t));
   if (!isBotOrder) return false;
 
-  // Seguro anti-falsos positivos: no autocerrar si quedó pendiente de GPS.
-  if (tags.some((t) => /falta[- ]?gps/i.test(String(t)))) {
+  // Seguros anti-falsos positivos: no autocerrar si falta GPS, está reprogramado o diferido sin fecha.
+  if (
+    lowerTags.some(
+      (t) =>
+        /falta[- ]?gps/i.test(t) ||
+        t === "reprogramado" ||
+        t === "otro-dia-sin-fecha",
+    )
+  ) {
     return false;
   }
 
-  return now.getTime() >= computeAutoWinDeadline(deal.createdAt, config).getTime();
+  // No autocerrar un pedido cuya fecha de entrega programada todavía es futura.
+  if (deal.expectedCloseDate && new Date(deal.expectedCloseDate).getTime() > now.getTime()) {
+    return false;
+  }
+
+  // Encomiendas al interior requieren haber sido despachadas manualmente (`en-camino`) primero.
+  const isInTransit = lowerTags.includes("en-camino");
+  const isEncomienda = lowerTags.some((t) => /encomienda/i.test(t));
+  if (isEncomienda && !isInTransit) {
+    return false;
+  }
+
+  // Contar el plazo desde la salida real a reparto (`despachado-at:<ISO>`) si existe.
+  const dispatchedAt = extractInTransitTimestamp(tags);
+  const referenceStart = dispatchedAt
+    ? dispatchedAt
+    : isInTransit && deal.updatedAt
+      ? new Date(deal.updatedAt)
+      : deal.createdAt;
+
+  return now.getTime() >= computeAutoWinDeadline(referenceStart, config).getTime();
 }
 
 export async function getOrderAutoWinConfig(orgId?: string | null): Promise<OrderAutoWinConfig> {
@@ -161,6 +191,8 @@ export async function checkAutoWinConfirmedOrders(
       source: true,
       tags: true,
       createdAt: true,
+      updatedAt: true,
+      expectedCloseDate: true,
       contactId: true,
       contact: { select: { phone: true } },
     },

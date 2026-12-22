@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  computeDashboardCommercialRates,
   computeRatePercent,
   resolveDashboardRangeStart,
 } from "../src/services/analytics.service";
@@ -40,5 +41,20 @@ describe("dashboard-summary helpers", () => {
     assert.equal(computeRatePercent(1, 3), 33);
     assert.equal(computeRatePercent(2, 3), 67);
     assert.equal(computeRatePercent(10, 10), 100);
+  });
+
+  it("computeDashboardCommercialRates separa cierre chat->pedido de efectividad de entrega", () => {
+    const rates = computeDashboardCommercialRates({
+      inboundConversations: 165,
+      openDeals: 8,
+      wonDeals: 10,
+      lostDeals: 2,
+      wonValue: 1_665_000,
+    });
+    assert.equal(rates.validDeals, 18);
+    assert.equal(rates.chatToOrderRate, 11);
+    assert.equal(rates.chatToWonRate, 6);
+    assert.equal(rates.deliveryRate, 83);
+    assert.equal(rates.avgTicketWon, 166_500);
   });
 });

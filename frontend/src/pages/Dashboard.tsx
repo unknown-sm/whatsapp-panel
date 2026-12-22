@@ -1,16 +1,15 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  Bot,
   MessageSquare,
   Clock,
   TrendingUp,
-  DollarSign,
   Target,
-  BarChart3,
-  ArrowUpRight,
   Truck,
   Loader2,
+  ShoppingBag,
+  CheckCircle2,
+  CalendarClock,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import api from "../services/api";
@@ -30,14 +29,23 @@ interface DashboardSummary {
   respondedConversations: number;
   revenue: {
     totalValue: number;
+    validValue: number;
     wonValue: number;
     openValue: number;
+    lostValue: number;
     totalDeals: number;
+    validDeals: number;
     openDeals: number;
     wonDeals: number;
     lostDeals: number;
     conversionRate: number;
+    chatToOrderRate: number;
+    chatToWonRate: number;
+    deliveryRate: number;
+    avgTicketWon: number;
     todayOrders: number;
+    todayOrdersValue: number;
+    needsCoordination: number;
     readyForDispatch: number;
     inTransit: number;
   };
@@ -71,27 +79,38 @@ export default function Dashboard() {
     };
   }, [range]);
 
-  const stats = [
+  const topStats = [
     {
-      label: t("dashboard.active_bots"),
-      value: summary ? String(summary.activeBots) : "—",
-      sub: "En línea para responder",
-      icon: Bot,
-      color: "var(--success)",
-    },
-    {
-      label: t("dashboard.conversations"),
-      value: summary ? String(summary.totalConversations) : "—",
+      label: "Chats recibidos",
+      value: summary ? String(summary.inboundConversations) : "—",
       sub: summary
-        ? summary.waitingAgent > 0
-          ? `${summary.waitingAgent} por atender`
-          : "Sin pendientes"
+        ? `${summary.waitingAgent > 0 ? `${summary.waitingAgent} por atender` : "Sin pendientes"} · ${summary.activeBots} bots`
         : "",
       icon: MessageSquare,
       color: "var(--info)",
     },
     {
-      label: t("dashboard.followups"),
+      label: "Pedidos generados",
+      value: summary ? String(summary.revenue.validDeals) : "—",
+      sub: summary
+        ? summary.revenue.lostDeals > 0
+          ? `Sin cancelados · ${summary.revenue.lostDeals} cancel.`
+          : "Sin cancelados en el período"
+        : "",
+      icon: ShoppingBag,
+      color: "var(--accent)",
+    },
+    {
+      label: "Cierre Chat → Pedido",
+      value: summary ? `${summary.revenue.chatToOrderRate}%` : "—",
+      sub: summary
+        ? `${summary.revenue.validDeals} de ${summary.inboundConversations} chats`
+        : "",
+      icon: TrendingUp,
+      color: "var(--success)",
+    },
+    {
+      label: "Seguimientos",
       value: summary ? String(summary.followUpsSent) : "—",
       sub: summary
         ? `${summary.followUpsReplied} respondieron (${summary.followUpReplyRate}%)`
@@ -99,45 +118,36 @@ export default function Dashboard() {
       icon: Clock,
       color: "var(--warning)",
     },
-    {
-      label: t("dashboard.response_rate"),
-      value: summary ? `${summary.responseRate}%` : "—",
-      sub: summary
-        ? `${summary.respondedConversations} de ${summary.inboundConversations} chats`
-        : "",
-      icon: TrendingUp,
-      color: "var(--accent)",
-    },
   ];
 
   const revenueStats = summary
     ? [
         {
-          label: t("dashboard.pipeline_value"),
-          value: formatGs(summary.revenue.totalValue),
-          sub: `${summary.revenue.totalDeals} pedidos`,
-          icon: DollarSign,
-          color: "var(--accent)",
-        },
-        {
-          label: t("dashboard.won_deals"),
+          label: "Cobrado / Entregado",
           value: formatGs(summary.revenue.wonValue),
-          sub: `${summary.revenue.wonDeals} entregados / ganados`,
+          sub: `${summary.revenue.wonDeals} pedidos · Prom. ${formatGs(summary.revenue.avgTicketWon)}`,
           icon: Target,
           color: "var(--success)",
         },
         {
-          label: t("dashboard.open_deals"),
-          value: String(summary.revenue.openDeals),
-          sub: `${summary.revenue.readyForDispatch} listos · ${summary.revenue.inTransit} en camino`,
-          icon: BarChart3,
+          label: "Por entregar (en curso)",
+          value: formatGs(summary.revenue.openValue),
+          sub: `${summary.revenue.openDeals} pedidos: ${summary.revenue.needsCoordination} coord. · ${summary.revenue.readyForDispatch} listos · ${summary.revenue.inTransit} camino`,
+          icon: Truck,
           color: "var(--info)",
         },
         {
-          label: t("dashboard.conversion"),
-          value: `${summary.revenue.conversionRate}%`,
-          sub: `${summary.revenue.todayOrders} pedidos hoy`,
-          icon: ArrowUpRight,
+          label: "Efectividad de entrega",
+          value: `${summary.revenue.deliveryRate}%`,
+          sub: `${summary.revenue.wonDeals} entregados · ${summary.revenue.lostDeals} cancelados`,
+          icon: CheckCircle2,
+          color: "var(--accent)",
+        },
+        {
+          label: "Pedidos de HOY",
+          value: `${summary.revenue.todayOrders}`,
+          sub: `${formatGs(summary.revenue.todayOrdersValue)} hoy`,
+          icon: CalendarClock,
           color: "var(--warning)",
         },
       ]
@@ -177,7 +187,7 @@ export default function Dashboard() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
-        {stats.map((stat) => (
+        {topStats.map((stat) => (
           <div key={stat.label} className="card flex items-center gap-4">
             <div className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "var(--bg-muted)" }}>
               <stat.icon size={22} style={{ color: stat.color }} />
@@ -192,7 +202,7 @@ export default function Dashboard() {
       </div>
 
       {summary && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           {revenueStats.map((stat) => (
             <div key={stat.label} className="card flex items-center gap-4">
               <div className="w-11 h-11 rounded-xl flex items-center justify-center flex-shrink-0" style={{ background: "var(--bg-muted)" }}>
@@ -201,37 +211,96 @@ export default function Dashboard() {
               <div className="min-w-0">
                 <p className="text-sm" style={{ color: "var(--text-secondary)" }}>{stat.label}</p>
                 <p className="text-2xl font-bold" style={{ color: "var(--text-primary)" }}>{stat.value}</p>
-                {stat.sub && <p className="text-xs text-ink-3 truncate mt-0.5">{stat.sub}</p>}
+                {stat.sub && <p className="text-xs text-ink-3 truncate mt-0.5" title={stat.sub}>{stat.sub}</p>}
               </div>
             </div>
           ))}
         </div>
       )}
 
-      <div className="card !p-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="max-w-xl">
-          <h2 className="text-lg font-semibold mb-1.5" style={{ color: "var(--text-primary)" }}>{t("dashboard.welcome_title")}</h2>
-          <p className="text-sm leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-            {t("dashboard.welcome_text")}
-          </p>
+      {summary && (
+        <div className="card !p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>
+                Embudo comercial del período
+              </h2>
+              <p className="text-xs text-ink-3">
+                La efectividad de entrega se calcula solo sobre pedidos resueltos (entregados vs cancelados), sin castigar pedidos en camino.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => navigate("/conversations")}
+                className="h-9 px-3.5 rounded-xl border border-border text-xs font-semibold text-ink hover:border-violet-500 inline-flex items-center gap-1.5"
+              >
+                <MessageSquare size={14} /> Ir a Conversaciones
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate("/pipeline")}
+                className="h-9 px-3.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Truck size={14} /> Ver Pedidos Confirmados
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            {[
+              {
+                label: "Chats recibidos",
+                count: summary.inboundConversations,
+                pct: 100,
+                hint: "100%",
+                barClass: "bg-sky-500",
+              },
+              {
+                label: "Pedidos generados (sin cancelados)",
+                count: summary.revenue.validDeals,
+                pct: Math.min(100, Math.max(summary.revenue.validDeals > 0 ? 4 : 0, summary.revenue.chatToOrderRate)),
+                hint: `${summary.revenue.chatToOrderRate}% de chats`,
+                barClass: "bg-violet-500",
+              },
+              {
+                label: "Entregados / Cobrados",
+                count: summary.revenue.wonDeals,
+                pct: Math.min(100, Math.max(summary.revenue.wonDeals > 0 ? 4 : 0, summary.revenue.chatToWonRate)),
+                hint: `${summary.revenue.deliveryRate}% efectividad · ${summary.revenue.chatToWonRate}% de chats`,
+                barClass: "bg-emerald-500",
+              },
+            ].map((row) => (
+              <div key={row.label} className="space-y-1">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-ink">{row.label}</span>
+                  <span className="text-ink-3">
+                    <strong className="text-ink">{row.count}</strong> · {row.hint}
+                  </span>
+                </div>
+                <div className="h-2.5 w-full rounded-full bg-[var(--bg-muted)] overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${row.barClass}`}
+                    style={{ width: `${row.pct}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border/60 text-xs">
+            <span className="px-2.5 py-1 rounded-full bg-blue-500/15 text-blue-600 dark:text-blue-300 font-medium">
+              En curso: {summary.revenue.openDeals} ({formatGs(summary.revenue.openValue)})
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-300 font-medium">
+              Cancelados: {summary.revenue.lostDeals} ({formatGs(summary.revenue.lostValue)})
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-medium">
+              Ticket prom. cobrado: {formatGs(summary.revenue.avgTicketWon)}
+            </span>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => navigate("/conversations")}
-            className="h-9 px-3.5 rounded-xl border border-border text-xs font-semibold text-ink hover:border-violet-500 inline-flex items-center gap-1.5"
-          >
-            <MessageSquare size={14} /> Ir a Conversaciones
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate("/pipeline")}
-            className="h-9 px-3.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-          >
-            <Truck size={14} /> Ver Pedidos Confirmados
-          </button>
-        </div>
-      </div>
+      )}
     </div>
   );
 }

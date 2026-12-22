@@ -39,6 +39,24 @@ export function computeRatePercent(numerator: number, denominator: number): numb
   return Math.round((numerator / denominator) * 100);
 }
 
+export function computeDashboardCommercialRates(input: {
+  inboundConversations: number;
+  openDeals: number;
+  wonDeals: number;
+  lostDeals: number;
+  wonValue: number;
+}) {
+  const validDeals = input.wonDeals + input.openDeals;
+  const resolvedDeals = input.wonDeals + input.lostDeals;
+  return {
+    validDeals,
+    chatToOrderRate: computeRatePercent(validDeals, input.inboundConversations),
+    chatToWonRate: computeRatePercent(input.wonDeals, input.inboundConversations),
+    deliveryRate: computeRatePercent(input.wonDeals, resolvedDeals),
+    avgTicketWon: input.wonDeals > 0 ? Math.round(input.wonValue / input.wonDeals) : 0,
+  };
+}
+
 export async function getDashboardSummary(orgId: string, rawRange?: string) {
   const range: DashboardRange =
     rawRange === "today" || rawRange === "7d" || rawRange === "30d" || rawRange === "all"
@@ -63,8 +81,9 @@ export async function getDashboardSummary(orgId: string, rawRange?: string) {
     wonDeals,
     openValueAgg,
     openDeals,
+    lostValueAgg,
     lostDeals,
-    todayOrders,
+    todayOrdersAgg,
     openDealsTags,
   ] = await Promise.all([
     prisma.bot.count({ where: { orgId, isActive: true } }),
@@ -139,9 +158,12 @@ export async function getDashboardSummary(orgId: string, rawRange?: string) {
     prisma.deal.count({ where: { ...dealWhere, status: "WON" } }),
     prisma.deal.aggregate({ where: { ...dealWhere, status: "OPEN" }, _sum: { value: true } }),
     prisma.deal.count({ where: { ...dealWhere, status: "OPEN" } }),
+    prisma.deal.aggregate({ where: { ...dealWhere, status: "LOST" }, _sum: { value: true } }),
     prisma.deal.count({ where: { ...dealWhere, status: "LOST" } }),
-    prisma.deal.count({
+    prisma.deal.aggregate({
       where: { orgId, status: { not: "LOST" }, createdAt: { gte: todayStart } },
+      _count: { id: true },
+      _sum: { value: true },
     }),
     prisma.deal.findMany({
       where: { orgId, status: "OPEN" },
@@ -156,6 +178,18 @@ export async function getDashboardSummary(orgId: string, rawRange?: string) {
     if (lower.includes("en-camino")) inTransit += 1;
     else if (lower.includes("reconfirmado-humano")) readyForDispatch += 1;
   }
+  const needsCoordination = Math.max(0, openDeals - inTransit - readyForDispatch);
+
+  const wonValue = wonValueAgg._sum.value || 0;
+  const openValue = openValueAgg._sum.value || 0;
+  const lostValue = lostValueAgg._sum.value || 0;
+  const commercial = computeDashboardCommercialRates({
+    inboundConversations,
+    openDeals,
+    wonDeals,
+    lostDeals,
+    wonValue,
+  });
 
   return {
     range,
@@ -170,14 +204,23 @@ export async function getDashboardSummary(orgId: string, rawRange?: string) {
     respondedConversations,
     revenue: {
       totalValue: totalValueAgg._sum.value || 0,
-      wonValue: wonValueAgg._sum.value || 0,
-      openValue: openValueAgg._sum.value || 0,
+      validValue: wonValue + openValue,
+      wonValue,
+      openValue,
+      lostValue,
       totalDeals,
+      validDeals: commercial.validDeals,
       openDeals,
       wonDeals,
       lostDeals,
-      conversionRate: computeRatePercent(wonDeals, totalDeals),
-      todayOrders,
+      conversionRate: commercial.chatToOrderRate,
+      chatToOrderRate: commercial.chatToOrderRate,
+      chatToWonRate: commercial.chatToWonRate,
+      deliveryRate: commercial.deliveryRate,
+      avgTicketWon: commercial.avgTicketWon,
+      todayOrders: todayOrdersAgg._count.id || 0,
+      todayOrdersValue: todayOrdersAgg._sum.value || 0,
+      needsCoordination,
       readyForDispatch,
       inTransit,
     },

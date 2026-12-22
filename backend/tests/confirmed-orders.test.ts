@@ -262,6 +262,21 @@ describe("Reprogramación con fecha, timestamps de despacho y lista negra", () =
     });
     assert.equal(futureDateRes.autoStage, null);
     assert.equal(futureDateRes.scheduledForTomorrow, true);
+
+    // Un pedido del domingo (hace 2 días) NO debe marcarse "Despacho mañana" solo porque ya cerró el corte del martes
+    const sundayOrder = new Date("2026-12-20T15:00:00Z");
+    const tuesdayAfterCutoff = new Date("2026-12-22T17:30:00Z");
+    const oldOrderRes = detectHumanOrderFollowUpState({
+      dealCreatedAt: sundayOrder,
+      dealUpdatedAt: sundayOrder,
+      tags: ["pedido-bot", "reconfirmado-humano"],
+      hasGps: true,
+      humanTakeover: true,
+      messages: [],
+      dispatchStatus: { isOpenForToday: false, autoTransitMinutes: 0 },
+      now: tuesdayAfterCutoff,
+    });
+    assert.notEqual(oldOrderRes.scheduledForTomorrow, true);
   });
 
   it("computeNextDeliveryDate salta domingos cuando despacho cerró el sábado", () => {

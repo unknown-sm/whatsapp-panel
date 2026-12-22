@@ -63,6 +63,7 @@ export interface DispatchWindowStatusInfo {
 
 interface ConfirmedOrdersBoardProps {
   deals: Deal[];
+  error?: string | null;
   dispatchStatus?: DispatchWindowStatusInfo | null;
   dispatchActionLoading?: boolean;
   dispatchStatusNotice?: { ok: boolean; text: string } | null;
@@ -293,6 +294,7 @@ const COLUMNS: Array<{
 
 export default function ConfirmedOrdersBoard({
   deals,
+  error,
   dispatchStatus,
   dispatchActionLoading = false,
   dispatchStatusNotice,
@@ -477,19 +479,11 @@ export default function ConfirmedOrdersBoard({
   async function handleStageMove(deal: Deal, targetStage: ConfirmedOrderStage) {
     const current = deriveConfirmedOrderStage(deal);
     if (current === targetStage) return;
-    if (targetStage === "delivered") {
-      if (!confirm(`¿Marcar "${deal.name}" como ENTREGADO / COBRADO (${formatMoney(deal.value, deal.currency)})?`)) {
-        return;
-      }
-    }
-    if (targetStage === "cancelled") {
-      if (!confirm(`¿Marcar "${deal.name}" como CANCELADO / NO RECIBIÓ? Pasará a Venta Perdida.`)) {
-        return;
-      }
-    }
     setBusyDealId(deal.id);
     try {
       await onChangeOrderStage(deal.id, targetStage);
+    } catch {
+      // El error se muestra en el banner superior desde el store
     } finally {
       setBusyDealId(null);
     }
@@ -512,6 +506,15 @@ export default function ConfirmedOrdersBoard({
 
   return (
     <div className="space-y-4">
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs font-medium text-rose-600 dark:text-rose-300 flex items-center gap-2"
+        >
+          <AlertTriangle size={14} className="flex-shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
       {/* ── Barra de estado del despacho de hoy ── */}
       {dispatchStatus && (
         <div
@@ -955,6 +958,7 @@ function OrderCard({
   const { attributes, listeners, setNodeRef, transform } = useDraggable({ id: deal.id });
   const [copied, setCopied] = useState(false);
   const [showReschedule, setShowReschedule] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [savingReschedule, setSavingReschedule] = useState(false);
 
@@ -1018,8 +1022,13 @@ function OrderCard({
             : "border-border"
       } ${isBusy ? "opacity-60 pointer-events-none" : ""}`}
     >
-      {/* Cabecera: fecha relativa + drag handle */}
-      <div className="flex items-center justify-between gap-2 mb-2">
+      {/* Cabecera: arrastrable completa + botones protegidos */}
+      <div
+        {...listeners}
+        {...attributes}
+        className="flex items-center justify-between gap-2 mb-2 cursor-grab active:cursor-grabbing select-none"
+        title="Arrastrá desde acá para mover de columna"
+      >
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <span
             className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full ${
@@ -1084,7 +1093,10 @@ function OrderCard({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1 flex-shrink-0">
+        <div
+          className="flex items-center gap-1 flex-shrink-0"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
           <button
             type="button"
             onClick={() => onEditDeal(deal)}
@@ -1093,15 +1105,9 @@ function OrderCard({
           >
             <Edit3 size={13} />
           </button>
-          <button
-            type="button"
-            {...listeners}
-            {...attributes}
-            className="p-1 rounded text-ink-3 hover:text-ink cursor-grab active:cursor-grabbing"
-            title="Arrastrar a otra columna"
-          >
+          <span className="p-1 rounded text-ink-3 pointer-events-none" title="Arrastrar a otra columna">
             <GripVertical size={14} />
-          </button>
+          </span>
         </div>
       </div>
 
@@ -1187,13 +1193,23 @@ function OrderCard({
         )}
 
         {columnId === "human_reconfirmed" && (
-          <button
-            type="button"
-            onClick={() => onMoveStage(deal, "in_transit")}
-            className="h-7 px-2.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 ml-auto"
-          >
-            <Truck size={12} /> En camino
-          </button>
+          <div className="flex items-center gap-1 ml-auto">
+            <button
+              type="button"
+              onClick={() => onMoveStage(deal, "in_transit")}
+              className="h-7 px-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+            >
+              <Truck size={12} /> En camino
+            </button>
+            <button
+              type="button"
+              onClick={() => onMoveStage(deal, "delivered")}
+              className="h-7 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+              title="Marcar entregado directamente"
+            >
+              <Trophy size={12} /> Entregado
+            </button>
+          </div>
         )}
 
         {columnId === "in_transit" && (
@@ -1207,15 +1223,58 @@ function OrderCard({
         )}
 
         {isPending && (
-          <button
-            type="button"
-            onClick={() => onMoveStage(deal, "cancelled")}
-            className="h-7 w-7 rounded-lg border border-border text-ink-3 hover:text-rose-500 hover:border-rose-500/40 inline-flex items-center justify-center"
-            title="Marcar como cancelado / no recibió"
-          >
-            <XCircle size={13} />
-          </button>
+          confirmCancel ? (
+            <div className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmCancel(false);
+                  onMoveStage(deal, "cancelled");
+                }}
+                className="h-7 px-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-semibold"
+              >
+                ¿Cancelar?
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmCancel(false)}
+                className="h-7 w-6 rounded-lg border border-border text-ink-3 hover:text-ink inline-flex items-center justify-center"
+                title="No cancelar"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmCancel(true)}
+              className="h-7 w-7 rounded-lg border border-border text-ink-3 hover:text-rose-500 hover:border-rose-500/40 inline-flex items-center justify-center"
+              title="Marcar como cancelado / no recibió"
+            >
+              <XCircle size={13} />
+            </button>
+          )
         )}
+      </div>
+
+      {/* Selector directo de etapa (siempre visible, ideal en PWA/móvil) */}
+      <div className="mt-2 flex items-center justify-between gap-2">
+        <span className="text-[10.5px] text-ink-3">Etapa:</span>
+        <select
+          value={columnId}
+          onChange={(e) => {
+            const next = e.target.value as ConfirmedOrderStage;
+            if (next !== columnId) onMoveStage(deal, next);
+          }}
+          className="h-7 text-[11px] px-2 rounded-lg border border-border bg-background text-ink flex-1 min-w-0"
+          aria-label="Cambiar etapa del pedido"
+        >
+          <option value="bot_confirmed">Por coordinar</option>
+          <option value="human_reconfirmed">Listo para Despacho</option>
+          <option value="in_transit">En Camino / Despachado</option>
+          <option value="delivered">Entregado / Cobrado</option>
+          <option value="cancelled">Cancelado / No recibió</option>
+        </select>
       </div>
 
       {isPending && showReschedule && onRescheduleDeal && (

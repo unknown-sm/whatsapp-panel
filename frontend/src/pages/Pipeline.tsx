@@ -37,7 +37,7 @@ export default function Pipeline() {
   const { user } = useAuthStore();
   const isAdmin = user?.role === "ADMIN";
   const {
-    pipelines, deals, isLoading, stats,
+    pipelines, deals, isLoading, error, stats,
     fetchPipelines, fetchDeals, moveDeal, updateDealOrderStage, rescheduleDeal, createDeal, updateDeal, deleteDeal, fetchStats,
   } = usePipelineStore();
 
@@ -489,6 +489,7 @@ export default function Pipeline() {
         ) : (
           <ConfirmedOrdersBoard
             deals={deals}
+            error={error}
             dispatchStatus={dispatchStatus}
             dispatchActionLoading={dispatchActionLoading}
             dispatchStatusNotice={dispatchStatusNotice}

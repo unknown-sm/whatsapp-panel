@@ -195,9 +195,11 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
   },
 
   updateDealOrderStage: async (dealId, orderStage) => {
+    set({ error: null });
     try {
       const { data } = await api.patch(`/api/pipeline/deals/${dealId}/order-stage`, { orderStage });
       set((state) => ({
+        error: null,
         deals: state.deals.map((d) =>
           d.id === dealId
             ? {
@@ -210,6 +212,12 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
                 contact: data.contact || d.contact,
                 metaOutcomeEvent: data.metaOutcomeEvent ?? d.metaOutcomeEvent,
                 metaOutcomeEventSentAt: data.metaOutcomeEventSentAt ?? d.metaOutcomeEventSentAt,
+                orderTracking: {
+                  humanContacted: true,
+                  autoStage: null,
+                  stateLabel: "manual",
+                  scheduledForTomorrow: false,
+                },
               }
             : d,
         ),
@@ -218,13 +226,16 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
       if (pid) get().fetchStats(pid).catch(() => {});
     } catch (err: any) {
       set({ error: err.response?.data?.error || "Error al actualizar etapa del pedido" });
+      throw err;
     }
   },
 
   rescheduleDeal: async (dealId, date) => {
+    set({ error: null });
     try {
       const { data } = await api.patch(`/api/pipeline/deals/${dealId}/reschedule`, { date });
       set((state) => ({
+        error: null,
         deals: state.deals.map((d) =>
           d.id === dealId
             ? {
@@ -235,6 +246,12 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
                 expectedCloseDate: data.expectedCloseDate ?? d.expectedCloseDate,
                 stage: data.stage || d.stage,
                 contact: data.contact || d.contact,
+                orderTracking: {
+                  humanContacted: true,
+                  autoStage: null,
+                  stateLabel: "manual",
+                  scheduledForTomorrow: false,
+                },
               }
             : d,
         ),

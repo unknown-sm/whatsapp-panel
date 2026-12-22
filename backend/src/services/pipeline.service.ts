@@ -555,7 +555,8 @@ export function detectHumanOrderFollowUpState(params: {
     const ds = params.dispatchStatus;
     if (!ds) return base;
     if (!ds.isOpenForToday) {
-      return { ...base, scheduledForTomorrow: true };
+      const createdKey = getParaguayDateKey(new Date(params.dealCreatedAt));
+      return createdKey === todayKey ? { ...base, scheduledForTomorrow: true } : base;
     }
     if (
       ds.autoTransitMinutes > 0 &&

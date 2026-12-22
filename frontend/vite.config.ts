@@ -27,6 +27,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ["**/*.{js,css,html,svg,png,woff2}"],
+        navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -35,6 +36,10 @@ export default defineConfig({
           },
           {
             urlPattern: /\/api\/.*/i,
+            handler: "NetworkOnly",
+          },
+          {
+            urlPattern: /\/uploads\/.*/i,
             handler: "NetworkOnly",
           },
         ],

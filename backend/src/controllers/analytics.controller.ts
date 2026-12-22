@@ -71,6 +71,17 @@ export async function getOverviewStats(req: Request, res: Response) {
   }
 }
 
+export async function getDashboardSummary(req: Request, res: Response) {
+  try {
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const data = await analyticsService.getDashboardSummary(orgId, req.query.range as string);
+    res.json(data);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
 export async function getRevenueBySource(req: Request, res: Response) {
   try {
     const orgId = requireOrgId(req, res);

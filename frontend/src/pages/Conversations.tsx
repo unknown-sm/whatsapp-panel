@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
 import api from "../services/api";
 import { io } from "socket.io-client";
@@ -10,6 +11,7 @@ import {
   AlertCircle, AlertTriangle, UserCheck, ArrowRight, ArrowLeft, Hash, Plus, Loader2,
   FileText, Mic, Bot, Pause, Play,
   Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info, Copy, Pencil, Upload, Eye,
+  ExternalLink, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { Avatar } from "../components/ui/Avatar";
 import { Badge } from "../components/ui/Badge";
@@ -2743,12 +2745,112 @@ function LocationContent({ msg, contact, deal }: { msg: any; contact?: Conversat
 function MediaContent({ msg }: { msg: any }) {
   const url = msg.mediaUrl;
   const type = msg.type;
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setLightboxOpen(false);
+        setZoomed(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxOpen]);
 
   if (type === "image" || type === "sticker") {
     return (
-      <a href={url} target="_blank" rel="noopener noreferrer" className="block">
-        <img src={url} alt={msg.mediaFilename || "imagen"} className="rounded-md max-w-full max-h-80 object-cover" loading="lazy" />
-      </a>
+      <>
+        <button
+          type="button"
+          onClick={() => {
+            setZoomed(false);
+            setLightboxOpen(true);
+          }}
+          className="block rounded-md overflow-hidden cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-violet-500"
+          title="Ver imagen en grande"
+        >
+          <img src={url} alt={msg.mediaFilename || "imagen"} className="rounded-md max-w-full max-h-80 object-cover" loading="lazy" />
+        </button>
+        {lightboxOpen &&
+          createPortal(
+            <div
+              className="fixed inset-0 z-[9999] bg-black/90 flex flex-col"
+              role="dialog"
+              aria-modal="true"
+              onClick={() => {
+                setLightboxOpen(false);
+                setZoomed(false);
+              }}
+            >
+              <div
+                className="flex items-center justify-between gap-2 px-4 py-3 bg-black/60 border-b border-white/10"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <span className="text-xs text-white/80 truncate">{msg.mediaFilename || "Imagen"}</span>
+                <div className="flex items-center gap-2 flex-shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setZoomed((z) => !z)}
+                    className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-medium inline-flex items-center gap-1"
+                    title={zoomed ? "Ajustar a pantalla" : "Ampliar"}
+                  >
+                    {zoomed ? <ZoomOut size={14} /> : <ZoomIn size={14} />}
+                    <span className="hidden sm:inline">{zoomed ? "Ajustar" : "Zoom"}</span>
+                  </button>
+                  <a
+                    href={url}
+                    download={msg.mediaFilename || "imagen"}
+                    className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-medium inline-flex items-center gap-1"
+                    title="Descargar imagen"
+                  >
+                    <Download size={14} />
+                    <span className="hidden sm:inline">Descargar</span>
+                  </a>
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-medium inline-flex items-center gap-1"
+                    title="Abrir en otra pestaña"
+                  >
+                    <ExternalLink size={14} />
+                    <span className="hidden sm:inline">Pestaña</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLightboxOpen(false);
+                      setZoomed(false);
+                    }}
+                    className="h-8 w-8 rounded-lg bg-white/10 hover:bg-white/20 text-white inline-flex items-center justify-center"
+                    title="Cerrar (Esc)"
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 overflow-auto flex items-center justify-center p-4">
+                <img
+                  src={url}
+                  alt={msg.mediaFilename || "imagen"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setZoomed((z) => !z);
+                  }}
+                  className={
+                    zoomed
+                      ? "max-w-none cursor-zoom-out rounded"
+                      : "max-h-[85vh] max-w-[92vw] object-contain cursor-zoom-in rounded shadow-2xl"
+                  }
+                />
+              </div>
+            </div>,
+            document.body,
+          )}
+      </>
     );
   }
 

@@ -1503,15 +1503,16 @@ export async function deleteDeal(id: string) {
 
 // ─── Stats ─────────────────────────────────────────
 
-export async function getRevenueSummary() {
+export async function getRevenueSummary(orgId?: string) {
+  const whereOrg = orgId ? { orgId } : {};
   const [totalValue, totalDeals, wonValue, wonDeals, openValue, openDeals, avgDealValue] = await Promise.all([
-    prisma.deal.aggregate({ _sum: { value: true } }),
-    prisma.deal.count(),
-    prisma.deal.aggregate({ where: { status: "WON" }, _sum: { value: true } }),
-    prisma.deal.count({ where: { status: "WON" } }),
-    prisma.deal.aggregate({ where: { status: "OPEN" }, _sum: { value: true } }),
-    prisma.deal.count({ where: { status: "OPEN" } }),
-    prisma.deal.aggregate({ _avg: { value: true } }),
+    prisma.deal.aggregate({ where: whereOrg, _sum: { value: true } }),
+    prisma.deal.count({ where: whereOrg }),
+    prisma.deal.aggregate({ where: { ...whereOrg, status: "WON" }, _sum: { value: true } }),
+    prisma.deal.count({ where: { ...whereOrg, status: "WON" } }),
+    prisma.deal.aggregate({ where: { ...whereOrg, status: "OPEN" }, _sum: { value: true } }),
+    prisma.deal.count({ where: { ...whereOrg, status: "OPEN" } }),
+    prisma.deal.aggregate({ where: whereOrg, _avg: { value: true } }),
   ]);
 
   return {

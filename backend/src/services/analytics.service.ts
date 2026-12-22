@@ -1,4 +1,188 @@
 import prisma from "../lib/prisma";
+import { BLACKLIST_TAG_PRISMA_OR } from "./blacklist.service";
+
+export type DashboardRange = "today" | "7d" | "30d" | "all";
+
+function getParaguayTodayKey(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Asuncion",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const y = parts.find((p) => p.type === "year")?.value || "2026";
+  const m = parts.find((p) => p.type === "month")?.value || "01";
+  const d = parts.find((p) => p.type === "day")?.value || "01";
+  return `${y}-${m}-${d}`;
+}
+
+export function resolveDashboardRangeStart(
+  range: DashboardRange,
+  now = new Date(),
+): Date | null {
+  if (range === "all") return null;
+  const todayKey = getParaguayTodayKey(now);
+  const [y, m, d] = todayKey.split("-").map(Number);
+  const daysBack = range === "today" ? 0 : range === "7d" ? 6 : 29;
+  const target = new Date(Date.UTC(y, m - 1, d - daysBack));
+  const yy = target.getUTCFullYear();
+  const mm = String(target.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(target.getUTCDate()).padStart(2, "0");
+  // 00:00 America/Asuncion (UTC-3) = 03:00 UTC
+  return new Date(`${yy}-${mm}-${dd}T03:00:00.000Z`);
+}
+
+export function computeRatePercent(numerator: number, denominator: number): number {
+  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator <= 0) {
+    return 0;
+  }
+  return Math.round((numerator / denominator) * 100);
+}
+
+export async function getDashboardSummary(orgId: string, rawRange?: string) {
+  const range: DashboardRange =
+    rawRange === "today" || rawRange === "7d" || rawRange === "30d" || rawRange === "all"
+      ? rawRange
+      : "30d";
+  const startDate = resolveDashboardRangeStart(range);
+  const todayStart = resolveDashboardRangeStart("today")!;
+  const blacklistSomeFilter = { tags: { some: { tag: { OR: BLACKLIST_TAG_PRISMA_OR } } } };
+  const dealWhere = { orgId, ...(startDate ? { createdAt: { gte: startDate } } : {}) };
+
+  const [
+    activeBots,
+    totalConversations,
+    waitingAgent,
+    followUpsSent,
+    followUpsReplied,
+    inboundConversations,
+    respondedConversations,
+    totalValueAgg,
+    totalDeals,
+    wonValueAgg,
+    wonDeals,
+    openValueAgg,
+    openDeals,
+    lostDeals,
+    todayOrders,
+    openDealsTags,
+  ] = await Promise.all([
+    prisma.bot.count({ where: { orgId, isActive: true } }),
+    prisma.conversation.count({
+      where: {
+        orgId,
+        contact: { NOT: blacklistSomeFilter },
+        ...(startDate ? { updatedAt: { gte: startDate } } : {}),
+      },
+    }),
+    prisma.conversation.count({
+      where: {
+        orgId,
+        status: "waiting_agent",
+        contact: { NOT: blacklistSomeFilter },
+      },
+    }),
+    prisma.followUpAttempt.count({
+      where: {
+        status: "sent",
+        conversation: { orgId },
+        ...(startDate ? { sentAt: { gte: startDate } } : {}),
+      },
+    }),
+    prisma.followUpAttempt.count({
+      where: {
+        status: "sent",
+        replied: true,
+        conversation: { orgId },
+        ...(startDate ? { sentAt: { gte: startDate } } : {}),
+      },
+    }),
+    prisma.conversation.count({
+      where: {
+        orgId,
+        contact: { NOT: blacklistSomeFilter },
+        messages: {
+          some: {
+            direction: "inbound",
+            ...(startDate ? { timestamp: { gte: startDate } } : {}),
+          },
+        },
+      },
+    }),
+    prisma.conversation.count({
+      where: {
+        orgId,
+        contact: { NOT: blacklistSomeFilter },
+        AND: [
+          {
+            messages: {
+              some: {
+                direction: "inbound",
+                ...(startDate ? { timestamp: { gte: startDate } } : {}),
+              },
+            },
+          },
+          {
+            messages: {
+              some: {
+                direction: "outbound",
+                ...(startDate ? { timestamp: { gte: startDate } } : {}),
+              },
+            },
+          },
+        ],
+      },
+    }),
+    prisma.deal.aggregate({ where: dealWhere, _sum: { value: true } }),
+    prisma.deal.count({ where: dealWhere }),
+    prisma.deal.aggregate({ where: { ...dealWhere, status: "WON" }, _sum: { value: true } }),
+    prisma.deal.count({ where: { ...dealWhere, status: "WON" } }),
+    prisma.deal.aggregate({ where: { ...dealWhere, status: "OPEN" }, _sum: { value: true } }),
+    prisma.deal.count({ where: { ...dealWhere, status: "OPEN" } }),
+    prisma.deal.count({ where: { ...dealWhere, status: "LOST" } }),
+    prisma.deal.count({
+      where: { orgId, status: { not: "LOST" }, createdAt: { gte: todayStart } },
+    }),
+    prisma.deal.findMany({
+      where: { orgId, status: "OPEN" },
+      select: { tags: true },
+    }),
+  ]);
+
+  let readyForDispatch = 0;
+  let inTransit = 0;
+  for (const deal of openDealsTags) {
+    const lower = (deal.tags || []).map((t) => t.toLowerCase());
+    if (lower.includes("en-camino")) inTransit += 1;
+    else if (lower.includes("reconfirmado-humano")) readyForDispatch += 1;
+  }
+
+  return {
+    range,
+    activeBots,
+    totalConversations,
+    waitingAgent,
+    followUpsSent,
+    followUpsReplied,
+    followUpReplyRate: computeRatePercent(followUpsReplied, followUpsSent),
+    responseRate: computeRatePercent(respondedConversations, inboundConversations),
+    inboundConversations,
+    respondedConversations,
+    revenue: {
+      totalValue: totalValueAgg._sum.value || 0,
+      wonValue: wonValueAgg._sum.value || 0,
+      openValue: openValueAgg._sum.value || 0,
+      totalDeals,
+      openDeals,
+      wonDeals,
+      lostDeals,
+      conversionRate: computeRatePercent(wonDeals, totalDeals),
+      todayOrders,
+      readyForDispatch,
+      inTransit,
+    },
+  };
+}
 
 export async function getMessagesOverTime(days: number = 30, orgId?: string) {
   const startDate = new Date();

@@ -266,7 +266,7 @@ export async function deleteDeal(req: Request, res: Response) {
 
 export async function getRevenueSummary(req: Request, res: Response) {
   try {
-    const summary = await pipelineService.getRevenueSummary();
+    const summary = await pipelineService.getRevenueSummary(getOrgId(req));
     res.json(summary);
   } catch (err: any) {
     res.status(500).json({ error: err.message });

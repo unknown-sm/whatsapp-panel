@@ -23,9 +23,11 @@ import { prepareBotResponse, sanitizePromoOpenerText, isGenericOrEmojiContactNam
 import { normalizeParaguayPhone } from "./contact-import.service";
 import { MessageBatcher } from "./message-batcher.service";
 import {
+  applyInboundPaymentReceiptToOpenDeals,
   applyInboundRescheduleToOpenDeals,
   createOrUpdateOrderDealForContact,
   dispatchOrderCreatedToMeta,
+  markOpenDealInTransitFromHumanMessage,
   parseRescheduleSignal,
   promoteGpsReceivedDealsForContact,
 } from "./pipeline.service";
@@ -364,6 +366,7 @@ export async function processIncomingMessage(data: any, organizationId?: string)
           },
         });
         removeContactTagByName(contact.id, "Cliente desatendido").catch(() => {});
+        markOpenDealInTransitFromHumanMessage(contact.id, echo.text || echoTranscription || "").catch(() => {});
         sessionService.trackOutbound(contact.id).catch(() => {});
         import("./followup.service").then((m) => m.refreshFollowUpSchedule(conv.id)).catch(() => {});
         getIo().emit("message:new", { ...echoMsg, timestamp: echoMsg.timestamp.toISOString() });
@@ -691,6 +694,15 @@ export async function processIncomingMessage(data: any, organizationId?: string)
       // Detectar si el cliente pide reprogramar un pedido abierto ("para el jueves", "otro día", etc.)
       if (!location && text.trim()) {
         applyInboundRescheduleToOpenDeals(contact.id, text).catch(() => {});
+      }
+      // Detectar comprobante de transferencia para marcar pago-recibido en pedidos abiertos
+      const receiptText = `${text || ""} ${transcription || ""}`.trim();
+      if (receiptText) {
+        applyInboundPaymentReceiptToOpenDeals(
+          contact.id,
+          receiptText,
+          conversation.orgId || contact.orgId || orgId,
+        ).catch(() => {});
       }
 
       // Auto-reactivación inteligente de la IA tras inactividad humana o entrada por nueva promo/anuncio
@@ -1627,7 +1639,11 @@ async function processBotFlow(conversation: any, userMessage: string) {
             let createdDealId: string | undefined;
             try {
               const effectiveOrgId = conversation.orgId || contact.orgId || "";
-              const hasGpsNow = contact.latitude !== null && contact.latitude !== undefined;
+              const freshContact = await prisma.contact
+                .findUnique({ where: { id: contact.id }, select: { latitude: true } })
+                .catch(() => null);
+              const latestLat = freshContact?.latitude ?? contact.latitude;
+              const hasGpsNow = latestLat !== null && latestLat !== undefined;
               const dispatchCfgForOrder = effectiveOrgId
                 ? await getDispatchConfig(effectiveOrgId).catch(() => null)
                 : null;
@@ -2134,13 +2150,15 @@ export async function checkHumanHandoffTimeouts(
     });
 
     if (action === "release_to_ai") {
-      const { humanTakeoverAt: _h, unattendedTagAppliedAt: _u, ...restVars } = clearConversationTelegramAlerts(vars);
+      const { humanTakeoverAt, unattendedTagAppliedAt: _u, ...restVars } = clearConversationTelegramAlerts(vars);
+      const savedHumanReplyAt =
+        typeof humanTakeoverAt === "string" ? humanTakeoverAt : lastActivityAt.toISOString();
       await prisma.conversation.update({
         where: { id: conv.id },
         data: {
           status: "active",
           humanTakeover: false,
-          contextVars: restVars,
+          contextVars: { ...restVars, lastHumanReplyAt: savedHumanReplyAt },
         },
       });
       await Promise.all([

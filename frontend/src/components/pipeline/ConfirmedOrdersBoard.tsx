@@ -417,7 +417,10 @@ export default function ConfirmedOrdersBoard({
           deal.contact?.address,
           deal.contact?.locationName,
           deal.notes,
-          ...(deal.tags || []).filter((t) => !t.toLowerCase().startsWith("despachado-at:")),
+          ...(deal.tags || []).filter((t) => {
+            const l = t.toLowerCase();
+            return !l.startsWith("despachado-at:") && l !== "revision-manual";
+          }),
         ]
           .filter(Boolean)
           .join(" ")
@@ -959,12 +962,14 @@ function OrderCard({
   const [copied, setCopied] = useState(false);
   const [showReschedule, setShowReschedule] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmNotDelivered, setConfirmNotDelivered] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [savingReschedule, setSavingReschedule] = useState(false);
 
   const isPending = columnId !== "delivered" && columnId !== "cancelled";
   const age = formatOrderAgeBadge(deal.createdAt, isPending, orderNumber);
   const missingGps = hasMissingGps(deal);
+  const paymentReceived = (deal.tags || []).some((t) => t.toLowerCase() === "pago-recibido");
   const rescheduled = isRescheduledDeal(deal);
   const undatedDefer = isUndatedDeferDeal(deal);
   const tomorrowKey = getTomorrowParaguayKey();
@@ -1047,6 +1052,14 @@ function OrderCard({
               title="Envío al interior por encomienda (no se mezcla con delivery local)"
             >
               Encomienda
+            </span>
+          )}
+          {paymentReceived && (
+            <span
+              className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+              title="El cliente envió comprobante de transferencia / pago"
+            >
+              Pagado / Comprobante
             </span>
           )}
           {columnId === "bot_confirmed" && deal.orderTracking?.stateLabel === "awaiting_customer" && (
@@ -1220,6 +1233,40 @@ function OrderCard({
           >
             <Trophy size={12} /> Entregado
           </button>
+        )}
+
+        {columnId === "delivered" && (
+          confirmNotDelivered ? (
+            <div className="inline-flex items-center gap-1 ml-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmNotDelivered(false);
+                  onMoveStage(deal, "cancelled");
+                }}
+                className="h-7 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold"
+              >
+                ¿No entregado?
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmNotDelivered(false)}
+                className="h-7 w-6 rounded-lg border border-border text-ink-3 hover:text-ink inline-flex items-center justify-center"
+                title="Cancelar acción"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmNotDelivered(true)}
+              className="h-7 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 ml-auto"
+              title="Marcar este pedido como NO entregado / perdido"
+            >
+              <XCircle size={12} /> No entregado
+            </button>
+          )
         )}
 
         {isPending && (

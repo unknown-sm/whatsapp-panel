@@ -12,7 +12,7 @@ import {
   sendOrderCanceledEvent,
   type MetaEventResult,
 } from "./meta-conversions.service";
-import { getDispatchConfig, getDispatchWindowStatus, type DispatchWindowStatus } from "./dispatch.service";
+import { getDispatchConfig, getDispatchWindowStatus, isEncomiendaText, type DispatchWindowStatus } from "./dispatch.service";
 
 export function inferStageKind(stage: { name?: string | null; kind?: string | null }): "won" | "lost" | "open" {
   if (stage.kind === "won" || stage.kind === "lost" || stage.kind === "open") {
@@ -179,6 +179,9 @@ export async function getDeals(filters?: { pipelineId?: string; stageId?: string
       !lowerTags.some((t) => /falta-gps|falta gps/i.test(t)) &&
       deal.contact?.latitude !== null &&
       deal.contact?.latitude !== undefined;
+    const isEncomienda =
+      lowerTags.some((t) => /encomienda/i.test(t)) ||
+      isEncomiendaText(`${deal.name || ""} ${deal.notes || ""} ${deal.contact?.address || ""} ${deal.contact?.locationName || ""}`);
     const orderTracking = detectHumanOrderFollowUpState({
       dealCreatedAt: deal.createdAt,
       dealUpdatedAt: deal.updatedAt,
@@ -186,8 +189,10 @@ export async function getDeals(filters?: { pipelineId?: string; stageId?: string
       status: deal.status,
       tags: deal.tags,
       hasGps,
+      isEncomienda,
       humanTakeover: Boolean(conv?.humanTakeover),
       humanTakeoverAt: (conv?.contextVars as any)?.humanTakeoverAt || null,
+      lastHumanReplyAt: (conv?.contextVars as any)?.lastHumanReplyAt || null,
       messages: conv?.messages || [],
       dispatchStatus,
     });
@@ -272,7 +277,20 @@ export const TAG_HUMAN_RECONFIRMED = "reconfirmado-humano";
 export const TAG_IN_TRANSIT = "en-camino";
 export const TAG_RESCHEDULED = "reprogramado";
 export const TAG_UNDATED_DEFER = "otro-dia-sin-fecha";
+export const TAG_MANUAL_REVIEW = "revision-manual";
+export const TAG_PAYMENT_RECEIVED = "pago-recibido";
 export const DISPATCH_AT_PREFIX = "despachado-at:";
+
+const PAYMENT_RECEIPT_RE =
+  /\b(comprobante(?:\s+de\s+(?:pago|transferencia))?|transferencia\s+(?:realizada|exitosa|enviada|hecha)|monto\s+de\s+la\s+transaccion|ya\s+transferi|te\s+paso\s+el\s+comprobante|envio\s+comprobante|boleta\s+de\s+pago)\b/i;
+
+export function isPaymentReceiptMessage(text?: string | null): boolean {
+  const normalized = String(text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  return PAYMENT_RECEIPT_RE.test(normalized);
+}
 
 export function isDispatchAtTag(tag: string): boolean {
   return String(tag || "").toLowerCase().startsWith(DISPATCH_AT_PREFIX);
@@ -520,8 +538,10 @@ export function detectHumanOrderFollowUpState(params: {
   status?: string | null;
   tags?: string[] | null;
   hasGps?: boolean;
+  isEncomienda?: boolean;
   humanTakeover: boolean;
   humanTakeoverAt?: string | null;
+  lastHumanReplyAt?: string | null;
   messages: Array<{ direction: string; content: string; timestamp: Date }>;
   dispatchStatus?: Pick<DispatchWindowStatus, "isOpenForToday" | "autoTransitMinutes">;
   now?: Date;
@@ -590,6 +610,8 @@ export function detectHumanOrderFollowUpState(params: {
 
   const createdMs = new Date(params.dealCreatedAt).getTime();
   const takeoverMs = params.humanTakeoverAt ? new Date(params.humanTakeoverAt).getTime() : NaN;
+  const lastHumanReplyMs = params.lastHumanReplyAt ? new Date(params.lastHumanReplyAt).getTime() : NaN;
+  const hasHistoricalHumanReply = Number.isFinite(lastHumanReplyMs) && lastHumanReplyMs >= createdMs;
   const hasHumanTakeoverAfterOrder =
     params.humanTakeover && Number.isFinite(takeoverMs) && takeoverMs >= createdMs;
 
@@ -605,7 +627,23 @@ export function detectHumanOrderFollowUpState(params: {
     ? afterOrder.filter((m) => m.direction === "outbound" && new Date(m.timestamp).getTime() >= humanStartMs)
     : [];
 
-  const humanContacted = hasHumanTakeoverAfterOrder || humanOutbound.length > 0;
+  const humanContacted = hasHistoricalHumanReply || hasHumanTakeoverAfterOrder || humanOutbound.length > 0;
+
+  // Respaldo optimista sin conflictos: si es delivery normal con GPS ya guardado y no fue
+  // marcado manualmente para revisión/reprogramación, mostrarlo directo en "Listo para Despacho".
+  const isBlockedFromAutoReady =
+    Boolean(params.isEncomienda) ||
+    lowerTags.some((t) => /falta[- ]?gps|encomienda|zona-alejada/i.test(t)) ||
+    lowerTags.includes(TAG_MANUAL_REVIEW) ||
+    lowerTags.includes(TAG_RESCHEDULED) ||
+    lowerTags.includes(TAG_UNDATED_DEFER);
+  if (params.hasGps === true && !isBlockedFromAutoReady) {
+    return maybeAutoTransit(
+      { humanContacted, autoStage: "human_reconfirmed", stateLabel: "auto_reconfirmed" },
+      createdMs,
+    );
+  }
+
   if (!humanContacted) {
     return { humanContacted: false, autoStage: null, stateLabel: "no_contact" };
   }
@@ -659,6 +697,7 @@ export function applyConfirmedOrderStageTransition(
       lower !== TAG_IN_TRANSIT &&
       lower !== TAG_RESCHEDULED &&
       lower !== TAG_UNDATED_DEFER &&
+      lower !== TAG_MANUAL_REVIEW &&
       !isDispatchAtTag(t)
     );
   });
@@ -694,6 +733,10 @@ export async function updateDealOrderStage(
 
   if (targetStage === "in_transit") {
     nextTags = withDispatchTimestamp(nextTags, new Date());
+  } else if (targetStage === "bot_confirmed") {
+    if (!nextTags.some((t) => t.toLowerCase() === TAG_MANUAL_REVIEW)) {
+      nextTags = [...nextTags, TAG_MANUAL_REVIEW];
+    }
   } else if (targetStage === "human_reconfirmed") {
     const effectiveOrgId = orgId || existing.orgId || "";
     const dispatchCfg = effectiveOrgId ? await getDispatchConfig(effectiveOrgId).catch(() => null) : null;
@@ -1204,6 +1247,68 @@ export async function markOpenDealInTransitFromHumanMessage(
     try {
       getIo().emit("deal:updated", { contactId, dealId: deal.id });
     } catch {}
+  }
+  return updated;
+}
+
+/**
+ * Detecta comprobantes de transferencia enviados por el cliente y marca `pago-recibido`
+ * en los pedidos abiertos; si es delivery con GPS y no está en revisión/reprogramado,
+ * también lo asegura en "Listo para Despacho".
+ */
+export async function applyInboundPaymentReceiptToOpenDeals(
+  contactId: string,
+  text: string,
+  _orgId?: string | null,
+): Promise<number> {
+  if (!isPaymentReceiptMessage(text)) return 0;
+
+  const openDeals = await prisma.deal.findMany({
+    where: { contactId, status: "OPEN" },
+    select: {
+      id: true,
+      name: true,
+      notes: true,
+      tags: true,
+      contact: { select: { latitude: true, address: true, locationName: true } },
+    },
+  });
+  let updated = 0;
+  for (const deal of openDeals) {
+    const prevTags = deal.tags || [];
+    const lower = prevTags.map((t) => t.toLowerCase());
+    const nextTags = [...prevTags];
+
+    let changed = false;
+    if (!lower.includes(TAG_PAYMENT_RECEIVED)) {
+      nextTags.push(TAG_PAYMENT_RECEIVED);
+      changed = true;
+    }
+
+    const hasGps = deal.contact?.latitude !== null && deal.contact?.latitude !== undefined;
+    const isEncomienda =
+      lower.some((t) => /encomienda/i.test(t)) ||
+      isEncomiendaText(`${deal.name || ""} ${deal.notes || ""} ${deal.contact?.address || ""} ${deal.contact?.locationName || ""}`);
+    const blocked =
+      isEncomienda ||
+      lower.some((t) => /falta[- ]?gps|zona-alejada/i.test(t)) ||
+      lower.includes(TAG_RESCHEDULED) ||
+      lower.includes(TAG_UNDATED_DEFER) ||
+      lower.includes(TAG_MANUAL_REVIEW) ||
+      lower.includes(TAG_IN_TRANSIT);
+
+    if (hasGps && !blocked && !lower.includes(TAG_HUMAN_RECONFIRMED)) {
+      nextTags.push(TAG_HUMAN_RECONFIRMED);
+      changed = true;
+    }
+
+    if (changed) {
+      await prisma.deal.update({ where: { id: deal.id }, data: { tags: nextTags } });
+      updated += 1;
+      try {
+        getIo().emit("deal:updated", { contactId, dealId: deal.id });
+      } catch {}
+    }
   }
   return updated;
 }

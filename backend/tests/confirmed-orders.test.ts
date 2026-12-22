@@ -5,6 +5,7 @@ import {
   computeNextDeliveryDate,
   detectHumanOrderFollowUpState,
   extractInTransitTimestamp,
+  isPaymentReceiptMessage,
   parseRescheduleSignal,
   withDispatchTimestamp,
 } from "../src/services/pipeline.service";
@@ -291,5 +292,42 @@ describe("Reprogramación con fecha, timestamps de despacho y lista negra", () =
     assert.equal(isBlacklistTagName("Lista negra"), true);
     assert.equal(isBlacklistTagName("LISTA NEGRA"), true);
     assert.equal(isBlacklistTagName("Pedido confirmado"), false);
+  });
+
+  it("respaldo optimista con GPS pasa a Listo para Despacho salvo revision-manual y conserva lastHumanReplyAt", () => {
+    const today = new Date("2026-12-22T15:00:00Z");
+    const autoReady = detectHumanOrderFollowUpState({
+      dealCreatedAt: today,
+      tags: ["pedido-bot", "San Lorenzo"],
+      hasGps: true,
+      isEncomienda: false,
+      humanTakeover: false,
+      lastHumanReplyAt: "2026-12-22T15:10:00Z",
+      messages: [],
+      now: today,
+    });
+    assert.equal(autoReady.autoStage, "human_reconfirmed");
+    assert.equal(autoReady.humanContacted, true);
+
+    // Respeta override manual si fue devuelto a "Por coordinar"
+    const manualReview = detectHumanOrderFollowUpState({
+      dealCreatedAt: today,
+      tags: ["pedido-bot", "revision-manual"],
+      hasGps: true,
+      isEncomienda: false,
+      humanTakeover: false,
+      lastHumanReplyAt: "2026-12-22T15:10:00Z",
+      messages: [],
+      now: today,
+    });
+    assert.equal(manualReview.autoStage, null);
+    assert.equal(manualReview.humanContacted, true);
+  });
+
+  it("isPaymentReceiptMessage detecta comprobantes de transferencia sin falsos positivos", () => {
+    assert.equal(isPaymentReceiptMessage("El monto de la transacción es Gs. 300.000"), true);
+    assert.equal(isPaymentReceiptMessage("Te paso el comprobante de transferencia"), true);
+    assert.equal(isPaymentReceiptMessage("Ya transferí recién"), true);
+    assert.equal(isPaymentReceiptMessage("Hola quiero saber precio del filtro"), false);
   });
 });

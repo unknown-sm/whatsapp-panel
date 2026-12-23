@@ -1408,7 +1408,20 @@ function AISettings() {
     fetchDeliveryZones();
     fetchDispatchCutoff();
     fetchOrderAutoWin();
-    api.get("/api/whatsapp/status").then(({ data }: any) => setWaInfo(data || null)).catch(() => {});
+    Promise.all([
+      api.get("/api/whatsapp/config").then(({ data }: any) => data || null).catch(() => null),
+      api.get("/api/whatsapp/profiles").then(({ data }: any) => (Array.isArray(data?.profiles) ? data.profiles : [])).catch(() => []),
+    ]).then(([cfg, profiles]) => {
+      const activeProfile = profiles.find((p: any) => p.isActive) || profiles[0] || null;
+      if (cfg || activeProfile) {
+        setWaInfo({
+          status: cfg?.status || (activeProfile ? "online" : undefined),
+          displayPhoneNumber: cfg?.displayPhoneNumber || activeProfile?.displayPhoneNumber || undefined,
+          verifiedName: cfg?.verifiedName || activeProfile?.verifiedName || activeProfile?.label || undefined,
+          phoneNumberId: cfg?.phoneNumberId || activeProfile?.phoneNumberId || undefined,
+        });
+      }
+    });
     api.get("/api/bots").then(({ data }: any) => setOrgBots(Array.isArray(data?.bots) ? data.bots : Array.isArray(data) ? data : [])).catch(() => {});
   }, []);
 

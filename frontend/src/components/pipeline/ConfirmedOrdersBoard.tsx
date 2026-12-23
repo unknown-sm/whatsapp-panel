@@ -18,6 +18,8 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   Edit3,
@@ -340,6 +342,7 @@ export default function ConfirmedOrdersBoard({
   const [urgencyFilter, setUrgencyFilter] = useState<UrgencyFilter>("all");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [sortBy, setSortBy] = useState<SortOption>("newest");
+  const [pageSize, setPageSize] = useState<5 | 10 | 20>(10);
   const [productFilter, setProductFilter] = useState<string>("all");
   const [showCancelled, setShowCancelled] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -887,6 +890,19 @@ export default function ConfirmedOrdersBoard({
                 <option value="amount_asc">Menor monto (Gs.)</option>
               </select>
             </label>
+            <label className="inline-flex items-center gap-1.5 text-[11.5px] text-ink-3">
+              <span>Mostrar:</span>
+              <select
+                value={pageSize}
+                onChange={(e) => setPageSize(Number(e.target.value) as 5 | 10 | 20)}
+                className="h-7 text-[11.5px] px-2 rounded-lg border border-border bg-background text-ink font-medium"
+                aria-label="Tarjetas por columna"
+              >
+                <option value={5}>5 / col.</option>
+                <option value={10}>10 / col.</option>
+                <option value={20}>20 / col.</option>
+              </select>
+            </label>
           </div>
         </div>
       </div>
@@ -906,6 +922,8 @@ export default function ConfirmedOrdersBoard({
               deals={dealsByColumn[col.id]}
               orderNumbers={dailyOrderNumbers}
               busyDealId={busyDealId}
+              pageSize={pageSize}
+              resetKey={`${windowRange}|${urgencyFilter}|${typeFilter}|${productFilter}|${sortBy}|${searchQuery}|${pageSize}`}
               onMoveStage={handleStageMove}
               onRescheduleDeal={onRescheduleDeal}
               onOpenChat={onOpenChat}
@@ -960,6 +978,8 @@ function ConfirmedColumn({
   deals,
   orderNumbers,
   busyDealId,
+  pageSize,
+  resetKey,
   onMoveStage,
   onRescheduleDeal,
   onOpenChat,
@@ -969,6 +989,8 @@ function ConfirmedColumn({
   deals: Deal[];
   orderNumbers: Map<string, string>;
   busyDealId: string | null;
+  pageSize: number;
+  resetKey: string;
   onMoveStage: (deal: Deal, target: ConfirmedOrderStage) => Promise<void>;
   onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
@@ -976,6 +998,14 @@ function ConfirmedColumn({
   onRefreshDeals?: () => Promise<void> | void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.id });
+  const [page, setPage] = useState(1);
+  useEffect(() => {
+    setPage(1);
+  }, [resetKey]);
+  const totalPages = Math.max(1, Math.ceil(deals.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const startIdx = (safePage - 1) * pageSize;
+  const visibleDeals = deals.slice(startIdx, startIdx + pageSize);
   const totalGs = deals.reduce((sum, d) => sum + Number(d.value || 0), 0);
   const Icon = column.icon;
 
@@ -1012,21 +1042,53 @@ function ConfirmedColumn({
           <p className="text-xs text-ink-3">Sin pedidos en esta etapa</p>
         </div>
       ) : (
-        <div className="space-y-2.5">
-          {deals.map((deal) => (
-            <OrderCard
-              key={deal.id}
-              deal={deal}
-              orderNumber={orderNumbers.get(deal.id)}
-              columnId={column.id}
-              isBusy={busyDealId === deal.id}
-              onMoveStage={onMoveStage}
-              onRescheduleDeal={onRescheduleDeal}
-              onOpenChat={onOpenChat}
-              onEditDeal={onEditDeal}
-            />
-          ))}
-        </div>
+        <>
+          <div className="space-y-2.5">
+            {visibleDeals.map((deal) => (
+              <OrderCard
+                key={deal.id}
+                deal={deal}
+                orderNumber={orderNumbers.get(deal.id)}
+                columnId={column.id}
+                isBusy={busyDealId === deal.id}
+                onMoveStage={onMoveStage}
+                onRescheduleDeal={onRescheduleDeal}
+                onOpenChat={onOpenChat}
+                onEditDeal={onEditDeal}
+              />
+            ))}
+          </div>
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between gap-2 pt-2 mt-1 border-t border-border/70 text-[11px] text-ink-3">
+              <span>
+                {startIdx + 1}–{Math.min(startIdx + pageSize, deals.length)} de {deals.length}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="h-7 w-7 rounded-lg border border-border flex items-center justify-center text-ink-2 hover:text-ink hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:pointer-events-none"
+                  aria-label="Página anterior"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+                <span className="px-1.5 font-semibold text-ink tabular-nums">
+                  {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="h-7 w-7 rounded-lg border border-border flex items-center justify-center text-ink-2 hover:text-ink hover:bg-[var(--bg-hover)] disabled:opacity-40 disabled:pointer-events-none"
+                  aria-label="Página siguiente"
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

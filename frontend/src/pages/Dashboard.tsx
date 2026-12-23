@@ -24,6 +24,14 @@ interface DashboardSummary {
   followUpsSent: number;
   followUpsReplied: number;
   followUpReplyRate: number;
+  followUpUniqueContacts?: number;
+  followUpRepliedContacts?: number;
+  followUpConvertedDeals?: number;
+  followUpWonDeals?: number;
+  followUpConvertedValue?: number;
+  followUpWonValue?: number;
+  followUpConversionRate?: number;
+  followUpReplyToOrderRate?: number;
   responseRate: number;
   inboundConversations: number;
   respondedConversations: number;
@@ -79,7 +87,15 @@ export default function Dashboard() {
     };
   }, [range]);
 
-  const topStats = [
+  const topStats: Array<{
+    label: string;
+    value: string;
+    sub: string;
+    sub2?: string;
+    sub2Class?: string;
+    icon: typeof MessageSquare;
+    color: string;
+  }> = [
     {
       label: "Chats recibidos",
       value: summary ? String(summary.inboundConversations) : "—",
@@ -113,8 +129,17 @@ export default function Dashboard() {
       label: "Seguimientos",
       value: summary ? String(summary.followUpsSent) : "—",
       sub: summary
-        ? `${summary.followUpsReplied} respondieron (${summary.followUpReplyRate}%)`
+        ? `${summary.followUpsReplied} respondieron (${summary.followUpReplyRate}%) · ${summary.followUpUniqueContacts ?? 0} clientes`
         : "",
+      sub2: summary
+        ? (summary.followUpConvertedDeals ?? 0) > 0
+          ? `${summary.followUpConvertedDeals} pedidos recuperados (${summary.followUpReplyToOrderRate ?? 0}% de resp.) · ${formatGs(summary.followUpConvertedValue)}`
+          : "0 pedidos recuperados aún"
+        : undefined,
+      sub2Class:
+        (summary?.followUpConvertedDeals ?? 0) > 0
+          ? "text-emerald-600 dark:text-emerald-400 font-medium"
+          : "text-ink-3",
       icon: Clock,
       color: "var(--warning)",
     },
@@ -195,7 +220,12 @@ export default function Dashboard() {
             <div className="min-w-0">
               <p className="text-sm" style={{ color: "var(--text-secondary)" }}>{stat.label}</p>
               <p className="text-2xl font-bold" style={{ color: "var(--text-primary)" }}>{stat.value}</p>
-              {stat.sub && <p className="text-xs text-ink-3 truncate mt-0.5">{stat.sub}</p>}
+              {stat.sub && <p className="text-xs text-ink-3 truncate mt-0.5" title={stat.sub}>{stat.sub}</p>}
+              {stat.sub2 && (
+                <p className={`text-[11px] truncate mt-0.5 ${stat.sub2Class || "text-ink-3"}`} title={stat.sub2}>
+                  {stat.sub2}
+                </p>
+              )}
             </div>
           </div>
         ))}
@@ -297,6 +327,9 @@ export default function Dashboard() {
             </span>
             <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 font-medium">
               Ticket prom. cobrado: {formatGs(summary.revenue.avgTicketWon)}
+            </span>
+            <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 font-medium">
+              Por seguimiento: {summary.followUpConvertedDeals ?? 0} pedidos ({summary.followUpWonDeals ?? 0} cobrados · {formatGs(summary.followUpConvertedValue)})
             </span>
           </div>
         </div>

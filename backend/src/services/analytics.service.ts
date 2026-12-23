@@ -57,6 +57,79 @@ export function computeDashboardCommercialRates(input: {
   };
 }
 
+export interface FollowUpAttemptLite {
+  contactId: string;
+  sentAt: Date;
+  replied: boolean;
+}
+
+export interface FollowUpDealLite {
+  id: string;
+  contactId: string | null;
+  status: string;
+  value: number;
+  createdAt: Date;
+}
+
+export function computeFollowUpConversionStats(
+  attempts: FollowUpAttemptLite[],
+  deals: FollowUpDealLite[],
+  attributionWindowDays = 7,
+) {
+  const windowMs = Math.max(1, attributionWindowDays) * 24 * 60 * 60 * 1000;
+  const attemptsByContact = new Map<string, number[]>();
+  const repliedContacts = new Set<string>();
+
+  for (const a of attempts) {
+    if (!a.contactId) continue;
+    const ts = new Date(a.sentAt).getTime();
+    if (!Number.isFinite(ts)) continue;
+    const list = attemptsByContact.get(a.contactId) || [];
+    list.push(ts);
+    attemptsByContact.set(a.contactId, list);
+    if (a.replied) repliedContacts.add(a.contactId);
+  }
+
+  let convertedDeals = 0;
+  let wonDeals = 0;
+  let convertedValue = 0;
+  let wonValue = 0;
+  const convertedContacts = new Set<string>();
+
+  for (const d of deals) {
+    if (!d.contactId) continue;
+    if (d.status !== "OPEN" && d.status !== "WON") continue;
+    const sentTimes = attemptsByContact.get(d.contactId);
+    if (!sentTimes || sentTimes.length === 0) continue;
+    const dealMs = new Date(d.createdAt).getTime();
+    if (!Number.isFinite(dealMs)) continue;
+
+    const attributed = sentTimes.some((sentMs) => dealMs > sentMs && dealMs - sentMs <= windowMs);
+    if (!attributed) continue;
+
+    convertedDeals += 1;
+    convertedValue += Number(d.value || 0);
+    convertedContacts.add(d.contactId);
+    if (d.status === "WON") {
+      wonDeals += 1;
+      wonValue += Number(d.value || 0);
+    }
+  }
+
+  const uniqueContacts = attemptsByContact.size;
+  return {
+    uniqueContacts,
+    repliedContacts: repliedContacts.size,
+    convertedDeals,
+    convertedContacts: convertedContacts.size,
+    wonDeals,
+    convertedValue,
+    wonValue,
+    conversionRateOfContacts: computeRatePercent(convertedContacts.size, uniqueContacts),
+    conversionRateOfReplied: computeRatePercent(convertedContacts.size, repliedContacts.size),
+  };
+}
+
 export async function getDashboardSummary(orgId: string, rawRange?: string) {
   const range: DashboardRange =
     rawRange === "today" || rawRange === "7d" || rawRange === "30d" || rawRange === "all"
@@ -85,6 +158,7 @@ export async function getDashboardSummary(orgId: string, rawRange?: string) {
     lostDeals,
     todayOrdersAgg,
     openDealsTags,
+    followUpAttemptRows,
   ] = await Promise.all([
     prisma.bot.count({ where: { orgId, isActive: true } }),
     prisma.conversation.count({
@@ -169,7 +243,46 @@ export async function getDashboardSummary(orgId: string, rawRange?: string) {
       where: { orgId, status: "OPEN" },
       select: { tags: true },
     }),
+    prisma.followUpAttempt.findMany({
+      where: {
+        status: "sent",
+        conversation: { orgId },
+        ...(startDate ? { sentAt: { gte: startDate } } : {}),
+      },
+      select: {
+        sentAt: true,
+        replied: true,
+        conversation: { select: { contactId: true } },
+      },
+    }),
   ]);
+
+  const followUpAttemptsLite: FollowUpAttemptLite[] = followUpAttemptRows
+    .map((row) => ({
+      contactId: row.conversation?.contactId || "",
+      sentAt: row.sentAt,
+      replied: row.replied,
+    }))
+    .filter((row) => Boolean(row.contactId));
+  const followUpContactIds = Array.from(new Set(followUpAttemptsLite.map((r) => r.contactId)));
+  const followUpCandidateDeals = followUpContactIds.length
+    ? await prisma.deal.findMany({
+        where: {
+          orgId,
+          contactId: { in: followUpContactIds },
+          status: { in: ["OPEN", "WON"] },
+          ...(startDate ? { createdAt: { gte: startDate } } : {}),
+        },
+        select: {
+          id: true,
+          contactId: true,
+          status: true,
+          value: true,
+          createdAt: true,
+        },
+      })
+    : [];
+  const followUpStats = computeFollowUpConversionStats(followUpAttemptsLite, followUpCandidateDeals, 7);
 
   let readyForDispatch = 0;
   let inTransit = 0;
@@ -199,6 +312,14 @@ export async function getDashboardSummary(orgId: string, rawRange?: string) {
     followUpsSent,
     followUpsReplied,
     followUpReplyRate: computeRatePercent(followUpsReplied, followUpsSent),
+    followUpUniqueContacts: followUpStats.uniqueContacts,
+    followUpRepliedContacts: followUpStats.repliedContacts,
+    followUpConvertedDeals: followUpStats.convertedDeals,
+    followUpWonDeals: followUpStats.wonDeals,
+    followUpConvertedValue: followUpStats.convertedValue,
+    followUpWonValue: followUpStats.wonValue,
+    followUpConversionRate: followUpStats.conversionRateOfContacts,
+    followUpReplyToOrderRate: followUpStats.conversionRateOfReplied,
     responseRate: computeRatePercent(respondedConversations, inboundConversations),
     inboundConversations,
     respondedConversations,

@@ -1722,43 +1722,10 @@ function AISettings() {
           )}
         </div>
 
-        {/* Resumen del modelo activo por defecto */}
-        {defaultConfig ? (
-          <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                  Modelo activo por defecto
-                </span>
-                {!defaultConfig.isActive && (
-                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-600 dark:text-rose-300 font-semibold">
-                    Pausado (activar)
-                  </span>
-                )}
-              </div>
-              <p className="text-sm font-semibold mt-1" style={{ color: "var(--text-primary)" }}>
-                {defaultConfig.name}
-              </p>
-              <p className="text-xs font-mono truncate" style={{ color: "var(--text-secondary)" }}>
-                {defaultConfig.provider} · {defaultConfig.model}
-              </p>
-            </div>
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => testSingleConfig(defaultConfig)}
-                disabled={testingCardId === defaultConfig.id}
-                className="btn-secondary rounded-xl text-xs px-3 py-2 inline-flex items-center gap-1.5 disabled:opacity-50"
-              >
-                {testingCardId === defaultConfig.id ? <Loader2 size={13} className="animate-spin" /> : <TestTube size={13} />}
-                {testingCardId === defaultConfig.id ? "Probando..." : "Probar actual"}
-              </button>
-            )}
-          </div>
-        ) : (
+        {/* Aviso solo si todavía no hay un modelo Principal */}
+        {!defaultConfig && sortedConfigs.length > 0 && (
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300">
-            No hay ningún modelo marcado como <b>Default</b> todavía. Creá uno o elegí <b>Probar y usar default</b> en la lista de abajo.
+            Ningún modelo está marcado como <b>Principal</b> todavía. Tocá <b>Usar como Principal</b> en el que quieras activar.
           </div>
         )}
 
@@ -1868,26 +1835,37 @@ function AISettings() {
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 flex-wrap">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-semibold text-sm" style={{ color: "var(--text-primary)" }}>{c.name}</span>
-                        {c.isDefault && (
-                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
-                            Default
+                        {c.isDefault ? (
+                          c.isActive !== false ? (
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                              Principal · Responde los chats
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-600 dark:text-rose-300">
+                              Principal (Pausada)
+                            </span>
+                          )
+                        ) : c.isActive !== false ? (
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                            Respaldo automático
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-500/15 text-slate-600 dark:text-slate-400">
+                            Pausada (no se usa)
                           </span>
                         )}
-                        <span
-                          className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
-                            c.isActive !== false
-                              ? "bg-sky-500/15 text-sky-700 dark:text-sky-300"
-                              : "bg-slate-500/15 text-slate-600 dark:text-slate-400"
-                          }`}
-                        >
-                          {c.isActive !== false ? "Activa" : "Pausada"}
-                        </span>
                       </div>
                       <p className="text-xs font-mono mt-0.5 break-all" style={{ color: "var(--text-tertiary)" }}>
                         {c.provider} · {c.model}
                       </p>
+                      {!c.isDefault && c.isActive !== false && (
+                        <p className="text-[11px] mt-0.5" style={{ color: "var(--text-tertiary)" }}>
+                          Solo responde si falla la principal.
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -1907,6 +1885,19 @@ function AISettings() {
 
                   {isAdmin && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {!c.isDefault && (
+                        <button
+                          type="button"
+                          onClick={() => handleTestAndSetDefault(c)}
+                          disabled={isTesting || isPromoting}
+                          className="h-7 px-2.5 rounded-lg border border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                          title="Prueba que responda bien y la deja como Principal"
+                        >
+                          {isPromoting ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
+                          {isPromoting ? "Verificando..." : "Usar como Principal"}
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         onClick={() => testSingleConfig(c)}
@@ -1917,40 +1908,17 @@ function AISettings() {
                         {isTesting ? "Probando..." : "Probar"}
                       </button>
 
-                      {!c.isDefault && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleTestAndSetDefault(c)}
-                            disabled={isTesting || isPromoting}
-                            className="h-7 px-2.5 rounded-lg border border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
-                            title="Verifica que el modelo responda bien antes de ponerlo como Default"
-                          >
-                            {isPromoting ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
-                            {isPromoting ? "Verificando..." : "Probar y usar default"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSetDefault(c.id, c.name)}
-                            disabled={isTesting || isPromoting}
-                            className="btn-secondary text-xs px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 disabled:opacity-50"
-                            title="Cambiar a Default directamente sin prueba previa"
-                          >
-                            Usar default
-                          </button>
-                        </>
+                      {(!c.isDefault || c.isActive === false) && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleActive(c)}
+                          className="btn-secondary text-xs px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1"
+                          title={c.isActive !== false ? "Pausar respaldo" : "Activar modelo"}
+                        >
+                          {c.isActive !== false ? <PowerOff size={12} /> : <Power size={12} />}
+                          {c.isActive !== false ? "Pausar" : "Activar"}
+                        </button>
                       )}
-
-                      <button
-                        type="button"
-                        onClick={() => handleToggleActive(c)}
-                        disabled={c.isDefault && c.isActive !== false}
-                        className="btn-secondary text-xs px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 disabled:opacity-40"
-                        title={c.isDefault ? "No se puede pausar el modelo default actual" : c.isActive !== false ? "Pausar modelo" : "Activar modelo"}
-                      >
-                        {c.isActive !== false ? <PowerOff size={12} /> : <Power size={12} />}
-                        {c.isActive !== false ? "Pausar" : "Activar"}
-                      </button>
 
                       <button type="button" onClick={() => handleEdit(c)} className="btn-secondary text-xs px-2.5 py-1.5 rounded-lg">
                         Editar

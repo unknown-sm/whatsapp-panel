@@ -648,7 +648,7 @@ export function buildCancelApologyMessage(params: {
   const firstName = extractCleanFirstName(params.contactName);
   const productLabel = cleanProductLabelForMessage(params.productName);
   const tpl =
-    "¡Hola {nombre}! Te pedimos mil disculpas por la demora de hoy con el delivery 🙏 Hoy tuvimos una ruta muy cargada y sabemos que tu tiempo vale mucho.\n\nSi todavía querés recibir tu *{producto}*, podemos coordinarlo para mañana o el día que te quede mejor (reparto de *14:30 a 18:30 hs*), o enviártelo a tu trabajo / dejar con alguien encargado. ¡Disculpá las molestias!";
+    "¡Hola {nombre}! Te pedimos mil disculpas por la demora de hoy con el delivery 🙏 Hoy tuvimos una ruta muy cargada y sabemos que tu tiempo vale mucho.\n\nPor el inconveniente, si todavía querés recibir tu *{producto}* te ofrecemos un *10% de descuento* para coordinarlo mañana o el día que te quede mejor, en nuestra franja habitual de reparto de *14:30 a 18:30 hs* (o enviártelo a tu trabajo / dejar con alguien encargado). ¡Disculpá las molestias!";
   return applyMessageTemplate(tpl, firstName, productLabel);
 }
 

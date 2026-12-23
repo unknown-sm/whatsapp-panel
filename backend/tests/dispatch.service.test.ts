@@ -192,6 +192,7 @@ describe("dispatch.service & post-sale", () => {
       productName: "1x Purificador",
     });
     assert.match(apology, /¡Hola Graciela!/);
+    assert.match(apology, /10% de descuento/i);
     assert.match(apology, /14:30 a 18:30 hs/);
     assert.doesNotMatch(apology, /prioridad/i);
 

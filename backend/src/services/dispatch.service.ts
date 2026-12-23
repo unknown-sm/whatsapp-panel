@@ -18,7 +18,9 @@ import {
   getParaguayDateKey,
   TAG_HUMAN_RECONFIRMED,
   TAG_IN_TRANSIT,
+  TAG_MANUAL_REVIEW,
   TAG_RESCHEDULED,
+  TAG_REVIEW_ORDER,
   TAG_UNDATED_DEFER,
   withDispatchTimestamp,
 } from "./pipeline.service";
@@ -597,6 +599,7 @@ export async function promoteDueRescheduledDeals(orgId: string, now = new Date()
 export async function promoteReadyDealsForTodayToInTransit(
   orgId: string,
   now = new Date(),
+  options?: { cutoffMinutes?: number },
 ): Promise<number> {
   const clock = getParaguayClockNow(now);
   const openDeals = await prisma.deal.findMany({
@@ -609,11 +612,25 @@ export async function promoteReadyDealsForTodayToInTransit(
     const tags = deal.tags || [];
     const lower = tags.map((t) => t.toLowerCase());
     if (lower.includes(TAG_IN_TRANSIT)) continue;
-    if (lower.includes(TAG_RESCHEDULED) || lower.includes(TAG_UNDATED_DEFER)) continue;
-    if (lower.some((t) => /falta[- ]?gps|encomienda|zona-alejada/i.test(t))) continue;
+    if (
+      lower.includes(TAG_RESCHEDULED) ||
+      lower.includes(TAG_UNDATED_DEFER) ||
+      lower.includes(TAG_MANUAL_REVIEW) ||
+      lower.includes(TAG_REVIEW_ORDER)
+    ) {
+      continue;
+    }
+    if (lower.some((t) => /encomienda|zona-alejada/i.test(t))) continue;
     if (isEncomiendaText(`${deal.name || ""} ${deal.notes || ""} ${deal.contact?.address || ""} ${deal.contact?.locationName || ""}`)) continue;
     if (deal.contact?.latitude == null) continue;
     if (deal.expectedCloseDate && getParaguayDateKey(deal.expectedCloseDate) > clock.dateKey) continue;
+    if (
+      typeof options?.cutoffMinutes === "number" &&
+      getParaguayDateKey(deal.createdAt) === clock.dateKey &&
+      getParaguayClockNow(deal.createdAt).totalMinutes >= options.cutoffMinutes
+    ) {
+      continue;
+    }
 
     const isReady =
       lower.includes(TAG_HUMAN_RECONFIRMED) ||
@@ -621,7 +638,7 @@ export async function promoteReadyDealsForTodayToInTransit(
       lower.some((t) => /pedido-bot/i.test(t));
     if (!isReady) continue;
 
-    let nextTags = [...tags];
+    let nextTags = tags.filter((t) => !/falta[- ]?gps/i.test(t));
     if (!lower.includes(TAG_HUMAN_RECONFIRMED)) {
       nextTags.push(TAG_HUMAN_RECONFIRMED);
     }
@@ -802,6 +819,12 @@ export async function checkScheduledDailyDispatches(now = new Date()): Promise<v
           getDispatchConfig(org.id),
           getRawTelegramConfig(org.id),
         ]);
+        const windowStatus = getDispatchWindowStatus(cfg, now);
+        if (windowStatus.isWorkingDay && windowStatus.isCutoffPassed && !windowStatus.closedManuallyToday) {
+          await promoteReadyDealsForTodayToInTransit(org.id, now, {
+            cutoffMinutes: windowStatus.cutoffMinutes,
+          }).catch(() => {});
+        }
         if (!tgCfg.enabled || !tgCfg.botToken || tgCfg.chatIds.length === 0) continue;
         if (!shouldTriggerScheduledDispatch(cfg, now)) continue;
         await sendDailyDispatchNow(org.id, { isScheduled: true, now });

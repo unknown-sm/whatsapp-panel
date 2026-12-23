@@ -83,7 +83,7 @@ export default function Pipeline() {
     cutoffTime?: string;
     autoTransitMinutes?: number;
     lastSentDate: string | null;
-  }>({ enabled: true, sendTime: "13:05", cutoffTime: "13:00", autoTransitMinutes: 15, lastSentDate: null });
+  }>({ enabled: true, sendTime: "13:05", cutoffTime: "13:00", autoTransitMinutes: 0, lastSentDate: null });
   const [dispatchStatus, setDispatchStatus] = useState<DispatchWindowStatusInfo | null>(null);
   const [dispatchActionLoading, setDispatchActionLoading] = useState(false);
   const [dispatchStatusNotice, setDispatchStatusNotice] = useState<{ ok: boolean; text: string } | null>(null);

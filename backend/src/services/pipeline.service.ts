@@ -12,7 +12,7 @@ import {
   sendOrderCanceledEvent,
   type MetaEventResult,
 } from "./meta-conversions.service";
-import { getDispatchConfig, getDispatchWindowStatus, isEncomiendaText, type DispatchWindowStatus } from "./dispatch.service";
+import { getDispatchConfig, getDispatchWindowStatus, getParaguayClockNow, isEncomiendaText, type DispatchWindowStatus } from "./dispatch.service";
 
 export function inferStageKind(stage: { name?: string | null; kind?: string | null }): "won" | "lost" | "open" {
   if (stage.kind === "won" || stage.kind === "lost" || stage.kind === "open") {
@@ -543,7 +543,8 @@ export function detectHumanOrderFollowUpState(params: {
   humanTakeoverAt?: string | null;
   lastHumanReplyAt?: string | null;
   messages: Array<{ direction: string; content: string; timestamp: Date }>;
-  dispatchStatus?: Pick<DispatchWindowStatus, "isOpenForToday" | "autoTransitMinutes">;
+  dispatchStatus?: Pick<DispatchWindowStatus, "isOpenForToday" | "autoTransitMinutes"> &
+    Partial<Pick<DispatchWindowStatus, "isWorkingDay" | "isCutoffPassed" | "cutoffMinutes" | "closedManuallyToday" | "closedAt">>;
   now?: Date;
 }): OrderTrackingInfo {
   const now = params.now || new Date();
@@ -565,28 +566,43 @@ export function detectHumanOrderFollowUpState(params: {
     };
   }
 
-  const maybeAutoTransit = (
-    base: OrderTrackingInfo,
-    reconfirmedAtMs: number | null,
-  ): OrderTrackingInfo => {
+  const maybeAutoTransit = (base: OrderTrackingInfo): OrderTrackingInfo => {
     if (isFutureScheduled) {
       return { ...base, scheduledForTomorrow: true };
     }
     const ds = params.dispatchStatus;
     if (!ds) return base;
-    if (!ds.isOpenForToday) {
-      const createdKey = getParaguayDateKey(new Date(params.dealCreatedAt));
-      return createdKey === todayKey ? { ...base, scheduledForTomorrow: true } : base;
+
+    // Antes de la hora de corte (despacho abierto): NUNCA pasar solo a En Camino por minutos.
+    if (ds.isOpenForToday) {
+      return base;
     }
+
+    const createdDate = new Date(params.dealCreatedAt);
+    const createdKey = getParaguayDateKey(createdDate);
+    const createdClock = getParaguayClockNow(createdDate);
+    const cutoffMinutes = typeof ds.cutoffMinutes === "number" ? ds.cutoffMinutes : 13 * 60;
+    const closedAtMs = ds.closedAt ? new Date(ds.closedAt).getTime() : NaN;
+    const createdAfterManualClose =
+      Boolean(ds.closedManuallyToday) && Number.isFinite(closedAtMs) && createdDate.getTime() >= closedAtMs;
+    const createdAfterCutoffToday =
+      createdKey === todayKey && (createdAfterManualClose || createdClock.totalMinutes >= cutoffMinutes);
+
+    if (createdAfterCutoffToday) {
+      return { ...base, scheduledForTomorrow: true };
+    }
+
+    // Respaldo post-corte (Opción 2): si ya pasó la hora de corte de un día hábil
+    // (sin cierre manual previo) y el pedido de hoy/anteriores tiene GPS, pasa a En Camino.
     if (
-      ds.autoTransitMinutes > 0 &&
-      params.hasGps !== false &&
-      reconfirmedAtMs !== null &&
-      Number.isFinite(reconfirmedAtMs) &&
-      nowMs - reconfirmedAtMs >= ds.autoTransitMinutes * 60_000
+      ds.isWorkingDay !== false &&
+      ds.isCutoffPassed === true &&
+      !ds.closedManuallyToday &&
+      params.hasGps !== false
     ) {
       return { humanContacted: true, autoStage: "in_transit", stateLabel: "auto_in_transit" };
     }
+
     return base;
   };
 
@@ -599,13 +615,7 @@ export function detectHumanOrderFollowUpState(params: {
   }
 
   if (lowerTags.includes(TAG_HUMAN_RECONFIRMED)) {
-    const reconfirmedAtMs = params.dealUpdatedAt
-      ? new Date(params.dealUpdatedAt).getTime()
-      : new Date(params.dealCreatedAt).getTime();
-    return maybeAutoTransit(
-      { humanContacted: true, autoStage: null, stateLabel: "manual" },
-      reconfirmedAtMs,
-    );
+    return maybeAutoTransit({ humanContacted: true, autoStage: null, stateLabel: "manual" });
   }
 
   const createdMs = new Date(params.dealCreatedAt).getTime();
@@ -639,10 +649,7 @@ export function detectHumanOrderFollowUpState(params: {
     lowerTags.includes(TAG_RESCHEDULED) ||
     lowerTags.includes(TAG_UNDATED_DEFER);
   if (params.hasGps === true && !isBlockedFromAutoReady) {
-    return maybeAutoTransit(
-      { humanContacted, autoStage: "human_reconfirmed", stateLabel: "auto_reconfirmed" },
-      createdMs,
-    );
+    return maybeAutoTransit({ humanContacted, autoStage: "human_reconfirmed", stateLabel: "auto_reconfirmed" });
   }
 
   if (!humanContacted) {
@@ -655,10 +662,7 @@ export function detectHumanOrderFollowUpState(params: {
 
   const reconfirmedMsg = humanOutbound.find((m) => HUMAN_RECONFIRMED_RE.test(m.content || ""));
   if (reconfirmedMsg) {
-    return maybeAutoTransit(
-      { humanContacted: true, autoStage: "human_reconfirmed", stateLabel: "auto_reconfirmed" },
-      new Date(reconfirmedMsg.timestamp).getTime(),
-    );
+    return maybeAutoTransit({ humanContacted: true, autoStage: "human_reconfirmed", stateLabel: "auto_reconfirmed" });
   }
 
   const firstHumanMs =
@@ -674,10 +678,7 @@ export function detectHumanOrderFollowUpState(params: {
     : undefined;
 
   if (customerConfirmMsg) {
-    return maybeAutoTransit(
-      { humanContacted: true, autoStage: "human_reconfirmed", stateLabel: "auto_reconfirmed" },
-      new Date(customerConfirmMsg.timestamp).getTime(),
-    );
+    return maybeAutoTransit({ humanContacted: true, autoStage: "human_reconfirmed", stateLabel: "auto_reconfirmed" });
   }
 
   return { humanContacted: true, autoStage: null, stateLabel: "awaiting_customer" };

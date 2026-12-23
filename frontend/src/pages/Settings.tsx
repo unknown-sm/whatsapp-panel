@@ -1391,7 +1391,7 @@ function AISettings() {
   const [zonesSaving, setZonesSaving] = useState(false);
   const [zonesNotice, setZonesNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [dispatchCutoffTime, setDispatchCutoffTime] = useState("13:00");
-  const [dispatchAutoTransitMin, setDispatchAutoTransitMin] = useState(15);
+  const [dispatchAutoTransitMin, setDispatchAutoTransitMin] = useState(0);
   const [dispatchCfgSaving, setDispatchCfgSaving] = useState(false);
   const [dispatchCfgNotice, setDispatchCfgNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [autoWinConfig, setAutoWinConfig] = useState({ enabled: true, delayHours: 24, skipSundays: true });
@@ -1421,7 +1421,7 @@ function AISettings() {
     try {
       const { data }: any = await api.put("/api/dispatch/config", {
         cutoffTime: dispatchCutoffTime,
-        autoTransitMinutes: dispatchAutoTransitMin,
+        autoTransitMinutes: 0,
       });
       if (data?.cutoffTime) setDispatchCutoffTime(data.cutoffTime);
       if (typeof data?.autoTransitMinutes === "number") setDispatchAutoTransitMin(data.autoTransitMinutes);
@@ -2237,21 +2237,12 @@ function AISettings() {
               Ej.: 13:00 hs. Podés cambiarlo cuando haya cambios de horario del delivery.
             </p>
           </div>
-          <div>
-            <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>
-              Espera antes de pasar a En camino (minutos)
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={180}
-              value={dispatchAutoTransitMin}
-              onChange={(e) => setDispatchAutoTransitMin(Math.max(0, Math.min(180, Number(e.target.value) || 0)))}
-              disabled={!isAdmin}
-              className="input w-full rounded-xl text-sm"
-            />
-            <p className="text-[11px] mt-1" style={{ color: "var(--text-tertiary)" }}>
-              Tras reconfirmar un pedido con GPS dentro del horario de despacho, pasa solo a En camino luego de estos minutos (0 = desactivar).
+          <div className="rounded-xl border border-border px-3 py-2.5 flex flex-col justify-center" style={{ background: "var(--bg-subtle)" }}>
+            <p className="text-xs font-medium" style={{ color: "var(--text-primary)" }}>
+              Paso automático a En Camino
+            </p>
+            <p className="text-[11px] mt-1 leading-relaxed" style={{ color: "var(--text-tertiary)" }}>
+              Los pedidos con GPS quedan en <strong>Listo para Despacho</strong> toda la mañana hasta que toques «El delivery ya salió hoy». Si pasa la hora de cierre sin cerrarlo manual, pasan automáticamente a En Camino recién después del corte (nunca antes).
             </p>
           </div>
         </div>

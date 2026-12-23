@@ -111,46 +111,88 @@ describe("detectHumanOrderFollowUpState (detección automática sin botón)", ()
     assert.equal(res.autoStage, "in_transit");
   });
 
-  it("pasa automáticamente de reconfirmado a in_transit tras esperar los minutos configurados dentro del horario de despacho", () => {
+  it("NO pasa a in_transit antes de la hora de corte aunque tenga autoTransitMinutes viejo", () => {
     const res = detectHumanOrderFollowUpState({
-      dealCreatedAt,
-      dealUpdatedAt: new Date("2026-12-21T14:00:00Z"),
+      dealCreatedAt: new Date("2026-12-23T10:40:00Z"), // 07:40 PY
+      dealUpdatedAt: new Date("2026-12-23T10:40:00Z"),
       tags: ["reconfirmado-humano"],
       hasGps: true,
-      humanTakeover: true,
+      humanTakeover: false,
       messages: [],
-      dispatchStatus: { isOpenForToday: true, autoTransitMinutes: 15 },
-      now: new Date("2026-12-21T14:20:00Z"),
+      dispatchStatus: {
+        isOpenForToday: true,
+        autoTransitMinutes: 15,
+        isWorkingDay: true,
+        isCutoffPassed: false,
+        cutoffMinutes: 14 * 60,
+        closedManuallyToday: false,
+      },
+      now: new Date("2026-12-23T12:00:00Z"), // 09:00 PY
+    });
+    assert.equal(res.autoStage, null);
+  });
+
+  it("pasa automáticamente a in_transit recién DESPUÉS de la hora de corte para pedidos previos al corte", () => {
+    const res = detectHumanOrderFollowUpState({
+      dealCreatedAt: new Date("2026-12-23T10:40:00Z"), // 07:40 PY
+      dealUpdatedAt: new Date("2026-12-23T10:40:00Z"),
+      tags: ["reconfirmado-humano"],
+      hasGps: true,
+      humanTakeover: false,
+      messages: [],
+      dispatchStatus: {
+        isOpenForToday: false,
+        autoTransitMinutes: 0,
+        isWorkingDay: true,
+        isCutoffPassed: true,
+        cutoffMinutes: 14 * 60,
+        closedManuallyToday: false,
+      },
+      now: new Date("2026-12-23T17:10:00Z"), // 14:10 PY
     });
     assert.equal(res.stateLabel, "auto_in_transit");
     assert.equal(res.autoStage, "in_transit");
   });
 
-  it("NO pasa a in_transit si el despacho de hoy ya cerró y marca scheduledForTomorrow", () => {
+  it("NO pasa a in_transit si el pedido entró después del corte de hoy y marca scheduledForTomorrow", () => {
     const res = detectHumanOrderFollowUpState({
-      dealCreatedAt,
-      dealUpdatedAt: new Date("2026-12-21T14:00:00Z"),
+      dealCreatedAt: new Date("2026-12-21T17:15:00Z"), // 14:15 PY
+      dealUpdatedAt: new Date("2026-12-21T17:15:00Z"),
       tags: ["reconfirmado-humano"],
       hasGps: true,
       humanTakeover: true,
       messages: [],
-      dispatchStatus: { isOpenForToday: false, autoTransitMinutes: 15 },
-      now: new Date("2026-12-21T16:30:00Z"),
+      dispatchStatus: {
+        isOpenForToday: false,
+        autoTransitMinutes: 0,
+        isWorkingDay: true,
+        isCutoffPassed: true,
+        cutoffMinutes: 14 * 60,
+        closedManuallyToday: false,
+      },
+      now: new Date("2026-12-21T17:30:00Z"), // 14:30 PY
     });
     assert.equal(res.autoStage, null);
     assert.equal(res.scheduledForTomorrow, true);
   });
 
-  it("NO pasa automáticamente a in_transit si al pedido le falta GPS", () => {
+  it("NO pasa automáticamente a in_transit si al pedido le falta GPS (ni siquiera tras el corte)", () => {
     const res = detectHumanOrderFollowUpState({
-      dealCreatedAt,
-      dealUpdatedAt: new Date("2026-12-21T14:00:00Z"),
+      dealCreatedAt: new Date("2026-12-23T10:40:00Z"),
+      dealUpdatedAt: new Date("2026-12-23T10:40:00Z"),
       tags: ["reconfirmado-humano", "falta-gps"],
       hasGps: false,
       humanTakeover: true,
       messages: [],
-      dispatchStatus: { isOpenForToday: true, autoTransitMinutes: 15 },
-      now: new Date("2026-12-21T14:30:00Z"),
+      dispatchStatus: {
+        isOpenForToday: false,
+        autoTransitMinutes: 0,
+        isWorkingDay: true,
+        isCutoffPassed: true,
+        cutoffMinutes: 14 * 60,
+        closedManuallyToday: false,
+      },
+      now: new Date("2026-12-23T17:30:00Z"),
     });
     assert.equal(res.autoStage, null);
   });

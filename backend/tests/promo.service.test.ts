@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { formatActivePromoPrompt, matchBotPromo, normalizeExtraImages, normalizePromoResources, type PromoLike } from "../src/services/promo.service";
+import { extractPromoPricingOverrides, formatActivePromoPrompt, matchBotPromo, normalizeExtraImages, normalizePromoResources, type PromoLike } from "../src/services/promo.service";
 
 const PROMOS: PromoLike[] = [
   {
@@ -38,7 +38,8 @@ describe("promo.service", () => {
     const text = formatActivePromoPrompt(PROMOS[0]);
     assert.match(text, /Promoción activa en esta conversación: Oregano 60 caps Delivery Gratis/);
     assert.match(text, /Delivery gratis en Asuncion y alrededores desde 1 unidad/);
-    assert.match(text, /3 x 300\.000 Gs/);
+    assert.doesNotMatch(text, /200\.000|300\.000/);
+    assert.match(text, /dividí el precio del pack mayor/i);
     assert.match(text, /NUNCA sumes/);
     assert.match(text, /mismo producto/);
   });
@@ -130,5 +131,14 @@ describe("promo.service", () => {
     assert.doesNotMatch(withRes, /\[\[RECURSO:video-inst\]\]/);
     assert.match(withRes, /Recursos YA enviados en esta conversación: "Video instalación"/);
     assert.match(withRes, /DERIVAR_HUMANO/);
+  });
+
+  it("extractPromoPricingOverrides tolera error de tipeo de dos ceros (ej. 2 x 220.00 Gs)", () => {
+    const overrides = extractPromoPricingOverrides(
+      "1 x120.000 Gs delivery gratis + un repuesto Adicional gratis\n2 x 220.00 Gs delivery gratis + un repuesto Adicional gratis",
+    );
+    assert.ok(overrides);
+    assert.equal(overrides.totalsByQty[1], 120000);
+    assert.equal(overrides.totalsByQty[2], 220000);
   });
 });

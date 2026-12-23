@@ -249,6 +249,11 @@ function parseGsAmount(raw: string): number | null {
     const num = Number(cleaned.replace(/[.,]/g, ""));
     return num >= 10_000 ? num : null;
   }
+  const twoZeroTypo = cleaned.match(/^(\d{2,3})[.,]00$/);
+  if (twoZeroTypo) {
+    const num = Number(twoZeroTypo[1]);
+    return num >= 15 && num <= 999 ? num * 1000 : null;
+  }
   if (/^\d{2,3}$/.test(cleaned)) {
     const num = Number(cleaned);
     return num >= 15 && num <= 999 ? num * 1000 : null;
@@ -265,7 +270,7 @@ function extractQtyPricesFromChunk(chunk: string): Record<number, number> {
   const plain = chunk.replace(/[*_`]/g, "");
   // Captura patrones como: "1 unidad: 120.000 Gs", "1 es 120", "2 son 220", "2 x 220.000", "2x220", "2 unidades por 220.000"
   const re =
-    /(?:^|[\s•\-,(;/])([1-9]|10)\s*(?:(?:unidades?|u\.?|frascos?|filtros?|purificadores?|cajas?|pares?)\s*(?:x|por|es|son|a|=|:)?|(?:x|por|es|son|=|:))\s*(?:gs\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{2,3}\s*(?:mil|k)\b|\d{5,7}|\d{2,3})(?!\s*(?:mg|ml|mcg|g\b|kg|cm|mm|hs\b|horas?|d[ií]as?|cap|c[aá]p|%|años?))/gi;
+    /(?:^|[\s•\-,(;/])([1-9]|10)\s*(?:(?:unidades?|u\.?|frascos?|filtros?|purificadores?|cajas?|pares?)\s*(?:x|por|es|son|a|=|:)?|(?:x|por|es|son|=|:))\s*(?:gs\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{2,3}[.,]00\b|\d{2,3}\s*(?:mil|k)\b|\d{5,7}|\d{2,3})(?!\s*(?:mg|ml|mcg|g\b|kg|cm|mm|hs\b|horas?|d[ií]as?|cap|c[aá]p|%|años?))/gi;
   let match: RegExpExecArray | null;
   while ((match = re.exec(plain)) !== null) {
     const qty = Number(match[1]);
@@ -396,7 +401,7 @@ export function formatActivePromoPrompt(promo: {
     ...(promo.aiContext?.trim() ? [`Reglas específicas de esta promo: ${promo.aiContext.trim()}`] : []),
     "FUENTE DE VERDAD #1: los precios, regalos, condiciones y reglas de esta promoción (en especial 'Reglas específicas de esta promo') tienen PRIORIDAD ABSOLUTA sobre la API web, el inventario y cualquier ejemplo genérico. Si la web muestra un precio viejo distinto, IGNORALO y respetá exactamente los precios y regalos de esta promo.",
     "Si este producto no aparece en el inventario de la web, SÍ lo vendemos según los precios y condiciones de esta promo.",
-    "Cálculo por 3 o más unidades (SOLO del mismo producto): si la promo muestra precios por cantidad de un mismo producto (ejemplo ilustrativo de la regla matemática: si fuera 1 x 120.000 Gs y 2 x 200.000 Gs = 100.000 Gs c/u, entonces 3 x 300.000 Gs, 4 x 400.000 Gs; aplicá siempre el precio unitario del tramo más alto de ESTA promo, nunca este ejemplo) y el cliente pide más unidades (3, 4, 5...) sin un precio distinto publicado para esa cantidad, aplica el precio unitario promocional del tramo más alto a TODAS las unidades. NUNCA sumes 'promo de 2 + 1 a precio lleno'. Esta regla NO aplica a combos de productos distintos ni reemplaza un precio explícito publicado para 3 o más unidades.",
+    "Cálculo por 3 o más unidades (SOLO del mismo producto): si la promo define precios por cantidad del mismo producto y el cliente pide más unidades (3, 4, 5...) sin un precio distinto publicado para esa cantidad, dividí el precio del pack mayor de ESTA promo por su cantidad para obtener el precio unitario promocional y multiplicalo por el total de unidades pedidas. NUNCA sumes 'pack + 1 unidad a precio lleno'. Esta regla NO aplica a combos de productos distintos ni reemplaza un precio explícito publicado para 3 o más unidades.",
     "El cliente YA eligió esta promoción: NUNCA le preguntes qué producto quiere ni le pidas que elija producto; continúa aplicando activamente el Playbook activo en bloques cortos y aireados con líneas en blanco entre ideas (nunca texto amontonado).",
     "Si el Mensaje inicial ya indicó los precios, NO vuelvas a repetir precios ni la lista del flyer salvo que el cliente pregunte el monto.",
     "Ritmo consultivo: aunque el cliente haya entrado por esta promoción, NO lo presiones pidiendo cantidad y ciudad de golpe si todavía no pidió comprar o recién saludó. Primero respondé su duda y hacé 1 pregunta breve sobre su necesidad o uso (salvo que ya haya indicado cuántas unidades quiere o de qué ciudad es).",

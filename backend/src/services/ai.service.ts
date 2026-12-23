@@ -22,7 +22,7 @@ import {
 
 const NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1";
 const DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1";
-const OPENCODE_BASE_URL = "https://api.opencode.ai/v1";
+const OPENCODE_BASE_URL = "https://opencode.ai/zen/v1";
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 
 const OPENROUTER_REASONING_MODEL_RE = /\b(v4\.1|mimo-v2\.6|reasoner|deepseek-r1|r1|o1|o3|o4-mini|thinking|qwen3)\b/i;
@@ -56,7 +56,34 @@ export function maskApiKey(key: string): string {
 }
 
 export function isMaskedApiKey(value: unknown): boolean {
-  return typeof value === "string" && value.startsWith(MASK_PREFIX);
+  if (typeof value !== "string") return false;
+  const clean = value.trim();
+  return clean.startsWith(MASK_PREFIX) || /^\*{4,}$/.test(clean);
+}
+
+export function selectFallbackAIConfigs<
+  T extends {
+    id: string;
+    isActive?: boolean;
+    isDefault?: boolean;
+    apiKey?: string | null;
+    updatedAt?: Date | string;
+  },
+>(configs: T[], failedConfigId: string): T[] {
+  return configs
+    .filter(
+      (c) =>
+        c.id !== failedConfigId &&
+        c.isActive !== false &&
+        Boolean(String(c.apiKey || "").trim()),
+    )
+    .sort((a, b) => {
+      const defDiff = Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault));
+      if (defDiff !== 0) return defDiff;
+      const aTs = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+      const bTs = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+      return bTs - aTs;
+    });
 }
 
 function resolveApiKey(key: string): string {
@@ -90,11 +117,16 @@ export async function updateAIConfig(id: string, data: any) {
   for (const field of UPDATABLE_FIELDS) {
     if (data[field] !== undefined) d[field] = data[field];
   }
-  // Masked values come back from the UI unchanged: keep the stored key.
-  if (d.apiKey === "" || isMaskedApiKey(d.apiKey)) {
+  // Masked or blank values come back from the UI unchanged: keep the stored key.
+  if (typeof d.apiKey === "string") {
+    const trimmedKey = d.apiKey.trim();
+    if (!trimmedKey || isMaskedApiKey(trimmedKey)) {
+      delete d.apiKey;
+    } else {
+      d.apiKey = encrypt(trimmedKey);
+    }
+  } else if (d.apiKey === "") {
     delete d.apiKey;
-  } else if (typeof d.apiKey === "string") {
-    d.apiKey = encrypt(d.apiKey);
   }
   return prisma.aIConfig.update({ where: { id }, data: d });
 }
@@ -744,7 +776,7 @@ const MAX_TOOL_ROUNDS = 3;
  * catálogo, está desactivado o el proveedor/modelo rechaza `tools`, para caer al flujo clásico.
  */
 export async function tryToolCompletion(
-  config: { provider: string; model: string; apiKey: string },
+  config: { provider: string; model: string; apiKey: string; endpoint?: string | null },
   systemPrompt: string,
   chatMessages: { role: string; content: string }[],
   maxTokens: number,
@@ -762,12 +794,15 @@ export async function tryToolCompletion(
     client = new OpenAI({ apiKey: config.apiKey });
     build = (msgs) => ({ model: config.model, messages: msgs, max_tokens: maxTokens });
   } else if (config.provider === "deepseek") {
-    client = new OpenAI({ apiKey: config.apiKey, baseURL: DEEPSEEK_BASE_URL });
+    client = new OpenAI({ apiKey: config.apiKey, baseURL: config.endpoint?.trim() || DEEPSEEK_BASE_URL });
+    build = (msgs) => ({ model: config.model, messages: msgs, max_tokens: maxTokens });
+  } else if (config.provider === "opencode") {
+    client = new OpenAI({ apiKey: config.apiKey, baseURL: config.endpoint?.trim() || OPENCODE_BASE_URL });
     build = (msgs) => ({ model: config.model, messages: msgs, max_tokens: maxTokens });
   } else if (config.provider === "openrouter") {
     client = new OpenAI({
       apiKey: config.apiKey,
-      baseURL: OPENROUTER_BASE_URL,
+      baseURL: config.endpoint?.trim() || OPENROUTER_BASE_URL,
       defaultHeaders: {
         "HTTP-Referer": process.env.FRONTEND_URL || "https://crm.seiva.com.py",
         "X-Title": "Seiva CRM",
@@ -845,11 +880,12 @@ export async function generateResponse(
     encomiendaProofsAlreadySent?: boolean;
     deliveryZones?: DeliveryZonesConfig;
     disableTools?: boolean;
+    disableFallback?: boolean;
   }
 ): Promise<string> {
-  let config = await prisma.aIConfig.findUnique({ where: { id: configId } });
-  if (!config) throw new Error("AI config not found");
-  config = { ...config, apiKey: resolveApiKey(config.apiKey) };
+  const primaryRow = await prisma.aIConfig.findUnique({ where: { id: configId } });
+  if (!primaryRow) throw new Error("AI config not found");
+  const config = { ...primaryRow, apiKey: resolveApiKey(primaryRow.apiKey) };
 
   const messageSystemPrompts = messages
     .filter((m) => m.role === "system" && m.content?.trim())
@@ -986,6 +1022,7 @@ export async function generateResponse(
   Y preguntale: ¿Desde qué ciudad nos escribís?
 - PAGOS EN DELIVERY (Asunción y alrededores): el 99% paga al recibir, por lo que **la forma de pago NO es prioritaria ni amerita un mensaje aparte ni insistencia**. Prioriza siempre confirmar **producto, cantidad, ciudad y nombre y apellido** para poder mostrar el resumen; basta mencionar de paso que *"pagás al recibir (efectivo o transferencia)"* sin frenar el cierre con una pregunta exclusiva sobre el método de pago. NUNCA ofrezcas ni envíes cuentas bancarias, alias ni pidas comprobante por adelantado a menos que el cliente los pida expresamente (hacerlo sin que lo pidan genera nerviosismo y fricción). NO menciones QR ni tarjeta/POS por iniciativa propia; ofrécelos (QR o tarjeta con POS del delivery) ÚNICAMENTE si el cliente pregunta o solicita pagar con otro medio. NO manejamos link de pago ni giros. Solo si el cliente pide pagar antes o pide los datos bancarios, pásaselos.
 - PAGOS EN ENCOMIENDA (Interior del país): en encomiendas al interior NO existe pago al recibir ni pago en casa, y tampoco aceptamos giros ni link de pago ni tarjeta (el POS es solo para el delivery). Antes de dar por cerrado el pedido al interior, aclara que se abona previamente por *transferencia bancaria o QR* antes de despachar (y si está de acuerdo, pásale los datos de pago). Si el cliente pide "pagar al recibir", "giro", "tarjeta" o "link de pago" para el interior, aclárale con amabilidad que no está disponible y que para encomiendas al interior se abona previo al despacho.
+- **BARRIOS SIN CIUDAD (Paraguay):** si el cliente menciona únicamente un *barrio* o zona sin indicar la ciudad y no es inequívocamente de Asunción (ej. *Barrio Obrero*, *Sajonia*, *Villa Morra*, *Carmelitas*) o si el nombre puede existir en varias ciudades (ej. *San Miguel*, *Fátima*, *San Isidro*, *Santa Rosa*, *Centro*, *Las Mercedes*), **NO adivines ni asumas la ciudad**: preguntale en una sola línea amable *"¿De qué ciudad sería ese barrio así te confirmo el envío?"* antes de ofrecer delivery gratis o encomienda.
 - **DELIVERY GRATIS OBLIGATORIO ≥ 150.000 Gs. (Asunción y alrededores):** En Asunción, San Lorenzo, Luque, Fernando de la Mora, Lambaré, Capiatá, Mariano Roque Alonso, Villa Elisa, Ñemby y San Antonio, SIEMPRE que el total del pedido sea **150.000 Gs. o más** (o incluya un producto/combo con delivery gratis), el delivery es **100% GRATIS**. PROHIBIDO escribir "delivery 15.000 Gs." ni cobrar costo de delivery en pedidos desde 150.000 Gs.
 - UBICACIÓN EN DELIVERY (Asunción y alrededores): respeta la Secuencia obligatoria de cierre arriba (nunca pidas la ubicación antes de que el cliente confirme el resumen del pedido).
   * Si el cliente hace preguntas intermedias (sobre instalación, producto, precio u horario) después de haberle pedido la ubicación, responde solo su consulta: NO repitas el pedido de ubicación ni vuelvas a pedir datos que ya dio (como el nombre).
@@ -1044,161 +1081,180 @@ export async function generateResponse(
     }
   }
 
-  if (!options?.disableTools && options?.botId && ["openai", "openrouter", "deepseek"].includes(config.provider)) {
-    const sys = systemPrompt || messages.find((m) => m.role === "system")?.content || "";
-    const promoPricingForTools = extractPromoPricingOverrides(options.promoPrompt);
-    const toolReply = await tryToolCompletion(
-      config as any,
-      sys,
-      messages.map((m) => (m.role === "user" ? { ...m, content: sanitizeUserPromptContent(m.content) } : m)),
-      maxTokens,
-      options.deliveryZones,
-      /delivery\s+gratis/i.test(options.promoPrompt || "") || Boolean(promoPricingForTools?.freeDelivery),
-      promoPricingForTools,
-    );
-    if (toolReply !== null) return toolReply;
-  }
-
   const safeMessages = messages.map((m) =>
     m.role === "user" ? { ...m, content: sanitizeUserPromptContent(m.content) } : m,
   );
+  const resolvedSystemPrompt = systemPrompt || messages.find((m) => m.role === "system")?.content || "";
+  const promoPricingForTools = extractPromoPricingOverrides(options?.promoPrompt);
+  const promoFreeDeliveryForTools =
+    /delivery\s+gratis/i.test(options?.promoPrompt || "") || Boolean(promoPricingForTools?.freeDelivery);
 
-  if (config.provider === "openai") {
-    const openai = new OpenAI({ apiKey: config.apiKey });
-    const chatMessages: any[] = safeMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
-    if (!systemPrompt) {
-      systemPrompt = messages.find((m) => m.role === "system")?.content || "";
-    }
-    if (systemPrompt) {
-      chatMessages.unshift({ role: "system", content: systemPrompt });
-    }
-    const response = await openai.chat.completions.create({
-      model: config.model,
-      messages: chatMessages,
-      max_tokens: maxTokens,
-    });
-    return response.choices[0]?.message?.content || "";
-  }
-
-  if (config.provider === "anthropic") {
-    const anthropic = new Anthropic({ apiKey: config.apiKey });
-    const chatMessages = safeMessages.filter((m) => m.role !== "system");
-    if (!systemPrompt) {
-      systemPrompt = messages.find((m) => m.role === "system")?.content || "";
-    }
-
-    const response = await anthropic.messages.create({
-      model: config.model as any,
-      max_tokens: maxTokens,
-      system: systemPrompt,
-      messages: chatMessages.map((m) => ({ role: m.role as any, content: m.content })),
-    });
-    return response.content[0]?.type === "text" ? response.content[0].text : "";
-  }
-
-  if (config.provider === "nvidia") {
-    const openai = new OpenAI({ apiKey: config.apiKey, baseURL: NVIDIA_BASE_URL });
-    const chatMessages: any[] = safeMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
-    if (!systemPrompt) {
-      systemPrompt = messages.find((m) => m.role === "system")?.content || "";
-    }
-    if (systemPrompt) {
-      chatMessages.unshift({ role: "system", content: systemPrompt });
-    }
-    const response = await openai.chat.completions.create({
-      model: config.model,
-      messages: chatMessages,
-      max_tokens: maxTokens,
-    });
-    return response.choices[0]?.message?.content || "";
-  }
-
-  // OpenCode Zen (OpenAI-compatible API)
-  if (config.provider === "opencode") {
-    const openai = new OpenAI({ apiKey: config.apiKey, baseURL: OPENCODE_BASE_URL });
-    const chatMessages: any[] = safeMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
-    if (!systemPrompt) {
-      systemPrompt = messages.find((m) => m.role === "system")?.content || "";
-    }
-    if (systemPrompt) {
-      chatMessages.unshift({ role: "system", content: systemPrompt });
-    }
-    const response = await openai.chat.completions.create({
-      model: config.model,
-      messages: chatMessages,
-      max_tokens: maxTokens,
-    });
-    return response.choices[0]?.message?.content || "";
-  }
-
-  // DeepSeek (OpenAI-compatible API)
-  if (config.provider === "deepseek") {
-    const openai = new OpenAI({ apiKey: config.apiKey, baseURL: DEEPSEEK_BASE_URL });
-    const chatMessages: any[] = safeMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
-    if (!systemPrompt) {
-      systemPrompt = messages.find((m) => m.role === "system")?.content || "";
-    }
-    if (systemPrompt) {
-      chatMessages.unshift({ role: "system", content: systemPrompt });
-    }
-    const response = await openai.chat.completions.create({
-      model: config.model,
-      messages: chatMessages,
-      max_tokens: maxTokens,
-    });
-    return response.choices[0]?.message?.content || "";
-  }
-
-  // OpenRouter (OpenAI-compatible, agrega modelos de muchos proveedores)
-  if (config.provider === "openrouter") {
-    const openai = new OpenAI({
-      apiKey: config.apiKey,
-      baseURL: OPENROUTER_BASE_URL,
-      defaultHeaders: {
-        "HTTP-Referer": process.env.FRONTEND_URL || "https://crm.seiva.com.py",
-        "X-Title": "Seiva CRM",
-      },
-    });
-    const chatMessages: any[] = safeMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
-    if (!systemPrompt) {
-      systemPrompt = messages.find((m) => m.role === "system")?.content || "";
-    }
-    if (systemPrompt) {
-      chatMessages.unshift({ role: "system", content: systemPrompt });
-    }
-    const response = await openai.chat.completions.create(
-      buildOpenRouterChatPayload(config.model, chatMessages, maxTokens, false) as any,
-    );
-    let content = response.choices[0]?.message?.content?.trim() || "";
-    if (!content && isOpenRouterReasoningModel(config.model)) {
-      console.warn(`[AI] Respuesta vacia en modelo reasoning (${config.model}); reintentando sin reasoning.`);
-      const retry = await openai.chat.completions.create(
-        buildOpenRouterChatPayload(config.model, chatMessages, maxTokens, true) as any,
+  const runForConfig = async (cfg: typeof config): Promise<string> => {
+    if (!options?.disableTools && options?.botId && ["openai", "openrouter", "deepseek", "opencode"].includes(cfg.provider)) {
+      const toolReply = await tryToolCompletion(
+        cfg as any,
+        resolvedSystemPrompt,
+        safeMessages,
+        maxTokens,
+        options.deliveryZones,
+        promoFreeDeliveryForTools,
+        promoPricingForTools,
       );
-      content = retry.choices[0]?.message?.content?.trim() || "";
+      if (toolReply !== null) return toolReply;
     }
-    return content;
+
+    if (cfg.provider === "openai") {
+      const openai = new OpenAI({ apiKey: cfg.apiKey });
+      const chatMessages: any[] = safeMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
+      if (resolvedSystemPrompt) chatMessages.unshift({ role: "system", content: resolvedSystemPrompt });
+      const response = await openai.chat.completions.create({
+        model: cfg.model,
+        messages: chatMessages,
+        max_tokens: maxTokens,
+      });
+      return response.choices[0]?.message?.content || "";
+    }
+
+    if (cfg.provider === "anthropic") {
+      const anthropic = new Anthropic({ apiKey: cfg.apiKey });
+      const chatMessages = safeMessages.filter((m) => m.role !== "system");
+      const response = await anthropic.messages.create({
+        model: cfg.model as any,
+        max_tokens: maxTokens,
+        system: resolvedSystemPrompt,
+        messages: chatMessages.map((m) => ({ role: m.role as any, content: m.content })),
+      });
+      return response.content[0]?.type === "text" ? response.content[0].text : "";
+    }
+
+    if (cfg.provider === "nvidia") {
+      const openai = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.endpoint?.trim() || NVIDIA_BASE_URL });
+      const chatMessages: any[] = safeMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
+      if (resolvedSystemPrompt) chatMessages.unshift({ role: "system", content: resolvedSystemPrompt });
+      const response = await openai.chat.completions.create({
+        model: cfg.model,
+        messages: chatMessages,
+        max_tokens: maxTokens,
+      });
+      return response.choices[0]?.message?.content || "";
+    }
+
+    // OpenCode Zen (OpenAI-compatible API)
+    if (cfg.provider === "opencode") {
+      const openai = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.endpoint?.trim() || OPENCODE_BASE_URL });
+      const chatMessages: any[] = safeMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
+      if (resolvedSystemPrompt) chatMessages.unshift({ role: "system", content: resolvedSystemPrompt });
+      const response = await openai.chat.completions.create({
+        model: cfg.model,
+        messages: chatMessages,
+        max_tokens: maxTokens,
+      });
+      return response.choices[0]?.message?.content || "";
+    }
+
+    // DeepSeek (OpenAI-compatible API)
+    if (cfg.provider === "deepseek") {
+      const openai = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.endpoint?.trim() || DEEPSEEK_BASE_URL });
+      const chatMessages: any[] = safeMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
+      if (resolvedSystemPrompt) chatMessages.unshift({ role: "system", content: resolvedSystemPrompt });
+      const response = await openai.chat.completions.create({
+        model: cfg.model,
+        messages: chatMessages,
+        max_tokens: maxTokens,
+      });
+      return response.choices[0]?.message?.content || "";
+    }
+
+    // OpenRouter (OpenAI-compatible, agrega modelos de muchos proveedores)
+    if (cfg.provider === "openrouter") {
+      const openai = new OpenAI({
+        apiKey: cfg.apiKey,
+        baseURL: cfg.endpoint?.trim() || OPENROUTER_BASE_URL,
+        defaultHeaders: {
+          "HTTP-Referer": process.env.FRONTEND_URL || "https://crm.seiva.com.py",
+          "X-Title": "Seiva CRM",
+        },
+      });
+      const chatMessages: any[] = safeMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
+      if (resolvedSystemPrompt) chatMessages.unshift({ role: "system", content: resolvedSystemPrompt });
+      const response = await openai.chat.completions.create(
+        buildOpenRouterChatPayload(cfg.model, chatMessages, maxTokens, false) as any,
+      );
+      let content = response.choices[0]?.message?.content?.trim() || "";
+      if (!content && isOpenRouterReasoningModel(cfg.model)) {
+        console.warn(`[AI] Respuesta vacia en modelo reasoning (${cfg.model}); reintentando sin reasoning.`);
+        const retry = await openai.chat.completions.create(
+          buildOpenRouterChatPayload(cfg.model, chatMessages, maxTokens, true) as any,
+        );
+        content = retry.choices[0]?.message?.content?.trim() || "";
+      }
+      return content;
+    }
+
+    // Custom endpoint (OpenAI-compatible)
+    if (cfg.endpoint) {
+      const openai = new OpenAI({ apiKey: cfg.apiKey, baseURL: cfg.endpoint });
+      const chatMessages: any[] = safeMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
+      if (resolvedSystemPrompt) chatMessages.unshift({ role: "system", content: resolvedSystemPrompt });
+      const response = await openai.chat.completions.create({
+        model: cfg.model,
+        messages: chatMessages,
+        max_tokens: maxTokens,
+      });
+      return response.choices[0]?.message?.content || "";
+    }
+
+    throw new Error("Unsupported AI provider");
+  };
+
+  let primaryError: Error | null = null;
+  try {
+    const primaryReply = await runForConfig(config);
+    if (primaryReply && primaryReply.trim()) {
+      return primaryReply;
+    }
+    primaryError = new Error(`Respuesta vacía de ${config.model}`);
+  } catch (err) {
+    primaryError = err instanceof Error ? err : new Error(String(err));
   }
 
-  // Custom endpoint (OpenAI-compatible)
-  if (config.endpoint) {
-    const openai = new OpenAI({ apiKey: config.apiKey, baseURL: config.endpoint });
-    const chatMessages: any[] = safeMessages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content }));
-    if (!systemPrompt) {
-      systemPrompt = messages.find((m) => m.role === "system")?.content || "";
-    }
-    if (systemPrompt) {
-      chatMessages.unshift({ role: "system", content: systemPrompt });
-    }
-    const response = await openai.chat.completions.create({
-      model: config.model,
-      messages: chatMessages,
-      max_tokens: maxTokens,
-    });
-    return response.choices[0]?.message?.content || "";
+  if (options?.disableFallback) {
+    throw primaryError;
   }
 
-  throw new Error("Unsupported AI provider");
+  const candidates = await prisma.aIConfig
+    .findMany({
+      where: { isActive: true },
+      orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+    })
+    .catch(() => []);
+
+  const backups = selectFallbackAIConfigs(candidates, config.id);
+  for (const row of backups) {
+    let decryptedKey = "";
+    try {
+      decryptedKey = resolveApiKey(row.apiKey);
+    } catch {
+      continue;
+    }
+    if (!decryptedKey.trim()) continue;
+    try {
+      console.warn(
+        `[AI_FALLBACK] Config primaria "${config.name}" (${config.model}) falló (${primaryError.message}); probando respaldo "${row.name}" (${row.model}).`,
+      );
+      const backupReply = await runForConfig({ ...row, apiKey: decryptedKey });
+      if (backupReply && backupReply.trim()) {
+        return backupReply;
+      }
+    } catch (backupErr) {
+      console.warn(
+        `[AI_FALLBACK] Respaldo "${row.name}" (${row.model}) también falló:`,
+        (backupErr as Error).message,
+      );
+    }
+  }
+
+  throw primaryError;
 }
 
 export async function classifyIntent(configId: string, text: string, intents: { label: string; samples: string[] }[]): Promise<{ label: string; confidence: number }> {
@@ -1245,7 +1301,7 @@ Formato: label|confidence`;
     });
     response = res.choices[0]?.message?.content || "";
   } else if (config.provider === "deepseek") {
-    const openai = new OpenAI({ apiKey: config.apiKey, baseURL: DEEPSEEK_BASE_URL });
+    const openai = new OpenAI({ apiKey: config.apiKey, baseURL: config.endpoint?.trim() || DEEPSEEK_BASE_URL });
     const res = await openai.chat.completions.create({
       model: config.model,
       messages: [{ role: "user", content: prompt }],
@@ -1253,7 +1309,7 @@ Formato: label|confidence`;
     });
     response = res.choices[0]?.message?.content || "";
   } else if (config.provider === "opencode") {
-    const openai = new OpenAI({ apiKey: config.apiKey, baseURL: OPENCODE_BASE_URL });
+    const openai = new OpenAI({ apiKey: config.apiKey, baseURL: config.endpoint?.trim() || OPENCODE_BASE_URL });
     const res = await openai.chat.completions.create({
       model: config.model,
       messages: [{ role: "user", content: prompt }],

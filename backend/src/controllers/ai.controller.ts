@@ -73,7 +73,11 @@ export async function testGenerate(req: Request, res: Response) {
     if (!configId || !messages || !Array.isArray(messages)) {
       return res.status(400).json({ error: "configId y messages[] requeridos" });
     }
-    const response = await aiService.generateResponse(configId, messages, { systemPrompt, maxTokens });
+    const response = await aiService.generateResponse(configId, messages, {
+      systemPrompt,
+      maxTokens,
+      disableFallback: true,
+    });
     res.json({ response });
   } catch (error: any) {
     res.status(500).json({ error: error.message || "Error generando respuesta" });

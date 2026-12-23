@@ -1661,13 +1661,13 @@ function AISettings() {
 
   const modelSuggestions: Record<string, string[]> = {
     openrouter: [
-      "deepseek/deepseek-v4.1-flash-1017",
       "deepseek/deepseek-v4.1-flash-1214",
+      "deepseek/deepseek-v4.1-flash-1017",
+      "deepseek/deepseek-v4.1-flash",
       "xiaomi/mimo-v2.6-flash",
-      "deepseek/deepseek-chat",
+      "deepseek/deepseek-v3.2",
       "openai/gpt-4o-mini",
       "google/gemini-2.0-flash",
-      "anthropic/claude-3.5-sonnet",
     ],
     opencode: ["mimo-v2.6-flash", "mimo-v2.6-flash-free", "deepseek-v4-flash", "qwen3-coder-480b", "llama-3.1-70b"],
     deepseek: ["deepseek-chat", "deepseek-reasoner"],
@@ -1699,7 +1699,7 @@ function AISettings() {
               Modelos de IA del CRM
             </h3>
             <p className="text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>
-              Probá cualquier modelo antes de cambiarlo y elegí con un clic cuál queda como <b>Default</b> para todo el CRM.
+              La IA marcada como <b>Default</b> responde los chats (recomendado: <code>deepseek/deepseek-v4.1-flash-1214</code>). Cualquier otra IA <b>Activa</b> (ej. MiMo) funciona automáticamente como respaldo si la principal falla.
             </p>
           </div>
           {isAdmin && (
@@ -1793,7 +1793,7 @@ function AISettings() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>Nombre visible</label>
-                <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className="input text-sm" placeholder="ej: OpenRouter DeepSeek Flash" />
+                <input value={form.name} autoComplete="off" onChange={(e) => setForm({ ...form, name: e.target.value })} className="input text-sm" placeholder="ej: OpenRouter DeepSeek Flash" />
               </div>
               <div>
                 <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>Proveedor</label>
@@ -1810,17 +1810,17 @@ function AISettings() {
               <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>
                 API Key {editingId && <span style={{ color: "var(--text-tertiary)" }}>(dejá tal cual para conservar la guardada)</span>}
               </label>
-              <input value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} className="input text-sm" placeholder="sk-..." type="password" />
+              <input value={form.apiKey} autoComplete="new-password" onChange={(e) => setForm({ ...form, apiKey: e.target.value })} className="input text-sm" placeholder="sk-..." type="password" />
             </div>
             {(form.provider === "custom" || form.provider === "deepseek") && (
               <div>
                 <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>Endpoint URL</label>
-                <input value={form.endpoint} onChange={(e) => setForm({ ...form, endpoint: e.target.value })} className="input text-sm" placeholder="https://api.deepseek.com/v1" />
+                <input value={form.endpoint} autoComplete="off" onChange={(e) => setForm({ ...form, endpoint: e.target.value })} className="input text-sm" placeholder="https://api.deepseek.com/v1" />
               </div>
             )}
             <div>
               <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>Modelo</label>
-              <input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} className="input text-sm font-mono" placeholder="deepseek/deepseek-v4.1-flash-1214" />
+              <input value={form.model} autoComplete="off" onChange={(e) => setForm({ ...form, model: e.target.value })} className="input text-sm font-mono" placeholder="deepseek/deepseek-v4.1-flash-1214" />
               {modelSuggestions[form.provider]?.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 mt-2">
                   {modelSuggestions[form.provider].map((m) => (

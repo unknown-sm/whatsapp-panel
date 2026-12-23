@@ -13,15 +13,17 @@ export async function listConfigs(req: Request, res: Response) {
     // A single row with an undecryptable key must not break the whole list.
     const masked = configs.map((c) => {
       let apiKey = "";
+      let hasApiKey = false;
       try {
-        apiKey = c.apiKey
-          ? aiService.maskApiKey(isEncrypted(c.apiKey) ? decrypt(c.apiKey) : c.apiKey)
-          : "";
+        const plain = c.apiKey ? (isEncrypted(c.apiKey) ? decrypt(c.apiKey) : c.apiKey) : "";
+        hasApiKey = Boolean(plain && plain.trim());
+        apiKey = hasApiKey ? aiService.maskApiKey(plain) : "";
       } catch (err) {
         console.error(`[ai] No se pudo desencriptar apiKey de config ${c.id}:`, err);
-        apiKey = "****";
+        apiKey = "";
+        hasApiKey = false;
       }
-      return { ...c, apiKey };
+      return { ...c, apiKey, hasApiKey };
     });
     res.json({ configs: masked });
   } catch (err) {
@@ -33,19 +35,29 @@ export async function listConfigs(req: Request, res: Response) {
 export async function createConfig(req: Request, res: Response) {
   try {
     const config = await aiService.createAIConfig(req.body);
-    res.status(201).json({ config: { ...config, apiKey: aiService.maskApiKey(req.body.apiKey || "") } });
-  } catch (error) {
+    let apiKey = "";
+    try {
+      const plain = config.apiKey ? (isEncrypted(config.apiKey) ? decrypt(config.apiKey) : config.apiKey) : "";
+      apiKey = plain ? aiService.maskApiKey(plain) : "";
+    } catch {}
+    res.status(201).json({ config: { ...config, apiKey, hasApiKey: Boolean(apiKey) } });
+  } catch (error: any) {
     if (error instanceof z.ZodError) return res.status(400).json({ error: error.errors });
-    res.status(500).json({ error: "Error al crear config" });
+    res.status(400).json({ error: error?.message || "Error al crear config" });
   }
 }
 
 export async function updateConfig(req: Request, res: Response) {
   try {
     const config = await aiService.updateAIConfig(req.params.id, req.body);
-    res.json({ config: { ...config, apiKey: "" } });
-  } catch {
-    res.status(500).json({ error: "Error al actualizar config" });
+    let apiKey = "";
+    try {
+      const plain = config.apiKey ? (isEncrypted(config.apiKey) ? decrypt(config.apiKey) : config.apiKey) : "";
+      apiKey = plain ? aiService.maskApiKey(plain) : "";
+    } catch {}
+    res.json({ config: { ...config, apiKey, hasApiKey: Boolean(apiKey) } });
+  } catch (error: any) {
+    res.status(400).json({ error: error?.message || "Error al actualizar config" });
   }
 }
 

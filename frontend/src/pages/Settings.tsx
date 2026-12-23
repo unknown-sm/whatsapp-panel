@@ -1397,6 +1397,10 @@ function AISettings() {
   const [autoWinConfig, setAutoWinConfig] = useState({ enabled: true, delayHours: 24, skipSundays: true });
   const [autoWinSaving, setAutoWinSaving] = useState(false);
   const [autoWinNotice, setAutoWinNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [waInfo, setWaInfo] = useState<{ status?: string; displayPhoneNumber?: string; verifiedName?: string; phoneNumberId?: string } | null>(null);
+  const [orgBots, setOrgBots] = useState<Array<{ id: string; name: string; isActive: boolean; isDefault?: boolean; flowSteps?: Array<{ stepType: string; config?: any }> }>>([]);
+  const [copyKeyFromId, setCopyKeyFromId] = useState("");
+  const [copyingKeyId, setCopyingKeyId] = useState<string | null>(null);
 
   useEffect(() => {
     fetchConfigs();
@@ -1404,6 +1408,8 @@ function AISettings() {
     fetchDeliveryZones();
     fetchDispatchCutoff();
     fetchOrderAutoWin();
+    api.get("/api/whatsapp/status").then(({ data }: any) => setWaInfo(data || null)).catch(() => {});
+    api.get("/api/bots").then(({ data }: any) => setOrgBots(Array.isArray(data?.bots) ? data.bots : Array.isArray(data) ? data : [])).catch(() => {});
   }, []);
 
   async function fetchDispatchCutoff() {
@@ -1537,9 +1543,12 @@ function AISettings() {
     setSaving(true);
     setFeedback(null);
     try {
-      const payload = { ...form };
-      if (editingId && !payload.apiKey.trim()) {
-        delete (payload as any).apiKey;
+      const payload: any = { ...form };
+      if (copyKeyFromId) {
+        payload.copyKeyFromId = copyKeyFromId;
+        delete payload.apiKey;
+      } else if (editingId && !payload.apiKey.trim()) {
+        delete payload.apiKey;
       }
       if (editingId) {
         await api.put(`/api/ai/${editingId}`, payload);
@@ -1547,6 +1556,7 @@ function AISettings() {
         await api.post("/api/ai", payload);
       }
       setForm({ name: "", provider: "openrouter", apiKey: "", model: "", endpoint: "https://openrouter.ai/api/v1" });
+      setCopyKeyFromId("");
       setEditingId(null);
       setShowNewForm(false);
       setFeedback({ ok: true, text: "✓ Configuración guardada." });
@@ -1557,8 +1567,24 @@ function AISettings() {
     finally { setSaving(false); }
   }
 
+  async function handleCopyKeyFrom(targetConfig: any, sourceConfig: any) {
+    setCopyingKeyId(targetConfig.id);
+    setFeedback(null);
+    try {
+      await api.put(`/api/ai/${targetConfig.id}`, { copyKeyFromId: sourceConfig.id });
+      await fetchConfigs();
+      setFeedback({ ok: true, text: `✓ API Key copiada desde "${sourceConfig.name}" a "${targetConfig.name}". Probando conexión...` });
+      await testSingleConfig(targetConfig);
+    } catch (e: any) {
+      setFeedback({ ok: false, text: "No se pudo copiar la API Key: " + (e.response?.data?.error || e.message) });
+    } finally {
+      setCopyingKeyId(null);
+    }
+  }
+
   async function handleEdit(c: any) {
     setForm({ name: c.name, provider: c.provider, apiKey: c.apiKey || "", model: c.model, endpoint: c.endpoint || "" });
+    setCopyKeyFromId("");
     setEditingId(c.id);
     setShowNewForm(true);
     setFeedback(null);
@@ -1701,6 +1727,18 @@ function AISettings() {
             <p className="text-xs mt-1" style={{ color: "var(--text-tertiary)" }}>
               La IA marcada como <b>Default</b> responde los chats (recomendado: <code>deepseek/deepseek-v4.1-flash-1214</code>). Cualquier otra IA <b>Activa</b> (ej. MiMo) funciona automáticamente como respaldo si la principal falla.
             </p>
+            {(() => {
+              const waLabel = waInfo?.displayPhoneNumber
+                ? `${waInfo.displayPhoneNumber}${waInfo.verifiedName ? ` · ${waInfo.verifiedName}` : ""}`
+                : waInfo?.phoneNumberId || "";
+              const isOnline = waInfo?.status === "online";
+              return (
+                <div className="mt-2 inline-flex items-center gap-1.5 text-[11.5px] font-medium px-2.5 py-1 rounded-full border border-border" style={{ background: "var(--bg-muted)", color: "var(--text-primary)" }}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${isOnline ? "bg-emerald-500" : "bg-amber-500"}`} />
+                  {waLabel ? `WhatsApp activo: ${waLabel}` : "WhatsApp sin número conectado"}
+                </div>
+              );
+            })()}
           </div>
           {isAdmin && (
             <button
@@ -1777,7 +1815,30 @@ function AISettings() {
               <label className="block text-xs font-medium mb-1" style={{ color: "var(--text-secondary)" }}>
                 API Key {editingId && <span style={{ color: "var(--text-tertiary)" }}>(dejá tal cual para conservar la guardada)</span>}
               </label>
-              <input value={form.apiKey} autoComplete="new-password" onChange={(e) => setForm({ ...form, apiKey: e.target.value })} className="input text-sm" placeholder="sk-..." type="password" />
+              <input value={form.apiKey} autoComplete="new-password" disabled={Boolean(copyKeyFromId)} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} className="input text-sm disabled:opacity-50" placeholder="sk-..." type="password" />
+              {(() => {
+                const sameProviderDonors = sortedConfigs.filter(
+                  (other) => other.id !== editingId && other.provider === form.provider && other.hasApiKey !== false && Boolean(other.apiKey),
+                );
+                if (sameProviderDonors.length === 0) return null;
+                return (
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+                    <span>O reutilizar la API Key de:</span>
+                    <select
+                      value={copyKeyFromId}
+                      onChange={(e) => setCopyKeyFromId(e.target.value)}
+                      className="h-7 px-2 rounded-lg border border-border bg-background text-ink text-[11px]"
+                    >
+                      <option value="">Escribir / mantener API Key propia</option>
+                      {sameProviderDonors.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.name} ({d.apiKey})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })()}
             </div>
             {(form.provider === "custom" || form.provider === "deepseek") && (
               <div>
@@ -1805,7 +1866,7 @@ function AISettings() {
               )}
             </div>
             <div className="flex gap-2 items-center flex-wrap pt-1">
-              <button onClick={handleSave} disabled={saving || !form.name || (!editingId && !form.apiKey) || !form.model} className="btn-primary text-xs rounded-xl disabled:opacity-50 inline-flex items-center gap-1.5">
+              <button onClick={handleSave} disabled={saving || !form.name || (!editingId && !form.apiKey && !copyKeyFromId) || !form.model} className="btn-primary text-xs rounded-xl disabled:opacity-50 inline-flex items-center gap-1.5">
                 <Save size={14} /> {saving ? "Guardando..." : editingId ? "Guardar cambios" : "Crear modelo"}
               </button>
             </div>
@@ -1821,6 +1882,28 @@ function AISettings() {
               const testInfo = cardTestStatus[c.id];
               const isTesting = testingCardId === c.id;
               const isPromoting = promotingId === c.id;
+              const isCopyingKey = copyingKeyId === c.id;
+              const hasKey = c.hasApiKey !== false && Boolean(c.apiKey);
+              const donor = sortedConfigs.find(
+                (other) => other.id !== c.id && other.provider === c.provider && other.hasApiKey !== false && Boolean(other.apiKey),
+              );
+              const showCopyKeyButton = Boolean(
+                isAdmin &&
+                  donor &&
+                  (!hasKey || (testInfo && !testInfo.ok && /401|auth|key/i.test(testInfo.text))),
+              );
+              const waLabel = waInfo?.displayPhoneNumber
+                ? `${waInfo.displayPhoneNumber}${waInfo.verifiedName ? ` · ${waInfo.verifiedName}` : ""}`
+                : waInfo?.phoneNumberId || "";
+              const explicitBotNames = orgBots
+                .filter((b) => b.isActive && (b.flowSteps || []).some((s) => s.stepType === "AI_AGENT" && s.config?.configId === c.id))
+                .map((b) => b.name);
+              const defaultBotNames = c.isDefault
+                ? orgBots
+                    .filter((b) => b.isActive && (b.flowSteps || []).some((s) => s.stepType === "AI_AGENT" && !s.config?.configId))
+                    .map((b) => b.name)
+                : [];
+              const assignedBotNames = Array.from(new Set([...explicitBotNames, ...defaultBotNames]));
               return (
                 <div
                   key={c.id}
@@ -1857,15 +1940,30 @@ function AISettings() {
                             Pausada (no se usa)
                           </span>
                         )}
+                        {hasKey ? (
+                          <span className="text-[10.5px] font-mono px-1.5 py-0.5 rounded border border-border text-ink-3">
+                            🔑 {c.apiKey}
+                          </span>
+                        ) : (
+                          <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-300">
+                            ⚠️ Sin API Key
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs font-mono mt-0.5 break-all" style={{ color: "var(--text-tertiary)" }}>
                         {c.provider} · {c.model}
                       </p>
-                      {!c.isDefault && c.isActive !== false && (
-                        <p className="text-[11px] mt-0.5" style={{ color: "var(--text-tertiary)" }}>
-                          Solo responde si falla la principal.
+                      {c.isDefault && c.isActive !== false ? (
+                        <p className="text-[11px] mt-1 font-medium text-emerald-700 dark:text-emerald-300">
+                          Atendiendo clientes en {waLabel || "WhatsApp conectado"}
+                          {assignedBotNames.length > 0 ? ` · Bots: ${assignedBotNames.join(", ")}` : ""}
                         </p>
-                      )}
+                      ) : !c.isDefault && c.isActive !== false ? (
+                        <p className="text-[11px] mt-0.5" style={{ color: "var(--text-tertiary)" }}>
+                          Respaldo automático para {waLabel || "WhatsApp"} · Solo responde si falla la principal.
+                          {explicitBotNames.length > 0 ? ` (Fija en: ${explicitBotNames.join(", ")})` : ""}
+                        </p>
+                      ) : null}
                     </div>
                   </div>
 
@@ -1895,6 +1993,19 @@ function AISettings() {
                         >
                           {isPromoting ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />}
                           {isPromoting ? "Verificando..." : "Usar como Principal"}
+                        </button>
+                      )}
+
+                      {showCopyKeyButton && donor && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyKeyFrom(c, donor)}
+                          disabled={isTesting || isPromoting || isCopyingKey}
+                          className="h-7 px-2.5 rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 text-xs font-semibold inline-flex items-center gap-1 disabled:opacity-50"
+                          title={`Copia la API Key encriptada de "${donor.name}" y prueba la conexión`}
+                        >
+                          {isCopyingKey ? <Loader2 size={12} className="animate-spin" /> : null}
+                          {isCopyingKey ? "Copiando..." : `Usar API Key de "${donor.name}"`}
                         </button>
                       )}
 

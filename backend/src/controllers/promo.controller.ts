@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import path from "path";
 import * as promoService from "../services/promo.service";
 import { searchStoreProductsForPromo } from "../services/store-inventory.service";
+import { cacheExternalProductImageLocally } from "../services/image-compat.service";
 
 function getOrgId(req: Request): string | null {
   return (req as any).user?.orgId || null;
@@ -119,7 +120,14 @@ export async function searchStoreProducts(req: Request, res: Response) {
     }
     const q = typeof req.query.q === "string" ? req.query.q : "";
     try {
-      const products = await searchStoreProductsForPromo(q, storeUrl);
+      const rawProducts = await searchStoreProductsForPromo(q, storeUrl);
+      const products = await Promise.all(
+        rawProducts.map(async (p) => {
+          if (!p.imageUrl || !/^https?:\/\//i.test(p.imageUrl)) return p;
+          const cached = await cacheExternalProductImageLocally(p.imageUrl).catch(() => null);
+          return cached ? { ...p, imageUrl: cached } : p;
+        }),
+      );
       return res.json({ configured: true, products });
     } catch (err: any) {
       console.warn("[PROMOS] Error buscando productos en tienda:", err?.message || err);

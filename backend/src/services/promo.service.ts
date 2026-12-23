@@ -1,4 +1,5 @@
 import prisma from "../lib/prisma";
+import { cacheExternalProductImageLocally } from "./image-compat.service";
 
 export const MAX_EXTRA_PROMO_IMAGES = 4;
 export const MAX_PROMO_RESOURCES = 6;
@@ -415,12 +416,52 @@ async function assertBotOwnership(botId: string, orgId: string) {
   if (!bot) throw new Error("Bot no encontrado");
 }
 
+async function resolveLocalPromoImage(url?: string | null): Promise<string | null> {
+  const trimmed = url?.trim() || "";
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) {
+    const cached = await cacheExternalProductImageLocally(trimmed).catch(() => null);
+    return cached || trimmed;
+  }
+  return trimmed;
+}
+
+async function resolveLocalPromoExtraImages(list?: string[]): Promise<string[]> {
+  const normalized = normalizeExtraImages(list);
+  const resolved = await Promise.all(normalized.map((u) => resolveLocalPromoImage(u)));
+  return Array.from(new Set(resolved.filter((u): u is string => Boolean(u))));
+}
+
 export async function listPromos(botId: string, orgId: string) {
   await assertBotOwnership(botId, orgId);
-  return prisma.botPromo.findMany({
+  const promos = await prisma.botPromo.findMany({
     where: { botId },
     orderBy: [{ priority: "desc" }, { createdAt: "desc" }],
   });
+  return Promise.all(
+    promos.map(async (p) => {
+      const hasExternalCover = Boolean(p.imageUrl && /^https?:\/\//i.test(p.imageUrl));
+      const hasExternalExtras = Array.isArray(p.extraImages) && p.extraImages.some((u) => /^https?:\/\//i.test(u));
+      if (!hasExternalCover && !hasExternalExtras) return p;
+      const nextImageUrl = hasExternalCover ? await resolveLocalPromoImage(p.imageUrl) : p.imageUrl;
+      const nextExtras = hasExternalExtras ? await resolveLocalPromoExtraImages(p.extraImages) : p.extraImages;
+      const coverChanged = nextImageUrl !== p.imageUrl;
+      const extrasChanged =
+        hasExternalExtras && JSON.stringify(nextExtras) !== JSON.stringify(p.extraImages);
+      if (coverChanged || extrasChanged) {
+        prisma.botPromo
+          .update({
+            where: { id: p.id },
+            data: {
+              ...(coverChanged ? { imageUrl: nextImageUrl } : {}),
+              ...(extrasChanged ? { extraImages: nextExtras } : {}),
+            },
+          })
+          .catch(() => {});
+      }
+      return { ...p, imageUrl: nextImageUrl, extraImages: nextExtras };
+    }),
+  );
 }
 
 export async function createPromo(
@@ -440,6 +481,10 @@ export async function createPromo(
   },
 ) {
   await assertBotOwnership(botId, orgId);
+  const [imageUrl, extraImages] = await Promise.all([
+    resolveLocalPromoImage(data.imageUrl),
+    resolveLocalPromoExtraImages(data.extraImages),
+  ]);
   return prisma.botPromo.create({
     data: {
       orgId,
@@ -448,8 +493,8 @@ export async function createPromo(
       category: data.category?.trim() || "general",
       keywords: data.keywords.map((k) => k.trim()).filter(Boolean),
       message: data.message.trim(),
-      imageUrl: data.imageUrl?.trim() || null,
-      extraImages: normalizeExtraImages(data.extraImages),
+      imageUrl,
+      extraImages,
       resources: normalizePromoResources(data.resources) as any,
       aiContext: data.aiContext?.trim() || null,
       isActive: data.isActive ?? true,
@@ -479,6 +524,11 @@ export async function updatePromo(
   const existing = await prisma.botPromo.findFirst({ where: { id: promoId, botId } });
   if (!existing) throw new Error("Promo no encontrada");
 
+  const [imageUrl, extraImages] = await Promise.all([
+    data.imageUrl !== undefined ? resolveLocalPromoImage(data.imageUrl) : Promise.resolve(undefined),
+    data.extraImages !== undefined ? resolveLocalPromoExtraImages(data.extraImages) : Promise.resolve(undefined),
+  ]);
+
   return prisma.botPromo.update({
     where: { id: promoId },
     data: {
@@ -486,8 +536,8 @@ export async function updatePromo(
       ...(data.category !== undefined ? { category: data.category?.trim() || "general" } : {}),
       ...(data.keywords !== undefined ? { keywords: data.keywords.map((k) => k.trim()).filter(Boolean) } : {}),
       ...(data.message !== undefined ? { message: data.message.trim() } : {}),
-      ...(data.imageUrl !== undefined ? { imageUrl: data.imageUrl?.trim() || null } : {}),
-      ...(data.extraImages !== undefined ? { extraImages: normalizeExtraImages(data.extraImages) } : {}),
+      ...(imageUrl !== undefined ? { imageUrl } : {}),
+      ...(extraImages !== undefined ? { extraImages } : {}),
       ...(data.resources !== undefined ? { resources: normalizePromoResources(data.resources) as any } : {}),
       ...(data.aiContext !== undefined ? { aiContext: data.aiContext?.trim() || null } : {}),
       ...(data.isActive !== undefined ? { isActive: Boolean(data.isActive) } : {}),

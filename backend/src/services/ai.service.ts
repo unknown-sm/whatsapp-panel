@@ -98,16 +98,43 @@ export async function createAIConfig(data: any) {
   const parsed = z.object({
     name: z.string().min(1),
     provider: z.enum(["openai", "anthropic", "nvidia", "deepseek", "opencode", "openrouter", "custom"]),
-    apiKey: z.string().min(1),
+    apiKey: z.string().optional().default(""),
+    copyKeyFromId: z.string().optional(),
     model: z.string().min(1),
     endpoint: z.string().optional(),
   }).parse(data);
+
+  let storedKey = "";
+  const rawKey = (parsed.apiKey || "").trim();
+  if (rawKey && !isMaskedApiKey(rawKey)) {
+    storedKey = encrypt(rawKey);
+  } else if (parsed.copyKeyFromId?.trim()) {
+    const source = await prisma.aIConfig.findUnique({ where: { id: parsed.copyKeyFromId.trim() } });
+    if (!source || !source.apiKey?.trim()) {
+      throw new Error("El modelo origen no tiene una API Key válida para copiar.");
+    }
+    if (source.provider !== parsed.provider) {
+      throw new Error("Solo podés copiar la API Key entre modelos del mismo proveedor.");
+    }
+    storedKey = isEncrypted(source.apiKey) ? source.apiKey : encrypt(source.apiKey);
+  } else {
+    throw new Error("API Key requerida.");
+  }
 
   // Solo la primera config queda default automaticamente; las demas se
   // marcan default a mano desde la UI. Antes toda config nueva pisaba el
   // flag y quedaban varias configs "default" a la vez.
   const count = await prisma.aIConfig.count();
-  return prisma.aIConfig.create({ data: { ...parsed, apiKey: encrypt(parsed.apiKey), isDefault: count === 0 } });
+  return prisma.aIConfig.create({
+    data: {
+      name: parsed.name,
+      provider: parsed.provider,
+      model: parsed.model,
+      endpoint: parsed.endpoint,
+      apiKey: storedKey,
+      isDefault: count === 0,
+    },
+  });
 }
 
 const UPDATABLE_FIELDS = ["name", "provider", "apiKey", "model", "endpoint", "isDefault", "isActive"] as const;
@@ -117,8 +144,23 @@ export async function updateAIConfig(id: string, data: any) {
   for (const field of UPDATABLE_FIELDS) {
     if (data[field] !== undefined) d[field] = data[field];
   }
-  // Masked or blank values come back from the UI unchanged: keep the stored key.
-  if (typeof d.apiKey === "string") {
+  const copyKeyFromId = typeof data?.copyKeyFromId === "string" ? data.copyKeyFromId.trim() : "";
+  if (copyKeyFromId) {
+    const [source, target] = await Promise.all([
+      prisma.aIConfig.findUnique({ where: { id: copyKeyFromId } }),
+      prisma.aIConfig.findUnique({ where: { id } }),
+    ]);
+    if (!target) throw new Error("Configuración no encontrada.");
+    if (!source || !source.apiKey?.trim()) {
+      throw new Error("El modelo origen no tiene una API Key válida para copiar.");
+    }
+    const targetProvider = typeof d.provider === "string" ? d.provider : target.provider;
+    if (source.provider !== targetProvider) {
+      throw new Error("Solo podés copiar la API Key entre modelos del mismo proveedor.");
+    }
+    d.apiKey = isEncrypted(source.apiKey) ? source.apiKey : encrypt(source.apiKey);
+  } else if (typeof d.apiKey === "string") {
+    // Masked or blank values come back from the UI unchanged: keep the stored key.
     const trimmedKey = d.apiKey.trim();
     if (!trimmedKey || isMaskedApiKey(trimmedKey)) {
       delete d.apiKey;

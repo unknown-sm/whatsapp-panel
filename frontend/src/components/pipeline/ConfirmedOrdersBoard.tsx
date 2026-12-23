@@ -108,6 +108,29 @@ function getParaguayDaysDiff(createdAtIso: string, now = new Date()): number {
   return Math.max(0, Math.round((tUtc - cUtc) / (24 * 60 * 60 * 1000)));
 }
 
+function isDealForToday(deal: Deal, now = new Date()): boolean {
+  if (getParaguayDaysDiff(deal.createdAt, now) === 0) return true;
+  if (deal.status === "OPEN" && deal.expectedCloseDate) {
+    const expectedKey = getParaguayDayKey(new Date(deal.expectedCloseDate));
+    const todayKey = getParaguayDayKey(now);
+    if (expectedKey === todayKey) return true;
+  }
+  return false;
+}
+
+function isDealOverdueOpen(deal: Deal, now = new Date()): boolean {
+  if (deal.status !== "OPEN") return false;
+  const diff = getParaguayDaysDiff(deal.createdAt, now);
+  if (diff < 1) return false;
+  // Si tiene fecha programada para hoy o futuro (ej. entró ayer post-corte para entregar hoy), NO es atrasado
+  if (deal.expectedCloseDate) {
+    const expectedKey = getParaguayDayKey(new Date(deal.expectedCloseDate));
+    const todayKey = getParaguayDayKey(now);
+    if (expectedKey >= todayKey) return false;
+  }
+  return true;
+}
+
 function formatParaguayTime(iso: string): string {
   return new Intl.DateTimeFormat("es-PY", {
     timeZone: PY_TZ,
@@ -367,7 +390,7 @@ export default function ConfirmedOrdersBoard({
     return deals.filter((deal) => {
       if (deal.status === "LOST" && !showCancelled) return false;
       const diff = getParaguayDaysDiff(deal.createdAt);
-      if (windowRange === "today") return diff === 0;
+      if (windowRange === "today") return isDealForToday(deal);
       if (windowRange === "yesterday") return diff === 1;
       if (windowRange === "3d") return diff <= 2; // Hoy, ayer y anteayer
       if (windowRange === "7d") return diff <= 6;
@@ -398,21 +421,23 @@ export default function ConfirmedOrdersBoard({
 
     for (const deal of windowDeals) {
       const stage = deriveConfirmedOrderStage(deal);
-      const diff = getParaguayDaysDiff(deal.createdAt);
       const isPending = deal.status === "OPEN";
       if (stage === "bot_confirmed") {
         needsHuman++;
         needsHumanValue += Number(deal.value || 0);
       }
-      if (diff === 0) {
+      if (isDealForToday(deal)) {
         todayCount++;
         todayValue += Number(deal.value || 0);
       }
-      if (isPending && diff >= 1) {
-        overdueCount++;
-      }
       if (isPending && hasMissingGps(deal)) {
         missingGpsCount++;
+      }
+    }
+
+    for (const deal of deals) {
+      if (isDealOverdueOpen(deal)) {
+        overdueCount++;
       }
     }
 
@@ -424,17 +449,18 @@ export default function ConfirmedOrdersBoard({
       overdueCount,
       missingGpsCount,
     };
-  }, [windowDeals]);
+  }, [windowDeals, deals]);
 
   const filteredDeals = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return windowDeals.filter((deal) => {
+    const baseList = urgencyFilter === "overdue" ? deals : windowDeals;
+    return baseList.filter((deal) => {
+      if (deal.status === "LOST" && !showCancelled) return false;
       const stage = deriveConfirmedOrderStage(deal);
-      const diff = getParaguayDaysDiff(deal.createdAt);
 
       if (urgencyFilter === "needs_human" && stage !== "bot_confirmed") return false;
-      if (urgencyFilter === "today_only" && diff !== 0) return false;
-      if (urgencyFilter === "overdue" && !(deal.status === "OPEN" && diff >= 1)) return false;
+      if (urgencyFilter === "today_only" && !isDealForToday(deal)) return false;
+      if (urgencyFilter === "overdue" && !isDealOverdueOpen(deal)) return false;
       if (urgencyFilter === "missing_gps" && !(deal.status === "OPEN" && hasMissingGps(deal))) return false;
 
       if (typeFilter === "delivery" && (isEncomiendaDeal(deal) || isGroupedZoneDeal(deal))) return false;
@@ -468,7 +494,7 @@ export default function ConfirmedOrdersBoard({
       }
       return true;
     });
-  }, [windowDeals, urgencyFilter, typeFilter, productFilter, searchQuery]);
+  }, [windowDeals, deals, showCancelled, urgencyFilter, typeFilter, productFilter, searchQuery]);
 
   const dealsByColumn = useMemo(() => {
     const map: Record<ConfirmedOrderStage, Deal[]> = {

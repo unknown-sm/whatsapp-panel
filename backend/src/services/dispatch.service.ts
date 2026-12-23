@@ -572,11 +572,11 @@ export async function promoteDueRescheduledDeals(orgId: string, now = new Date()
     const lower = tags.map((t) => t.toLowerCase());
     if (!lower.includes(TAG_RESCHEDULED)) continue;
     if (lower.includes(TAG_IN_TRANSIT) || lower.includes(TAG_UNDATED_DEFER)) continue;
-    if (lower.some((t) => /falta[- ]?gps|encomienda|zona-alejada/i.test(t))) continue;
+    if (lower.some((t) => /encomienda|zona-alejada/i.test(t))) continue;
     if (deal.contact?.latitude == null) continue;
     if (!deal.expectedCloseDate || getParaguayDateKey(deal.expectedCloseDate) > clock.dateKey) continue;
 
-    const nextTags = tags.filter((t) => t.toLowerCase() !== TAG_RESCHEDULED);
+    const nextTags = tags.filter((t) => t.toLowerCase() !== TAG_RESCHEDULED && !/falta[- ]?gps/i.test(t));
     if (!nextTags.some((t) => t.toLowerCase() === TAG_HUMAN_RECONFIRMED)) {
       nextTags.push(TAG_HUMAN_RECONFIRMED);
     }

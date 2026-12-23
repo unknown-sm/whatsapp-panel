@@ -330,4 +330,18 @@ describe("Reprogramación con fecha, timestamps de despacho y lista negra", () =
     assert.equal(isPaymentReceiptMessage("Ya transferí recién"), true);
     assert.equal(isPaymentReceiptMessage("Hola quiero saber precio del filtro"), false);
   });
+
+  it("coordenadas GPS reales prevalecen sobre tag viejo falta-gps", () => {
+    const today = new Date("2026-12-22T15:00:00Z");
+    const res = detectHumanOrderFollowUpState({
+      dealCreatedAt: today,
+      tags: ["pedido-bot", "falta-gps", "San Lorenzo"],
+      hasGps: true,
+      isEncomienda: false,
+      humanTakeover: false,
+      messages: [],
+      now: today,
+    });
+    assert.equal(res.autoStage, "human_reconfirmed");
+  });
 });

@@ -1702,35 +1702,64 @@ async function processBotFlow(conversation: any, userMessage: string) {
             const pendingZone = matchDeliveryZone(prepared.pendingOrder.city || "", deliveryZones);
             const isGroupedPending = pendingZone.zone === "grouped";
             const isEncomiendaPending = isEncomiendaText(`${prepared.pendingOrder.city || ""} ${prepared.pendingOrder.summary || ""}`);
-            if (isEncomiendaPending) {
-              ensureContactTag(contact.id, "Encomienda", "#6366F1").catch(() => {});
-              removeContactTagByName(contact.id, "Falta GPS").catch(() => {});
+            const [freshPendingContact, existingOpenDeal] = await Promise.all([
+              prisma.contact
+                .findUnique({ where: { id: contact.id }, select: { latitude: true } })
+                .catch(() => null),
+              prisma.deal
+                .findFirst({
+                  where: {
+                    contactId: contact.id,
+                    status: "OPEN",
+                    createdAt: { gte: new Date(Date.now() - 12 * 60 * 60 * 1000) },
+                  },
+                  orderBy: { createdAt: "desc" },
+                  select: { id: true, tags: true },
+                })
+                .catch(() => null),
+            ]);
+            const latestPendingLat = freshPendingContact?.latitude ?? contact.latitude;
+            const contactAlreadyHasGps = latestPendingLat !== null && latestPendingLat !== undefined;
+            const existingDealAlreadyConfirmed = Boolean(
+              existingOpenDeal &&
+                !(existingOpenDeal.tags || []).some((t) => /falta[- ]?gps/i.test(t)),
+            );
+
+            if (!isEncomiendaPending && (contactAlreadyHasGps || existingDealAlreadyConfirmed)) {
+              if (contactAlreadyHasGps) {
+                removeContactTagByName(contact.id, "Falta GPS").catch(() => {});
+              }
             } else {
-              ensureContactTag(contact.id, "Falta GPS", "#F59E0B").catch(() => {});
-            }
-            if (isGroupedPending && !isEncomiendaPending) {
-              ensureContactTag(contact.id, "Zona alejada", "#F59E0B").catch(() => {});
-            }
-            const pendingExtraTags = isEncomiendaPending
-              ? ["encomienda"]
-              : isGroupedPending
-                ? ["falta-gps", "zona-alejada"]
-                : ["falta-gps"];
-            try {
-              const { deal } = await createOrUpdateOrderDealForContact({
-                contactId: contact.id,
-                contactName: contact.name,
-                contactPhone: contact.phone,
-                orgId: conversation.orgId,
-                summary: prepared.pendingOrder.summary,
-                value: prepared.pendingOrder.value,
-                city: prepared.pendingOrder.city,
-                extraTags: pendingExtraTags,
-                notePrefix: `Pedido confirmado (${prepared.pendingOrder.reason})`,
-              });
-              getIo().emit("deal:updated", { contactId: contact.id, dealId: deal.id });
-            } catch (pendingErr) {
-              console.error("[PIPELINE] Error creando pedido pendiente de GPS:", pendingErr);
+              if (isEncomiendaPending) {
+                ensureContactTag(contact.id, "Encomienda", "#6366F1").catch(() => {});
+                removeContactTagByName(contact.id, "Falta GPS").catch(() => {});
+              } else {
+                ensureContactTag(contact.id, "Falta GPS", "#F59E0B").catch(() => {});
+              }
+              if (isGroupedPending && !isEncomiendaPending) {
+                ensureContactTag(contact.id, "Zona alejada", "#F59E0B").catch(() => {});
+              }
+              const pendingExtraTags = isEncomiendaPending
+                ? ["encomienda"]
+                : isGroupedPending
+                  ? ["falta-gps", "zona-alejada"]
+                  : ["falta-gps"];
+              try {
+                const { deal } = await createOrUpdateOrderDealForContact({
+                  contactId: contact.id,
+                  contactName: contact.name,
+                  contactPhone: contact.phone,
+                  orgId: conversation.orgId,
+                  summary: prepared.pendingOrder.summary,
+                  value: prepared.pendingOrder.value,
+                  city: prepared.pendingOrder.city,
+                  extraTags: pendingExtraTags,
+                  notePrefix: `Pedido confirmado (${prepared.pendingOrder.reason})`,
+                });
+                getIo().emit("deal:updated", { contactId: contact.id, dealId: deal.id });
+              } catch (pendingErr) {
+                console.error("[PIPELINE] Error creando pedido pendiente de GPS:", pendingErr);
+              }
             }
           }
 

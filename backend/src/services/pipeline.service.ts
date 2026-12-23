@@ -176,7 +176,6 @@ export async function getDeals(filters?: { pipelineId?: string; stageId?: string
     const conv = deal.contact?.conversations?.[0];
     const lowerTags = (deal.tags || []).map((t) => t.toLowerCase());
     const hasGps =
-      !lowerTags.some((t) => /falta-gps|falta gps/i.test(t)) &&
       deal.contact?.latitude !== null &&
       deal.contact?.latitude !== undefined;
     const isEncomienda =
@@ -633,7 +632,8 @@ export function detectHumanOrderFollowUpState(params: {
   // marcado manualmente para revisión/reprogramación, mostrarlo directo en "Listo para Despacho".
   const isBlockedFromAutoReady =
     Boolean(params.isEncomienda) ||
-    lowerTags.some((t) => /falta[- ]?gps|encomienda|zona-alejada/i.test(t)) ||
+    lowerTags.some((t) => /encomienda|zona-alejada/i.test(t)) ||
+    (params.hasGps !== true && lowerTags.some((t) => /falta[- ]?gps/i.test(t))) ||
     lowerTags.includes(TAG_MANUAL_REVIEW) ||
     lowerTags.includes(TAG_RESCHEDULED) ||
     lowerTags.includes(TAG_UNDATED_DEFER);
@@ -964,10 +964,18 @@ export async function createOrUpdateOrderDealForContact(params: {
       status: "OPEN",
       createdAt: { gte: twelveHoursAgo },
     },
+    include: { contact: true, stage: true },
     orderBy: { createdAt: "desc" },
   });
 
   if (recentOpenDeal) {
+    const recentHasCoords =
+      recentOpenDeal.contact?.latitude !== null && recentOpenDeal.contact?.latitude !== undefined;
+    const recentAlreadyConfirmed = !(recentOpenDeal.tags || []).some((t) => /falta[- ]?gps/i.test(t));
+    if (isMissingGps && (recentHasCoords || recentAlreadyConfirmed)) {
+      return { deal: recentOpenDeal, created: false };
+    }
+
     let mergedTags = incomingTags.length
       ? Array.from(new Set([...(recentOpenDeal.tags || []), ...incomingTags]))
       : (recentOpenDeal.tags || []).filter((t) => !/falta[- ]?gps/i.test(t));
@@ -1286,12 +1294,18 @@ export async function applyInboundPaymentReceiptToOpenDeals(
     }
 
     const hasGps = deal.contact?.latitude !== null && deal.contact?.latitude !== undefined;
+    if (hasGps && nextTags.some((t) => /falta[- ]?gps/i.test(t))) {
+      const cleaned = nextTags.filter((t) => !/falta[- ]?gps/i.test(t));
+      nextTags.length = 0;
+      nextTags.push(...cleaned);
+      changed = true;
+    }
     const isEncomienda =
       lower.some((t) => /encomienda/i.test(t)) ||
       isEncomiendaText(`${deal.name || ""} ${deal.notes || ""} ${deal.contact?.address || ""} ${deal.contact?.locationName || ""}`);
     const blocked =
       isEncomienda ||
-      lower.some((t) => /falta[- ]?gps|zona-alejada/i.test(t)) ||
+      lower.some((t) => /zona-alejada/i.test(t)) ||
       lower.includes(TAG_RESCHEDULED) ||
       lower.includes(TAG_UNDATED_DEFER) ||
       lower.includes(TAG_MANUAL_REVIEW) ||

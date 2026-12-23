@@ -483,11 +483,19 @@ function inferConfirmedOrderFromHistory(
 }
 
 function inferPendingOrderOnEscalation(
+  userMessage: string,
   history: ConversationMessage[],
   escalateToHuman: boolean,
   confirmedOrder: ConfirmedOrderData | null,
 ): PendingOrderData | null {
   if (!escalateToHuman || confirmedOrder) return null;
+
+  if (
+    GPS_MARKER_RE.test(userMessage) ||
+    history.some((m) => m.role === "user" && GPS_MARKER_RE.test(m.content || ""))
+  ) {
+    return null;
+  }
 
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const msg = history[i];
@@ -585,7 +593,7 @@ export function prepareBotResponse(
   if (!confirmedOrder) {
     confirmedOrder = inferConfirmedOrderFromHistory(response, userMessage, history, escalateToHuman);
   }
-  const pendingOrder = inferPendingOrderOnEscalation(history, escalateToHuman, confirmedOrder);
+  const pendingOrder = inferPendingOrderOnEscalation(userMessage, history, escalateToHuman, confirmedOrder);
   let text = stripTrailingSalesPushOnHandoff(
     enforceFreeDeliveryInOrderSummary(
       normalizeMarkdownBullets(

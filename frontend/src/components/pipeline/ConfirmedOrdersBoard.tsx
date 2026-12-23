@@ -245,9 +245,10 @@ function extractProductGroupLabel(dealName: string): string {
 
 function hasMissingGps(deal: Deal): boolean {
   if (isEncomiendaDeal(deal)) return false;
-  const missingTag = (deal.tags || []).some((t) => /falta-gps|falta gps/i.test(t));
   const hasCoords = deal.contact?.latitude !== null && deal.contact?.latitude !== undefined;
-  return missingTag || (deal.status === "OPEN" && !hasCoords);
+  if (hasCoords) return false;
+  const missingTag = (deal.tags || []).some((t) => /falta-gps|falta gps/i.test(t));
+  return missingTag || deal.status === "OPEN";
 }
 
 const COLUMNS: Array<{

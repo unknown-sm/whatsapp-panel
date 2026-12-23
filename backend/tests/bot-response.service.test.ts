@@ -583,3 +583,38 @@ test("sanitizePromoOpenerText elimina preguntas desesperadas de cantidad/pack tr
   });
   assert.equal(withSignal, desperate);
 });
+
+test("no infiere pendingOrder 'Falta ubicación GPS' si el cliente ya envió GPS en el historial (Cecilia Andino)", () => {
+  const summaryMsg = [
+    "📋 *Resumen de tu pedido:*",
+    "• *Producto:* 2x Berberina 120 capsulas 500mg UE",
+    "• *Ciudad:* San Lorenzo",
+    "• *Precio:* 150.000 Gs.",
+  ].join("\n");
+
+  const withGpsHistory = [
+    { role: "assistant", content: summaryMsg },
+    { role: "user", content: "[Ubicación GPS de WhatsApp recibida: Senave Direccion de Semillas DISE (-25.34, -57.50)]" },
+  ];
+
+  const escalatedWithGps = prepareBotResponse(
+    "Ya le paso tu consulta a una vendedora para ayudarte. [[DERIVAR_HUMANO]]",
+    "a que hora llegan?",
+    knowledge,
+    withGpsHistory,
+  );
+  assert.equal(escalatedWithGps.escalateToHuman, true);
+  assert.equal(escalatedWithGps.pendingOrder, null);
+
+  const withoutGpsHistory = [
+    { role: "assistant", content: summaryMsg },
+  ];
+  const escalatedWithoutGps = prepareBotResponse(
+    "Te derivo con una vendedora para coordinar tu ubicación. [[DERIVAR_HUMANO]]",
+    "no se como mandar ubicacion",
+    knowledge,
+    withoutGpsHistory,
+  );
+  assert.equal(escalatedWithoutGps.escalateToHuman, true);
+  assert.equal(escalatedWithoutGps.pendingOrder?.reason, "Falta ubicación GPS");
+});

@@ -1,6 +1,17 @@
 import prisma from "../lib/prisma";
 
 export const MAX_EXTRA_PROMO_IMAGES = 4;
+export const MAX_PROMO_RESOURCES = 6;
+export type PromoResourceType = "video" | "image" | "document";
+
+export interface PromoResource {
+  id: string;
+  title: string;
+  type: PromoResourceType;
+  url: string;
+  whenToSend: string;
+  caption?: string;
+}
 
 export interface PromoLike {
   id: string;
@@ -10,9 +21,70 @@ export interface PromoLike {
   message: string;
   imageUrl?: string | null;
   extraImages?: string[];
+  resources?: PromoResource[] | unknown;
   aiContext?: string | null;
   isActive: boolean;
   priority: number;
+}
+
+function slugifyResourceId(raw: string): string {
+  const base = (raw || "recurso")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 36);
+  return base || "recurso";
+}
+
+function inferPromoResourceType(rawType: unknown, url: string): PromoResourceType {
+  const t = String(rawType || "").trim().toLowerCase();
+  if (t === "video" || t === "image" || t === "document") return t;
+  const cleanUrl = url.split("?")[0].toLowerCase();
+  if (/\.(mp4|mov|3gp|3gpp|webm)$/.test(cleanUrl)) return "video";
+  if (/\.pdf$/.test(cleanUrl)) return "document";
+  return "image";
+}
+
+export function normalizePromoResources(input?: unknown): PromoResource[] {
+  if (!Array.isArray(input)) return [];
+  const usedIds = new Set<string>();
+  const out: PromoResource[] = [];
+
+  for (const raw of input) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const title = String(item.title ?? "").trim().slice(0, 100);
+    const url = String(item.url ?? "").trim();
+    if (!title || !url) continue;
+
+    const baseId = slugifyResourceId(String(item.id ?? "").trim() || title);
+    let id = baseId;
+    let suffix = 2;
+    while (usedIds.has(id)) {
+      const tail = `-${suffix}`;
+      id = `${baseId.slice(0, 40 - tail.length)}${tail}`;
+      suffix += 1;
+    }
+    usedIds.add(id);
+
+    const type = inferPromoResourceType(item.type, url);
+    const whenToSend = String(item.whenToSend ?? "").trim().slice(0, 240);
+    const caption = String(item.caption ?? "").trim().slice(0, 300);
+
+    out.push({
+      id,
+      title,
+      type,
+      url,
+      whenToSend,
+      ...(caption ? { caption } : {}),
+    });
+    if (out.length >= MAX_PROMO_RESOURCES) break;
+  }
+
+  return out;
 }
 
 export function normalizeExtraImages(input?: unknown): string[] {
@@ -274,6 +346,8 @@ export function formatActivePromoPrompt(promo: {
   category?: string | null;
   message?: string | null;
   aiContext?: string | null;
+  resources?: unknown;
+  sentResourceIds?: string[];
 }): string {
   const cat = (promo.category || "general").toLowerCase();
   const nicheHint =
@@ -282,6 +356,38 @@ export function formatActivePromoPrompt(promo: {
       : cat === "hogar"
         ? "Nicho: PRODUCTOS PARA EL HOGAR (enfoque práctico en utilidad, medidas, colores, facilidad de uso y cantidad de unidades/ambientes/puertas)."
         : null;
+
+  const resources = normalizePromoResources(promo.resources);
+  const sentSet = new Set((promo.sentResourceIds || []).map((id) => String(id).trim().toLowerCase()).filter(Boolean));
+  const unsentResources = resources.filter((r) => !sentSet.has(r.id.toLowerCase()));
+  const sentResources = resources.filter((r) => sentSet.has(r.id.toLowerCase()));
+  const resourceLines: string[] = [];
+  if (resources.length > 0) {
+    resourceLines.push("## Recursos de apoyo disponibles para esta promo");
+    if (unsentResources.length > 0) {
+      for (const r of unsentResources) {
+        const typeLabel = r.type === "video" ? "VIDEO" : r.type === "document" ? "PDF" : "FOTO";
+        resourceLines.push(
+          `- [[RECURSO:${r.id}]] (${typeLabel}): ${r.title}${r.whenToSend ? ` — Enviar cuando: ${r.whenToSend}` : ""}`,
+        );
+      }
+      resourceLines.push(
+        "Regla de uso: incluí `[[RECURSO:id]]` SOLO si el cliente preguntó algo que coincide con ese recurso (nunca lo envíes sin motivo).",
+      );
+      resourceLines.push(
+        "Si el cliente pide un video, foto real o guía que NO está en la lista, NO inventes ni prometas archivos inexistentes: respondé con texto claro si tenés la info, o derivá a una vendedora con [[DERIVAR_HUMANO]].",
+      );
+    }
+    if (sentResources.length > 0) {
+      const sentTitles = sentResources.map((r) => `"${r.title}"`).join(", ");
+      resourceLines.push(
+        `Recursos YA enviados en esta conversación: ${sentTitles}. NUNCA vuelvas a incluir su etiqueta [[RECURSO:...]].`,
+      );
+      resourceLines.push(
+        "Si el cliente vuelve a preguntar lo mismo después de haber recibido ese recurso (p. ej. ignoró la foto o video): primero explicáselo en 2–3 pasos escritos muy simples; si vuelve a insistir o sigue sin entender, derivá a una vendedora con [[DERIVAR_HUMANO]].",
+      );
+    }
+  }
 
   return [
     `## Promoción activa en esta conversación: ${promo.name}`,
@@ -295,6 +401,7 @@ export function formatActivePromoPrompt(promo: {
     "Si el Mensaje inicial ya indicó los precios, NO vuelvas a repetir precios ni la lista del flyer salvo que el cliente pregunte el monto.",
     "Ritmo consultivo: aunque el cliente haya entrado por esta promoción, NO lo presiones pidiendo cantidad y ciudad de golpe si todavía no pidió comprar o recién saludó. Primero respondé su duda y hacé 1 pregunta breve sobre su necesidad o uso (salvo que ya haya indicado cuántas unidades quiere o de qué ciudad es).",
     "Continúa atendiendo esta promoción sin repetir innecesariamente la bienvenida ni contradecir sus condiciones.",
+    ...resourceLines,
   ].join("\n");
 }
 
@@ -321,6 +428,7 @@ export async function createPromo(
     message: string;
     imageUrl?: string | null;
     extraImages?: string[];
+    resources?: PromoResource[];
     aiContext?: string | null;
     isActive?: boolean;
     priority?: number;
@@ -337,6 +445,7 @@ export async function createPromo(
       message: data.message.trim(),
       imageUrl: data.imageUrl?.trim() || null,
       extraImages: normalizeExtraImages(data.extraImages),
+      resources: normalizePromoResources(data.resources) as any,
       aiContext: data.aiContext?.trim() || null,
       isActive: data.isActive ?? true,
       priority: Number(data.priority) || 0,
@@ -355,6 +464,7 @@ export async function updatePromo(
     message: string;
     imageUrl: string | null;
     extraImages: string[];
+    resources: PromoResource[];
     aiContext: string | null;
     isActive: boolean;
     priority: number;
@@ -373,6 +483,7 @@ export async function updatePromo(
       ...(data.message !== undefined ? { message: data.message.trim() } : {}),
       ...(data.imageUrl !== undefined ? { imageUrl: data.imageUrl?.trim() || null } : {}),
       ...(data.extraImages !== undefined ? { extraImages: normalizeExtraImages(data.extraImages) } : {}),
+      ...(data.resources !== undefined ? { resources: normalizePromoResources(data.resources) as any } : {}),
       ...(data.aiContext !== undefined ? { aiContext: data.aiContext?.trim() || null } : {}),
       ...(data.isActive !== undefined ? { isActive: Boolean(data.isActive) } : {}),
       ...(data.priority !== undefined ? { priority: Number(data.priority) || 0 } : {}),

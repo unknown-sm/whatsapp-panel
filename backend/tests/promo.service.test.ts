@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { formatActivePromoPrompt, matchBotPromo, normalizeExtraImages, type PromoLike } from "../src/services/promo.service";
+import { formatActivePromoPrompt, matchBotPromo, normalizeExtraImages, normalizePromoResources, type PromoLike } from "../src/services/promo.service";
 
 const PROMOS: PromoLike[] = [
   {
@@ -96,5 +96,39 @@ describe("promo.service", () => {
     assert.equal(matchBotPromo("Precio de la berberina?", promosWithWater)?.id, "p2");
     assert.equal(matchBotPromo("Hola, toman agua?", promosWithWater), null);
     assert.equal(matchBotPromo("Hola quiero info de productos", promosWithWater), null);
+  });
+
+  it("normalizePromoResources genera slugs únicos, infiere tipo y limita a 6", () => {
+    const res = normalizePromoResources([
+      { title: "Video de instalación", url: "/uploads/instalar.mp4", whenToSend: "Cuando pregunte cómo instalar" },
+      { title: "Video de instalación", url: "/uploads/instalar2.mp4", whenToSend: "Segunda versión" },
+      { title: "Guía rápida", url: "/uploads/guia.pdf" },
+      { title: "Foto rosca", url: "/uploads/rosca.jpg" },
+      { title: "", url: "/uploads/sin-titulo.jpg" },
+      { title: "Extra 1", url: "/uploads/1.jpg" },
+      { title: "Extra 2", url: "/uploads/2.jpg" },
+      { title: "Extra 3", url: "/uploads/3.jpg" },
+    ]);
+    assert.equal(res.length, 6);
+    assert.equal(res[0].id, "video-de-instalacion");
+    assert.equal(res[0].type, "video");
+    assert.equal(res[1].id, "video-de-instalacion-2");
+    assert.equal(res[2].type, "document");
+    assert.equal(res[3].type, "image");
+  });
+
+  it("formatActivePromoPrompt omite recursos vacíos y evita reenviar los ya enviados", () => {
+    const withoutRes = formatActivePromoPrompt(PROMOS[0]);
+    assert.doesNotMatch(withoutRes, /RECURSO:/);
+
+    const resources = [
+      { id: "video-inst", title: "Video instalación", type: "video" as const, url: "/uploads/v.mp4", whenToSend: "Si pregunta cómo se instala" },
+      { id: "guia-pdf", title: "Guía PDF", type: "document" as const, url: "/uploads/g.pdf", whenToSend: "Si pide manual" },
+    ];
+    const withRes = formatActivePromoPrompt({ ...PROMOS[0], resources, sentResourceIds: ["video-inst"] });
+    assert.match(withRes, /\[\[RECURSO:guia-pdf\]\]/);
+    assert.doesNotMatch(withRes, /\[\[RECURSO:video-inst\]\]/);
+    assert.match(withRes, /Recursos YA enviados en esta conversación: "Video instalación"/);
+    assert.match(withRes, /DERIVAR_HUMANO/);
   });
 });

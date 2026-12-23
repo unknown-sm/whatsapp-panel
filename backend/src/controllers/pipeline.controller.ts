@@ -253,6 +253,28 @@ export async function resolveContactSaleOutcome(req: Request, res: Response) {
   }
 }
 
+export async function getUnlinkedGpsContacts(req: Request, res: Response) {
+  try {
+    const orgId = getOrgId(req) || "";
+    const days = req.query.days ? Math.min(14, Math.max(1, Number(req.query.days) || 3)) : 3;
+    const contacts = await pipelineService.findUnlinkedGpsContacts(orgId, days);
+    res.json({ contacts });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || "Error buscando GPS sin ficha" });
+  }
+}
+
+export async function recoverUnlinkedGpsDeals(req: Request, res: Response) {
+  try {
+    const orgId = getOrgId(req) || "";
+    const days = req.body?.days ? Math.min(14, Math.max(1, Number(req.body.days) || 3)) : 3;
+    const result = await pipelineService.recoverUnlinkedGpsDeals(orgId, days);
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || "Error rescatando pedidos con GPS" });
+  }
+}
+
 export async function deleteDeal(req: Request, res: Response) {
   try {
     await pipelineService.deleteDeal(req.params.id);

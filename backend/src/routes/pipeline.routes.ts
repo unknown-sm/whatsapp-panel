@@ -8,6 +8,8 @@ const router = Router();
 router.get("/", authenticate, ctrl.getPipelines);
 router.post("/", authenticate, requireAdmin, ctrl.createPipeline);
 router.get("/revenue/summary", authenticate, ctrl.getRevenueSummary);
+router.get("/unlinked-gps", authenticate, ctrl.getUnlinkedGpsContacts);
+router.post("/unlinked-gps/recover", authenticate, ctrl.recoverUnlinkedGpsDeals);
 router.get("/contacts/:contactId/latest-deal", authenticate, ctrl.getLatestDealForContact);
 router.post("/contacts/:contactId/outcome", authenticate, ctrl.resolveContactSaleOutcome);
 router.get("/:id", authenticate, ctrl.getPipelineById);

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -32,6 +32,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type { Deal } from "../../store/pipelineStore";
+import api from "../../services/api";
 import { buildDeliveryDispatchText } from "../../utils/whatsappFormat";
 
 export type ConfirmedOrderStage =
@@ -43,7 +44,7 @@ export type ConfirmedOrderStage =
 
 type WindowRange = "today" | "yesterday" | "3d" | "7d" | "30d" | "all_pending";
 type UrgencyFilter = "all" | "needs_human" | "today_only" | "overdue" | "missing_gps";
-type TypeFilter = "all" | "delivery" | "grouped" | "encomienda" | "rescheduled" | "missing_gps";
+type TypeFilter = "all" | "delivery" | "grouped" | "encomienda" | "rescheduled" | "missing_gps" | "review";
 type SortOption = "newest" | "oldest" | "priority" | "amount_desc" | "amount_asc";
 
 export interface DispatchWindowStatusInfo {
@@ -73,6 +74,7 @@ interface ConfirmedOrdersBoardProps {
   onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
   onEditDeal: (deal: Deal) => void;
+  onRefreshDeals?: () => Promise<void> | void;
 }
 
 const PY_TZ = "America/Asuncion";
@@ -243,6 +245,10 @@ function extractProductGroupLabel(dealName: string): string {
   return clean || String(dealName || "").trim();
 }
 
+function isReviewOrderDeal(deal: Deal): boolean {
+  return (deal.tags || []).some((t) => t.toLowerCase() === "revisar-pedido");
+}
+
 function hasMissingGps(deal: Deal): boolean {
   if (isEncomiendaDeal(deal)) return false;
   const hasCoords = deal.contact?.latitude !== null && deal.contact?.latitude !== undefined;
@@ -305,6 +311,7 @@ export default function ConfirmedOrdersBoard({
   onRescheduleDeal,
   onOpenChat,
   onEditDeal,
+  onRefreshDeals,
 }: ConfirmedOrdersBoardProps) {
   const [windowRange, setWindowRange] = useState<WindowRange>("3d");
   const [urgencyFilter, setUrgencyFilter] = useState<UrgencyFilter>("all");
@@ -315,6 +322,36 @@ export default function ConfirmedOrdersBoard({
   const [searchQuery, setSearchQuery] = useState("");
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
   const [busyDealId, setBusyDealId] = useState<string | null>(null);
+  const [unlinkedGps, setUnlinkedGps] = useState<Array<{ contactId: string; name: string | null; phone: string }>>([]);
+  const [recoveringGps, setRecoveringGps] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get("/api/pipeline/unlinked-gps")
+      .then(({ data }) => {
+        if (!cancelled && Array.isArray(data?.contacts)) {
+          setUnlinkedGps(data.contacts);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [deals.length]);
+
+  async function handleRecoverUnlinkedGps() {
+    setRecoveringGps(true);
+    try {
+      await api.post("/api/pipeline/unlinked-gps/recover", { days: 3 });
+      setUnlinkedGps([]);
+      await onRefreshDeals?.();
+    } catch {
+      // silencioso
+    } finally {
+      setRecoveringGps(false);
+    }
+  }
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -405,6 +442,7 @@ export default function ConfirmedOrdersBoard({
       if (typeFilter === "encomienda" && !isEncomiendaDeal(deal)) return false;
       if (typeFilter === "rescheduled" && !isRescheduledDeal(deal)) return false;
       if (typeFilter === "missing_gps" && !(deal.status === "OPEN" && hasMissingGps(deal))) return false;
+      if (typeFilter === "review" && !isReviewOrderDeal(deal)) return false;
 
       if (productFilter !== "all" && extractProductGroupLabel(deal.name) !== productFilter) {
         return false;
@@ -596,6 +634,34 @@ export default function ConfirmedOrdersBoard({
         </div>
       )}
 
+      {/* ── Alerta de clientes que enviaron GPS sin ficha en Ventas ── */}
+      {unlinkedGps.length > 0 && (
+        <div className="rounded-xl border border-orange-500/40 bg-orange-500/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-[12.5px] text-orange-700 dark:text-orange-200 min-w-0">
+            <MapPin size={15} className="text-orange-500 flex-shrink-0" />
+            <span>
+              <strong>
+                {unlinkedGps.length} {unlinkedGps.length === 1 ? "cliente envió GPS" : "clientes enviaron GPS"}
+              </strong>{" "}
+              en los últimos 3 días sin ficha en Ventas (
+              {unlinkedGps
+                .slice(0, 2)
+                .map((c) => c.name || c.phone)
+                .join(", ")}
+              {unlinkedGps.length > 2 ? ` y ${unlinkedGps.length - 2} más` : ""}).
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={recoveringGps}
+            onClick={handleRecoverUnlinkedGps}
+            className="h-8 px-3 rounded-lg bg-orange-600 hover:bg-orange-500 text-white text-xs font-semibold transition-colors disabled:opacity-60 flex-shrink-0"
+          >
+            {recoveringGps ? "Rescatando..." : "Traer a Por coordinar"}
+          </button>
+        </div>
+      )}
+
       {/* ── Tarjetas de urgencia clicables ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <button
@@ -723,6 +789,7 @@ export default function ConfirmedOrdersBoard({
                 ["encomienda", "Encomienda"],
                 ["rescheduled", "Reprogramados"],
                 ["missing_gps", "Falta GPS"],
+                ["review", "Revisar"],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -880,6 +947,7 @@ function ConfirmedColumn({
   onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
   onEditDeal: (deal: Deal) => void;
+  onRefreshDeals?: () => Promise<void> | void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.id });
   const totalGs = deals.reduce((sum, d) => sum + Number(d.value || 0), 0);
@@ -958,6 +1026,7 @@ function OrderCard({
   onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
   onEditDeal: (deal: Deal) => void;
+  onRefreshDeals?: () => Promise<void> | void;
 }) {
   const { attributes, listeners, setNodeRef, transform } = useDraggable({ id: deal.id });
   const [copied, setCopied] = useState(false);
@@ -1063,12 +1132,20 @@ function OrderCard({
               Pagado / Comprobante
             </span>
           )}
+          {isReviewOrderDeal(deal) && (
+            <span
+              className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-orange-500/15 text-orange-600 dark:text-orange-300"
+              title="Cliente envió ubicación GPS sin ficha de pedido cerrada: revisá el chat para confirmar producto y monto"
+            >
+              📍 GPS sin ficha · Revisar
+            </span>
+          )}
           {columnId === "bot_confirmed" && deal.orderTracking?.stateLabel === "awaiting_customer" && (
             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-600 dark:text-blue-300">
               Esperando cliente
             </span>
           )}
-          {columnId === "bot_confirmed" && deal.orderTracking?.stateLabel !== "awaiting_customer" && (
+          {columnId === "bot_confirmed" && !isReviewOrderDeal(deal) && deal.orderTracking?.stateLabel !== "awaiting_customer" && (
             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300">
               Sin contacto humano
             </span>

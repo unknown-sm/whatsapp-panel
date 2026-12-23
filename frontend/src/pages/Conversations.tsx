@@ -10,7 +10,7 @@ import {
   Check, CheckCheck, X, Clock, ChevronRight,
   AlertCircle, AlertTriangle, UserCheck, ArrowRight, ArrowLeft, Hash, Plus, Loader2,
   FileText, Mic, Bot, Pause, Play,
-  Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info, Copy, Pencil, Upload, Eye,
+  Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info, Copy, Pencil, Upload, Eye, Film, FileText, Image as ImageIcon,
   ExternalLink, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { Avatar } from "../components/ui/Avatar";
@@ -2352,6 +2352,54 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [recordError, setRecordError] = useState<string | null>(null);
   const [recordedAudio, setRecordedAudio] = useState<{ file: File; url: string; seconds: number } | null>(null);
+  const [showResourcesMenu, setShowResourcesMenu] = useState(false);
+  const [resourcesLoading, setResourcesLoading] = useState(false);
+  const [promoResources, setPromoResources] = useState<Array<{
+    id: string;
+    title: string;
+    type: "video" | "image" | "document";
+    url: string;
+    promoId: string;
+    promoName: string;
+    isActivePromo: boolean;
+  }>>([]);
+  const [sentResourceIds, setSentResourceIds] = useState<string[]>([]);
+  const [sendingResourceId, setSendingResourceId] = useState<string | null>(null);
+
+  async function loadPromoResources() {
+    setResourcesLoading(true);
+    try {
+      const { data } = await api.get(`/api/conversations/${conversationId}/promo-resources`);
+      setPromoResources(Array.isArray(data?.resources) ? data.resources : []);
+      setSentResourceIds(Array.isArray(data?.sentResourceIds) ? data.sentResourceIds : []);
+    } catch {
+      setPromoResources([]);
+    } finally {
+      setResourcesLoading(false);
+    }
+  }
+
+  async function handleSendPromoResource(item: { id: string; promoId: string }) {
+    setSendingResourceId(item.id);
+    setRecordError(null);
+    try {
+      const { data } = await api.post(`/api/conversations/${conversationId}/promo-resources/send`, {
+        promoId: item.promoId,
+        resourceId: item.id,
+      });
+      if (Array.isArray(data?.sentResourceIds)) {
+        setSentResourceIds(data.sentResourceIds);
+      } else {
+        setSentResourceIds((prev) => Array.from(new Set([...prev, item.id])));
+      }
+      setShowResourcesMenu(false);
+      onSent?.();
+    } catch (err: any) {
+      setRecordError(err?.response?.data?.error || "No se pudo enviar el recurso.");
+    } finally {
+      setSendingResourceId(null);
+    }
+  }
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
@@ -2389,6 +2437,7 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
 
   useEffect(() => {
     discardRecordedAudio();
+    setShowResourcesMenu(false);
   }, [conversationId]);
 
   function detectType(file: File): string {
@@ -2634,7 +2683,70 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
           </div>
         </div>
       ) : (
-        <div className="flex gap-2 items-end">
+        <div className="relative flex gap-2 items-end">
+          {showResourcesMenu && (
+            <div className="absolute bottom-14 left-0 z-40 w-[300px] sm:w-[340px] max-h-72 overflow-y-auto rounded-xl border border-border bg-[var(--bg-surface)] shadow-xl p-2 space-y-1">
+              <div className="flex items-center justify-between px-2 py-1 border-b border-border/70">
+                <span className="text-[11.5px] font-semibold text-ink">Recursos rápidos de promos</span>
+                <button
+                  type="button"
+                  onClick={() => setShowResourcesMenu(false)}
+                  className="text-ink-3 hover:text-ink"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              {resourcesLoading ? (
+                <div className="flex items-center justify-center py-6 text-xs text-ink-3">
+                  <Loader2 size={14} className="animate-spin mr-1.5" /> Cargando recursos...
+                </div>
+              ) : promoResources.length === 0 ? (
+                <p className="text-[11.5px] text-ink-3 px-2 py-4 text-center">
+                  Todavía no cargaste recursos en tus promos (agregalos en Promos → Recursos de apoyo).
+                </p>
+              ) : (
+                promoResources.map((item) => {
+                  const alreadySent = sentResourceIds.includes(item.id);
+                  const isSending = sendingResourceId === item.id;
+                  return (
+                    <button
+                      key={`${item.promoId}-${item.id}`}
+                      type="button"
+                      disabled={Boolean(sendingResourceId)}
+                      onClick={() => handleSendPromoResource(item)}
+                      className="w-full text-left rounded-lg px-2.5 py-2 hover:bg-[var(--bg-hover)] transition-colors flex items-center gap-2.5 disabled:opacity-60"
+                    >
+                      <span className="w-8 h-8 rounded-lg bg-violet-500/15 text-violet-500 flex items-center justify-center flex-shrink-0">
+                        {isSending ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : item.type === "video" ? (
+                          <Film size={15} />
+                        ) : item.type === "document" ? (
+                          <FileText size={15} />
+                        ) : (
+                          <ImageIcon size={15} />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs font-medium text-ink truncate">{item.title}</span>
+                          {item.isActivePromo && (
+                            <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 flex-shrink-0">
+                              Promo activa
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[10.5px] text-ink-3 truncate">
+                          {item.promoName}
+                          {alreadySent ? " · ✓ Enviado" : ""}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -2650,6 +2762,21 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
             title="Adjuntar foto, video, audio o documento"
           >
             <Paperclip size={20} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !showResourcesMenu;
+              setShowResourcesMenu(next);
+              if (next) loadPromoResources();
+            }}
+            disabled={uploading}
+            className={`btn-icon !w-11 !h-11 rounded-xl flex-shrink-0 disabled:opacity-50 ${
+              showResourcesMenu ? "!bg-violet-500/15 !text-violet-500" : ""
+            }`}
+            title="Enviar recurso de promo (video, foto o guía)"
+          >
+            <Film size={19} />
           </button>
           <Textarea
             value={newMessage}

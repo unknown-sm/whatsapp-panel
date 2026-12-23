@@ -16,7 +16,7 @@ import * as npsService from "./nps.service";
 import { getKnowledgeContent } from "./knowledge.service";
 import { getLiveInventoryContext } from "./store-inventory.service";
 import { getPlaybookPromptForContact } from "./playbook.service";
-import { findMatchingPromoForBot, formatActivePromoPrompt } from "./promo.service";
+import { findMatchingPromoForBot, formatActivePromoPrompt, normalizePromoResources, type PromoResource } from "./promo.service";
 import { detectConversationFarewell, buildFarewellReply } from "./followup.service";
 import { hasExplicitOrderOrDeliverySignal, isConsultativeDiscoveryTurn } from "./prompt-context.service";
 import { prepareBotResponse, sanitizePromoOpenerText, isGenericOrEmojiContactName, shouldUpgradeContactName } from "./bot-response.service";
@@ -26,6 +26,7 @@ import {
   applyInboundPaymentReceiptToOpenDeals,
   applyInboundRescheduleToOpenDeals,
   createOrUpdateOrderDealForContact,
+  createReviewDealForUnlinkedGps,
   dispatchOrderCreatedToMeta,
   markOpenDealInTransitFromHumanMessage,
   parseRescheduleSignal,
@@ -163,6 +164,52 @@ export async function sendWhatsAppMediaById(phoneNumber: string, mediaId: string
 
 export async function sendWhatsAppMedia(phoneNumber: string, buffer: Buffer, mimeType: string, type: "image" | "video" | "document" | "audio" | "sticker", caption?: string, filename?: string): Promise<boolean> {
   return engine.sendMedia(phoneNumber, buffer, mimeType, type, caption, filename);
+}
+
+function inferMimeFromUrl(url: string, type: PromoResource["type"]): string {
+  const clean = url.split("?")[0].toLowerCase();
+  if (clean.endsWith(".mp4")) return "video/mp4";
+  if (clean.endsWith(".mov")) return "video/quicktime";
+  if (clean.endsWith(".3gp") || clean.endsWith(".3gpp")) return "video/3gpp";
+  if (clean.endsWith(".pdf")) return "application/pdf";
+  if (clean.endsWith(".png")) return "image/png";
+  if (clean.endsWith(".webp")) return "image/webp";
+  if (type === "video") return "video/mp4";
+  if (type === "document") return "application/pdf";
+  return "image/jpeg";
+}
+
+export async function sendPromoResourceMedia(
+  mediaEngine: ReturnType<typeof resolveEngine>,
+  phone: string,
+  resource: PromoResource,
+): Promise<{ ok: boolean; mimeType: string; filename: string; size: number }> {
+  let buffer: Buffer;
+  let mimeType = inferMimeFromUrl(resource.url, resource.type);
+  const rawName = path.basename(resource.url.split("?")[0] || "recurso");
+  const filename = rawName || `${resource.id}${resource.type === "video" ? ".mp4" : resource.type === "document" ? ".pdf" : ".jpg"}`;
+
+  if (resource.url.startsWith("/uploads/")) {
+    const filePath = path.resolve(process.cwd(), "uploads", path.basename(resource.url));
+    buffer = await fs.readFile(filePath);
+  } else {
+    const resp = await axios.get(resource.url, { responseType: "arraybuffer", timeout: 20000 });
+    buffer = Buffer.from(resp.data);
+    const headerMime = String(resp.headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (headerMime && headerMime !== "application/octet-stream") {
+      mimeType = headerMime;
+    }
+  }
+
+  const ok = await mediaEngine.sendMedia(
+    phone,
+    buffer,
+    mimeType,
+    resource.type,
+    resource.caption || undefined,
+    filename,
+  );
+  return { ok, mimeType, filename, size: buffer.length };
 }
 
 /** Formatea el mensaje o foto citada por el cliente en WhatsApp ("responder a..."). */
@@ -679,6 +726,26 @@ export async function processIncomingMessage(data: any, organizationId?: string)
           ensureContactTag(contact.id, "GPS recibido", "#10B981").catch(() => {});
         }
         promoteGpsReceivedDealsForContact(contact.id, conversation.orgId || contact.orgId || orgId).catch(() => {});
+        if (!isContactEncomienda && openDealsForGps.length === 0) {
+          const convVars = (conversation.contextVars as any) || {};
+          const lastHumanMs = convVars.lastHumanReplyAt ? new Date(convVars.lastHumanReplyAt).getTime() : NaN;
+          const recentHumanActivity =
+            conversation.humanTakeover ||
+            conversation.status === "waiting_agent" ||
+            (Number.isFinite(lastHumanMs) && Date.now() - lastHumanMs < 24 * 60 * 60 * 1000);
+          if (recentHumanActivity) {
+            createReviewDealForUnlinkedGps({
+              contactId: contact.id,
+              contactName: contact.name,
+              contactPhone: contact.phone,
+              orgId: conversation.orgId || contact.orgId || orgId,
+              productHint: convVars.activePromo?.name || null,
+              locationLabel: location.name || location.address || null,
+              reason: "Cliente envió GPS tras intervención humana sin pedido registrado. Revisar chat para confirmar producto y monto.",
+            }).catch(() => {});
+            ensureContactTag(contact.id, "Revisar pedido", "#F97316").catch(() => {});
+          }
+        }
         if (conversation.humanTakeover || conversation.status === "waiting_agent") {
           notifyTelegramEscalation(conversation.orgId || contact.orgId || orgId, {
             contactName: contact.name,
@@ -1358,18 +1425,9 @@ async function processBotFlow(conversation: any, userMessage: string) {
         aiMessages.push({ role: "user", content: userMessage.trim() });
       }
 
-      const promoPrompt = contextVars.activePromo ? formatActivePromoPrompt(contextVars.activePromo) : "";
-      const adRef = contextVars.adReferral;
-      const adReferralPrompt =
-        !contextVars.activePromo && (adRef?.headline || adRef?.body)
-          ? [
-              "## Anuncio de Meta desde el que llegó el cliente",
-              ...(adRef.headline ? [`Título del anuncio: ${adRef.headline}`] : []),
-              ...(adRef.body ? [`Texto del anuncio: ${adRef.body}`] : []),
-              "Si el anuncio menciona un producto concreto, atiende la consulta sobre ESE producto.",
-            ].join("\n")
-          : "";
-      const combinedPromoPrompt = [promoPrompt, adReferralPrompt].filter(Boolean).join("\n\n");
+      const sentResourceIds: string[] = Array.isArray(contextVars.sentPromoResources)
+        ? contextVars.sentPromoResources.map(String)
+        : [];
       const [
         knowledge,
         liveInventory,
@@ -1382,6 +1440,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
         pastDeals,
         wonDealsAgg,
         contactNotes,
+        livePromoRow,
       ] = await Promise.all([
         getKnowledgeContent(bot.id),
         getLiveInventoryContext(aiMessages),
@@ -1412,7 +1471,33 @@ async function processBotFlow(conversation: any, userMessage: string) {
             select: { content: true },
           })
           .catch(() => []),
+        contextVars.activePromo?.id
+          ? prisma.botPromo
+              .findUnique({ where: { id: contextVars.activePromo.id }, select: { resources: true } })
+              .catch(() => null)
+          : Promise.resolve(null),
       ]);
+      const activePromoResources = normalizePromoResources(
+        livePromoRow?.resources ?? contextVars.activePromo?.resources,
+      );
+      const promoPrompt = contextVars.activePromo
+        ? formatActivePromoPrompt({
+            ...contextVars.activePromo,
+            resources: activePromoResources,
+            sentResourceIds,
+          })
+        : "";
+      const adRef = contextVars.adReferral;
+      const adReferralPrompt =
+        !contextVars.activePromo && (adRef?.headline || adRef?.body)
+          ? [
+              "## Anuncio de Meta desde el que llegó el cliente",
+              ...(adRef.headline ? [`Título del anuncio: ${adRef.headline}`] : []),
+              ...(adRef.body ? [`Texto del anuncio: ${adRef.body}`] : []),
+              "Si el anuncio menciona un producto concreto, atiende la consulta sobre ESE producto.",
+            ].join("\n")
+          : "";
+      const combinedPromoPrompt = [promoPrompt, adReferralPrompt].filter(Boolean).join("\n\n");
       const customerContextPrompt = contactRecord
         ? buildReturningCustomerPrompt({
             contactName: contactRecord.name,
@@ -1460,6 +1545,8 @@ async function processBotFlow(conversation: any, userMessage: string) {
         if (contact) {
           const prepared = prepareBotResponse(response, userMessage, combinedKnowledge, aiMessages, {
             activePromoName: contextVars.activePromo?.name,
+            availableResourceIds: activePromoResources.map((r) => r.id),
+            sentResourceIds,
             humanOpenHour: handoffPolicy.humanOpenHour,
             humanCloseHour: handoffPolicy.humanCloseHour,
           });
@@ -1578,6 +1665,46 @@ async function processBotFlow(conversation: any, userMessage: string) {
           addScoreByCondition(conversation.orgId || "", conversation.contactId, "MESSAGE_SENT", "Mensaje enviado por IA").catch(() => {});
 
           // Pruebas reales de encomiendas pasadas: si es cliente del interior con desconfianza o pedido de referencias
+          if (prepared.requestedResourceIds.length > 0 && activePromoResources.length > 0) {
+            const newlySentResourceIds: string[] = [];
+            for (const reqId of prepared.requestedResourceIds) {
+              const resource = activePromoResources.find((r) => r.id.toLowerCase() === reqId.toLowerCase());
+              if (!resource || sentResourceIds.includes(resource.id)) continue;
+              await sleep(900);
+              try {
+                const resSend = await sendPromoResourceMedia(engine, contact.phone, resource);
+                if (resSend.ok) {
+                  sessionService.trackOutbound(contact.id).catch(() => {});
+                  const resMsg = await prisma.message.create({
+                    data: {
+                      conversationId: conversation.id,
+                      direction: "outbound",
+                      type: resource.type,
+                      content: resource.caption || resource.title || `[${resource.type}]`,
+                      mediaUrl: resource.url,
+                      mediaMimeType: resSend.mimeType,
+                      mediaFilename: resSend.filename,
+                      mediaSize: resSend.size,
+                    },
+                  });
+                  getIo().emit("message:new", { ...resMsg, timestamp: resMsg.timestamp.toISOString() });
+                  newlySentResourceIds.push(resource.id);
+                }
+              } catch (resErr) {
+                console.warn("[BOT] No se pudo enviar recurso de promo:", resource.id, (resErr as Error).message);
+              }
+            }
+            if (newlySentResourceIds.length > 0) {
+              contextVars.sentPromoResources = Array.from(new Set([...sentResourceIds, ...newlySentResourceIds]));
+              await prisma.conversation
+                .update({
+                  where: { id: conversation.id },
+                  data: { contextVars },
+                })
+                .catch(() => {});
+            }
+          }
+
           if (!proofsAlreadySent && hasActiveProofs) {
             const trustCheck = detectInteriorTrustNeed(aiMessages);
             if (prepared.sendEncomiendaProofs || trustCheck.needsTrust) {
@@ -1760,6 +1887,31 @@ async function processBotFlow(conversation: any, userMessage: string) {
               } catch (pendingErr) {
                 console.error("[PIPELINE] Error creando pedido pendiente de GPS:", pendingErr);
               }
+            }
+          }
+
+          if (
+            !prepared.confirmedOrder &&
+            !prepared.pendingOrder &&
+            /\[Ubicación GPS de WhatsApp recibida:/i.test(userMessage)
+          ) {
+            const existingForGps = await prisma.deal
+              .findFirst({ where: { contactId: contact.id, status: "OPEN" }, select: { id: true } })
+              .catch(() => null);
+            const isEncomiendaContact = await prisma.contactTags
+              .findFirst({ where: { contactId: contact.id, tag: { name: { equals: "Encomienda", mode: "insensitive" } } }, select: { contactId: true } })
+              .catch(() => null);
+            if (!existingForGps && !isEncomiendaContact) {
+              createReviewDealForUnlinkedGps({
+                contactId: contact.id,
+                contactName: contact.name,
+                contactPhone: contact.phone,
+                orgId: conversation.orgId || contact.orgId || null,
+                productHint: contextVars.activePromo?.name || null,
+                locationLabel: contact.locationName || contact.address || null,
+                reason: "Cliente envió GPS en el chat sin cierre automático de pedido. Revisar chat para confirmar producto y monto.",
+              }).catch(() => {});
+              ensureContactTag(contact.id, "Revisar pedido", "#F97316").catch(() => {});
             }
           }
 

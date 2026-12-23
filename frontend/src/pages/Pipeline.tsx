@@ -505,6 +505,9 @@ export default function Pipeline() {
             }}
             onOpenChat={(chatId) => navigate(`/conversations?chat=${encodeURIComponent(chatId)}`)}
             onEditDeal={openEditModal}
+            onRefreshDeals={() => {
+              if (selectedPipelineId) fetchDeals({ pipelineId: selectedPipelineId });
+            }}
           />
         )
       ) : (

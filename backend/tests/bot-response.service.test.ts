@@ -618,3 +618,17 @@ test("no infiere pendingOrder 'Falta ubicación GPS' si el cliente ya envió GPS
   assert.equal(escalatedWithoutGps.escalateToHuman, true);
   assert.equal(escalatedWithoutGps.pendingOrder?.reason, "Falta ubicación GPS");
 });
+
+test("extrae y oculta [[RECURSO:...]] ignorando IDs desconocidos o ya enviados", () => {
+  const reply = [
+    "Te comparto el video corto para que veas lo fácil que se instala. [[RECURSO:video-instalacion]]",
+    "[[RECURSO:ya-enviado]] [[RECURSO:inventado]]",
+  ].join("\n");
+
+  const res = prepareBotResponse(reply, "como se instala el filtro?", knowledge, [], {
+    availableResourceIds: ["video-instalacion", "ya-enviado"],
+    sentResourceIds: ["ya-enviado"],
+  });
+  assert.deepEqual(res.requestedResourceIds, ["video-instalacion"]);
+  assert.doesNotMatch(res.text, /RECURSO:/i);
+});

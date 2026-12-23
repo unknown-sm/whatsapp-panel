@@ -277,6 +277,7 @@ export const TAG_IN_TRANSIT = "en-camino";
 export const TAG_RESCHEDULED = "reprogramado";
 export const TAG_UNDATED_DEFER = "otro-dia-sin-fecha";
 export const TAG_MANUAL_REVIEW = "revision-manual";
+export const TAG_REVIEW_ORDER = "revisar-pedido";
 export const TAG_PAYMENT_RECEIVED = "pago-recibido";
 export const DISPATCH_AT_PREFIX = "despachado-at:";
 
@@ -698,6 +699,7 @@ export function applyConfirmedOrderStageTransition(
       lower !== TAG_RESCHEDULED &&
       lower !== TAG_UNDATED_DEFER &&
       lower !== TAG_MANUAL_REVIEW &&
+      (targetStage === "bot_confirmed" || lower !== TAG_REVIEW_ORDER) &&
       !isDispatchAtTag(t)
     );
   });
@@ -1325,6 +1327,176 @@ export async function applyInboundPaymentReceiptToOpenDeals(
     }
   }
   return updated;
+}
+
+export async function createReviewDealForUnlinkedGps(params: {
+  contactId: string;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  orgId?: string | null;
+  productHint?: string | null;
+  locationLabel?: string | null;
+  reason?: string;
+}) {
+  const seventyTwoHoursAgo = new Date(Date.now() - 72 * 60 * 60 * 1000);
+  const existing = await prisma.deal.findFirst({
+    where: {
+      contactId: params.contactId,
+      status: "OPEN",
+      createdAt: { gte: seventyTwoHoursAgo },
+    },
+    include: { contact: true, stage: true },
+    orderBy: { createdAt: "desc" },
+  });
+  if (existing) {
+    return { deal: existing, created: false };
+  }
+
+  const pipeline = await ensureDefaultPipelineWithStages(params.orgId || null);
+  const openStages = pipeline.stages.filter((s) => inferStageKind(s) === "open");
+  const targetStage =
+    openStages.find((s) => /pedido\s*nuevo|pedido|entreg/i.test(s.name)) ||
+    openStages.find((s) => /\bnuevo\b/i.test(s.name)) ||
+    openStages[0] ||
+    pipeline.stages[0];
+
+  const dealTitle = params.productHint?.trim()
+    ? `${params.productHint.trim()} (revisar pedido)`
+    : "Pedido con GPS — revisar chat";
+  const baseNote =
+    params.reason?.trim() ||
+    "Cliente envió ubicación GPS sin ficha de pedido registrada. Revisar chat para confirmar producto y monto.";
+  const noteText = params.locationLabel?.trim()
+    ? `${baseNote} Ubicación: ${params.locationLabel.trim()}.`
+    : baseNote;
+
+  const deal = await prisma.deal.create({
+    data: {
+      orgId: params.orgId || null,
+      name: dealTitle,
+      value: 0,
+      currency: "PYG",
+      contactId: params.contactId,
+      stageId: targetStage.id,
+      pipelineId: pipeline.id,
+      status: "OPEN",
+      priority: "HIGH",
+      source: "gps_review",
+      tags: ["pedido-bot", TAG_MANUAL_REVIEW, TAG_REVIEW_ORDER],
+      notes: noteText,
+    },
+    include: { contact: true, stage: true },
+  });
+  try {
+    getIo().emit("deal:updated", { contactId: params.contactId, dealId: deal.id });
+  } catch {}
+  return { deal, created: true };
+}
+
+export async function findUnlinkedGpsContacts(orgId: string, days = 3) {
+  const since = new Date(Date.now() - Math.max(1, days) * 24 * 60 * 60 * 1000);
+  const contacts = await prisma.contact.findMany({
+    where: {
+      ...(orgId ? { orgId } : {}),
+      latitude: { not: null },
+      OR: [
+        { locationUpdatedAt: { gte: since } },
+        {
+          lastActivity: { gte: since },
+          tags: { some: { tag: { name: { equals: "GPS recibido", mode: "insensitive" } } } },
+        },
+      ],
+    },
+    include: {
+      tags: { include: { tag: { select: { name: true } } } },
+      conversations: {
+        select: { id: true, contextVars: true },
+        orderBy: { updatedAt: "desc" },
+        take: 1,
+      },
+      deals: {
+        where: { status: { in: ["OPEN", "WON"] } },
+        select: { id: true, status: true, createdAt: true },
+        orderBy: { createdAt: "desc" },
+      },
+    },
+    orderBy: { lastActivity: "desc" },
+    take: 100,
+  });
+
+  const results: Array<{
+    contactId: string;
+    name: string | null;
+    phone: string;
+    locationName: string | null;
+    address: string | null;
+    locationUpdatedAt: string | null;
+    conversationId: string | null;
+    activePromoName: string | null;
+  }> = [];
+
+  for (const c of contacts) {
+    if (isExcludedTestContact(c)) continue;
+    const tagNames = c.tags.map((ct) => ct.tag.name);
+    const isBlacklisted = tagNames.some((n) => {
+      const norm = n.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+      return norm === "blacklist" || norm === "lista negra";
+    });
+    if (isBlacklisted) continue;
+    if (tagNames.some((n) => /encomienda/i.test(n))) continue;
+
+    const hasOpenOrRecentWonDeal = c.deals.some(
+      (d) => d.status === "OPEN" || new Date(d.createdAt).getTime() >= since.getTime(),
+    );
+    if (hasOpenOrRecentWonDeal) continue;
+
+    const conv = c.conversations[0];
+    const vars = (conv?.contextVars as Record<string, any>) || {};
+    results.push({
+      contactId: c.id,
+      name: c.name,
+      phone: c.phone,
+      locationName: c.locationName,
+      address: c.address,
+      locationUpdatedAt: c.locationUpdatedAt ? c.locationUpdatedAt.toISOString() : null,
+      conversationId: conv?.id || null,
+      activePromoName: vars.activePromo?.name || null,
+    });
+  }
+
+  return results;
+}
+
+export async function recoverUnlinkedGpsDeals(orgId: string, days = 3) {
+  const unlinked = await findUnlinkedGpsContacts(orgId, days);
+  const createdDeals: any[] = [];
+  for (const item of unlinked) {
+    const { deal, created } = await createReviewDealForUnlinkedGps({
+      contactId: item.contactId,
+      contactName: item.name,
+      contactPhone: item.phone,
+      orgId,
+      productHint: item.activePromoName,
+      locationLabel: item.locationName || item.address,
+      reason: "Cliente envió GPS sin ficha en Ventas (rescatado). Revisar chat para confirmar producto y monto.",
+    });
+    if (created) {
+      createdDeals.push(deal);
+      try {
+        const tag = await prisma.tag.upsert({
+          where: { name: "Revisar pedido" },
+          create: { name: "Revisar pedido", color: "#F97316" },
+          update: {},
+        });
+        await prisma.contactTags.upsert({
+          where: { contactId_tagId: { contactId: item.contactId, tagId: tag.id } },
+          create: { contactId: item.contactId, tagId: tag.id },
+          update: {},
+        });
+      } catch {}
+    }
+  }
+  return { createdCount: createdDeals.length, deals: createdDeals };
 }
 
 export async function dispatchOrderCreatedToMeta(deal: {

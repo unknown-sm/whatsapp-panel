@@ -5,6 +5,7 @@ const IMAGE_DIRECTIVE = /\[\[IMAGEN:\s*(https?:\/\/[^\s\]]+)\s*\]\]/gi;
 const HANDOFF_DIRECTIVE = /\[\[DERIVAR_HUMANO\]\]/gi;
 const ORDER_DIRECTIVE = /\[\[PEDIDO_CONFIRMADO:\s*([^\]]+)\]\]/gi;
 const ENCOMIENDA_PROOFS_DIRECTIVE = /\[\[ENVIAR_PRUEBAS_ENCOMIENDA\]\]/gi;
+const RESOURCE_DIRECTIVE = /\[\[RECURSO:\s*([a-z0-9_-]+)\s*\]\]/gi;
 const ORDER_SUMMARY_BLOCK_RE = /resumen\s+de\s+tu\s+pedido/i;
 const GPS_MARKER_RE = /\[Ubicación GPS de WhatsApp recibida:/i;
 const ASKING_LOCATION_RE = /compart[ií]s\s+tu\s+\*?ubicaci[oó]n|necesito\s+tu\s+\*?ubicaci[oó]n|pas[aá](?:me|nos)\s+tu\s+\*?ubicaci[oó]n|mand(?:a|á|ame)\s+tu\s+\*?ubicaci[oó]n/i;
@@ -29,6 +30,7 @@ export type PreparedBotResponse = {
   catalogRequested: boolean;
   escalateToHuman: boolean;
   sendEncomiendaProofs: boolean;
+  requestedResourceIds: string[];
   confirmedOrder: ConfirmedOrderData | null;
   pendingOrder: PendingOrderData | null;
   customerName?: string | null;
@@ -149,6 +151,7 @@ function extractAvailableProductsInReplyFallback(
     .replace(HANDOFF_DIRECTIVE, "")
     .replace(ORDER_DIRECTIVE, "")
     .replace(ENCOMIENDA_PROOFS_DIRECTIVE, "")
+    .replace(RESOURCE_DIRECTIVE, "")
     .split(/\r?\n/)
     .filter((line) => line.trim() && !UNAVAILABLE_LINE_RE.test(line));
 
@@ -547,7 +550,14 @@ export function prepareBotResponse(
   userMessage: string,
   knowledge: string,
   history: ConversationMessage[] = [],
-  options?: { activePromoName?: string; now?: Date; humanOpenHour?: number; humanCloseHour?: number },
+  options?: {
+    activePromoName?: string;
+    availableResourceIds?: string[];
+    sentResourceIds?: string[];
+    now?: Date;
+    humanOpenHour?: number;
+    humanCloseHour?: number;
+  },
 ): PreparedBotResponse {
   const catalogRequested = CATALOG_REQUEST.test(userMessage);
   const isSummaryOrFinalAck = ORDER_SUMMARY_BLOCK_RE.test(response) || FINAL_ORDER_ACK_RE.test(response);
@@ -576,6 +586,19 @@ export function prepareBotResponse(
   const normalizedTextDraft = normalizeVendedoraWording(response);
   const escalateToHuman = HANDOFF_DIRECTIVE.test(response) || inferImplicitHandoff(normalizedTextDraft);
   const sendEncomiendaProofs = ENCOMIENDA_PROOFS_DIRECTIVE.test(response);
+  const allowedResourceSet = Array.isArray(options?.availableResourceIds)
+    ? new Set(options.availableResourceIds.map((id) => id.trim().toLowerCase()).filter(Boolean))
+    : null;
+  const sentResourceSet = new Set(
+    (options?.sentResourceIds || []).map((id) => id.trim().toLowerCase()).filter(Boolean),
+  );
+  const requestedResourceIds = Array.from(
+    new Set(
+      [...response.matchAll(RESOURCE_DIRECTIVE)]
+        .map((m) => String(m[1] || "").trim().toLowerCase())
+        .filter((id) => Boolean(id && (!allowedResourceSet || allowedResourceSet.has(id)) && !sentResourceSet.has(id))),
+    ),
+  ).slice(0, 2);
   const customerName =
     extractCustomerNameFromOrderSummary(response) ||
     extractCustomerNameFromMessage(userMessage, history);
@@ -604,7 +627,8 @@ export function prepareBotResponse(
                 .replace(IMAGE_DIRECTIVE, "")
                 .replace(HANDOFF_DIRECTIVE, "")
                 .replace(ORDER_DIRECTIVE, "")
-                .replace(ENCOMIENDA_PROOFS_DIRECTIVE, ""),
+                .replace(ENCOMIENDA_PROOFS_DIRECTIVE, "")
+                .replace(RESOURCE_DIRECTIVE, ""),
             ),
           ),
           escalateToHuman,
@@ -645,6 +669,7 @@ export function prepareBotResponse(
     catalogRequested,
     escalateToHuman,
     sendEncomiendaProofs,
+    requestedResourceIds,
     confirmedOrder,
     pendingOrder,
     customerName,

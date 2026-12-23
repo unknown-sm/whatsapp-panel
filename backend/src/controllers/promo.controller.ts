@@ -22,7 +22,7 @@ export async function createPromo(req: Request, res: Response) {
   try {
     const orgId = getOrgId(req);
     if (!orgId) return res.status(400).json({ error: "Usuario sin organizacion" });
-    const { name, category, keywords, message, imageUrl, extraImages, aiContext, isActive, priority } = req.body || {};
+    const { name, category, keywords, message, imageUrl, extraImages, resources, aiContext, isActive, priority } = req.body || {};
     const kwList = Array.isArray(keywords)
       ? keywords
       : typeof keywords === "string"
@@ -38,6 +38,7 @@ export async function createPromo(req: Request, res: Response) {
       message,
       imageUrl,
       extraImages,
+      resources,
       aiContext,
       isActive,
       priority,
@@ -80,6 +81,29 @@ export async function uploadPromoImage(req: Request, res: Response) {
     if (!orgId) return res.status(400).json({ error: "Usuario sin organizacion" });
     if (!req.file) return res.status(400).json({ error: "Archivo requerido" });
     res.json({ imageUrl: `/uploads/${path.basename(req.file.path)}` });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+}
+
+export async function uploadPromoResource(req: Request, res: Response) {
+  try {
+    const orgId = getOrgId(req);
+    if (!orgId) return res.status(400).json({ error: "Usuario sin organizacion" });
+    if (!req.file) return res.status(400).json({ error: "Archivo requerido" });
+    const mime = String(req.file.mimetype || "").toLowerCase();
+    const type: promoService.PromoResourceType = mime.startsWith("video/")
+      ? "video"
+      : mime === "application/pdf"
+        ? "document"
+        : "image";
+    res.json({
+      url: `/uploads/${path.basename(req.file.path)}`,
+      type,
+      filename: req.file.originalname,
+      mimeType: req.file.mimetype,
+      size: req.file.size,
+    });
   } catch (err: any) {
     res.status(400).json({ error: err.message });
   }

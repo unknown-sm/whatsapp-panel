@@ -10,6 +10,7 @@ import * as templateService from "../services/template.service";
 import { addScoreByCondition } from "../services/leadscore.service";
 import { resolveEngine } from "../services/whatsapp-engine";
 import { clearConversationTelegramAlerts } from "../services/telegram.service";
+import { normalizePromoResources } from "../services/promo.service";
 import { isGenericOrEmojiContactName } from "../services/bot-response.service";
 import { normalizeParaguayPhone, parseContactsText } from "../services/contact-import.service";
 import prisma from "../lib/prisma";
@@ -482,6 +483,139 @@ export async function sendMedia(req: Request, res: Response) {
   } catch (err: any) {
     console.error("sendMedia error:", err);
     res.status(500).json({ error: err.message });
+  }
+}
+
+export async function listConversationPromoResources(req: Request, res: Response) {
+  try {
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const conversation = await prisma.conversation.findFirst({
+      where: { id: req.params.id, orgId },
+      select: { id: true, botId: true, contextVars: true },
+    });
+    if (!conversation) return res.status(404).json({ error: "Conversacion no encontrada" });
+
+    const vars = (conversation.contextVars as Record<string, any>) || {};
+    const activePromoId: string | null = vars.activePromo?.id || null;
+    const sentResourceIds: string[] = Array.isArray(vars.sentPromoResources)
+      ? vars.sentPromoResources.map(String)
+      : [];
+
+    const promos = await prisma.botPromo.findMany({
+      where: {
+        orgId,
+        isActive: true,
+        ...(conversation.botId ? { botId: conversation.botId } : {}),
+      },
+      select: { id: true, name: true, resources: true, priority: true },
+      orderBy: [{ priority: "desc" }, { createdAt: "desc" }],
+    });
+
+    const flattened = promos
+      .flatMap((p) => {
+        const list = normalizePromoResources(p.resources);
+        return list.map((r) => ({
+          ...r,
+          promoId: p.id,
+          promoName: p.name,
+          isActivePromo: p.id === activePromoId,
+        }));
+      })
+      .sort((a, b) => Number(b.isActivePromo) - Number(a.isActivePromo));
+
+    res.json({ activePromoId, sentResourceIds, resources: flattened });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || "Error al cargar recursos" });
+  }
+}
+
+export async function sendConversationPromoResource(req: Request, res: Response) {
+  try {
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const { promoId, resourceId } = (req.body || {}) as { promoId?: string; resourceId?: string };
+    if (!promoId || !resourceId) {
+      return res.status(400).json({ error: "promoId y resourceId son requeridos" });
+    }
+
+    const conversation = await prisma.conversation.findFirst({
+      where: { id: req.params.id, orgId },
+      include: { contact: true },
+    });
+    if (!conversation) return res.status(404).json({ error: "Conversacion no encontrada" });
+
+    const promo = await prisma.botPromo.findFirst({
+      where: { id: promoId, orgId },
+      select: { id: true, name: true, resources: true },
+    });
+    if (!promo) return res.status(404).json({ error: "Promo no encontrada" });
+
+    const resource = normalizePromoResources(promo.resources).find((r) => r.id === resourceId);
+    if (!resource) return res.status(404).json({ error: "Recurso no encontrado" });
+
+    const { canSendFreeForm, trackOutbound } = await import("../services/session.service");
+    const { cancelPendingBotReply, sendPromoResourceMedia } = await import("../services/whatsapp.service");
+    cancelPendingBotReply(conversation.id);
+    const window = await canSendFreeForm(conversation.contact.id);
+    if (!window.allowed) {
+      return res.status(400).json({
+        error: "La ventana de 24 horas está cerrada. Meta solo permite responder con un template aprobado.",
+        code: "WINDOW_CLOSED",
+      });
+    }
+
+    const engine = resolveEngine();
+    const sendRes = await sendPromoResourceMedia(engine, conversation.contact.phone, resource);
+    if (!sendRes.ok) {
+      return res.status(500).json({ error: "No se pudo enviar el recurso por WhatsApp." });
+    }
+    trackOutbound(conversation.contact.id).catch(() => {});
+
+    const message = await prisma.message.create({
+      data: {
+        conversationId: conversation.id,
+        direction: "outbound",
+        type: resource.type,
+        content: resource.caption || resource.title || `[${resource.type}]`,
+        mediaUrl: resource.url,
+        mediaMimeType: sendRes.mimeType,
+        mediaFilename: sendRes.filename,
+        mediaSize: sendRes.size,
+      },
+    });
+
+    const prevVars = clearConversationTelegramAlerts(conversation.contextVars);
+    const prevSent = Array.isArray((prevVars as any).sentPromoResources)
+      ? (prevVars as any).sentPromoResources.map(String)
+      : [];
+    const sentResourceIds = Array.from(new Set([...prevSent, resource.id]));
+    const nowIso = new Date().toISOString();
+
+    await prisma.conversation.update({
+      where: { id: conversation.id },
+      data: {
+        updatedAt: new Date(),
+        humanTakeover: true,
+        contextVars: {
+          ...prevVars,
+          humanTakeoverAt: nowIso,
+          lastHumanReplyAt: nowIso,
+          sentPromoResources: sentResourceIds,
+        },
+      },
+    });
+
+    getIo().to(conversation.id).emit("message:new", {
+      ...message,
+      timestamp: message.timestamp.toISOString(),
+    });
+    getIo().emit("conversation:updated", { id: conversation.id, humanTakeover: true, updatedAt: new Date() });
+
+    res.json({ success: true, message, sentResourceIds });
+  } catch (err: any) {
+    console.error("sendConversationPromoResource error:", err);
+    res.status(500).json({ error: err.message || "Error al enviar recurso" });
   }
 }
 

@@ -175,6 +175,7 @@ model BotPromo {
   message     String
   imageUrl    String?
   extraImages String[] @default([])
+  resources   Json?
   aiContext   String?
   isActive  Boolean  @default(true)
   priority  Int      @default(0)

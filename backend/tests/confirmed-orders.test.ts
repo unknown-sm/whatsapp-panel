@@ -344,4 +344,18 @@ describe("Reprogramación con fecha, timestamps de despacho y lista negra", () =
     });
     assert.equal(res.autoStage, "human_reconfirmed");
   });
+
+  it("pedido GPS sin ficha (revision-manual + revisar-pedido) se mantiene en Por coordinar", () => {
+    const today = new Date("2026-12-22T18:00:00Z");
+    const res = detectHumanOrderFollowUpState({
+      dealCreatedAt: today,
+      tags: ["pedido-bot", "revision-manual", "revisar-pedido"],
+      hasGps: true,
+      isEncomienda: false,
+      humanTakeover: false,
+      messages: [],
+      now: today,
+    });
+    assert.equal(res.autoStage, null);
+  });
 });

@@ -3,7 +3,7 @@ import { useBotStore } from "../store/botStore";
 import api from "../services/api";
 import {
   Tag, Plus, Search, Image as ImageIcon, Edit3, Trash2, Copy, Loader2, X,
-  ShoppingBag, CheckCircle2, Package,
+  ShoppingBag, CheckCircle2, Package, Film, FileText,
 } from "lucide-react";
 import { Badge } from "../components/ui/Badge";
 
@@ -24,6 +24,16 @@ interface StorePromoProduct {
 const formatGs = (price: number) => `Gs. ${Math.round(price).toLocaleString("es-PY")}`;
 
 type PromoCategory = "general" | "suplementos" | "hogar";
+type PromoResourceType = "video" | "image" | "document";
+
+interface PromoResource {
+  id: string;
+  title: string;
+  type: PromoResourceType;
+  url: string;
+  whenToSend: string;
+  caption?: string;
+}
 
 const CATEGORY_LABELS: Record<PromoCategory, string> = {
   general: "General",
@@ -39,6 +49,7 @@ interface PromoFormState {
   message: string;
   imageUrl: string;
   extraImages: string[];
+  resources: PromoResource[];
   aiContext: string;
   priority: number;
   isActive: boolean;
@@ -51,6 +62,7 @@ const EMPTY_FORM: PromoFormState = {
   message: "",
   imageUrl: "",
   extraImages: [],
+  resources: [],
   aiContext: "",
   priority: 0,
   isActive: true,
@@ -69,6 +81,7 @@ export default function Promos() {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadingExtra, setUploadingExtra] = useState(false);
+  const [uploadingResource, setUploadingResource] = useState(false);
   const [extraImageInput, setExtraImageInput] = useState("");
   const [error, setError] = useState("");
   const [storeQuery, setStoreQuery] = useState("");
@@ -218,6 +231,53 @@ export default function Promos() {
     setExtraImageInput("");
   }
 
+  async function handleUploadResource(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !selectedBotId) return;
+    if (form.resources.length >= 6) {
+      setError("Máximo 6 recursos por promo.");
+      e.target.value = "";
+      return;
+    }
+    if (file.size > 16 * 1024 * 1024) {
+      setError("El archivo supera el máximo de 16 MB permitido por WhatsApp.");
+      e.target.value = "";
+      return;
+    }
+    setUploadingResource(true);
+    setError("");
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const { data } = await api.post(`/api/bots/${selectedBotId}/promos/upload-resource`, formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      const baseName = file.name.replace(/\.[^/.]+$/, "").replace(/[_-]+/g, " ").trim() || "Recurso";
+      const slug = baseName
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 32) || "recurso";
+      const uniqueId = form.resources.some((r) => r.id === slug) ? `${slug}-${Date.now().toString().slice(-3)}` : slug;
+      const newRes: PromoResource = {
+        id: uniqueId,
+        title: baseName,
+        type: data.type === "video" || data.type === "document" ? data.type : "image",
+        url: data.url,
+        whenToSend: "",
+        caption: "",
+      };
+      setForm((prev) => ({ ...prev, resources: [...prev.resources, newRes].slice(0, 6) }));
+    } catch (err: any) {
+      setError(err.response?.data?.error || "No se pudo subir el recurso de apoyo.");
+    } finally {
+      setUploadingResource(false);
+      e.target.value = "";
+    }
+  }
+
   async function handleSave() {
     if (!selectedBotId) return;
     if (!form.name.trim() || !form.keywords.trim() || !form.message.trim()) {
@@ -234,6 +294,7 @@ export default function Promos() {
         message: form.message.trim(),
         imageUrl: form.imageUrl.trim() || null,
         extraImages: form.extraImages,
+        resources: form.resources.filter((r) => r.title.trim() && r.url.trim()),
         aiContext: form.aiContext.trim() || null,
         priority: Number(form.priority) || 0,
         isActive: form.isActive,
@@ -279,6 +340,7 @@ export default function Promos() {
       message: promo.message,
       imageUrl: promo.imageUrl || "",
       extraImages: Array.isArray(promo.extraImages) ? promo.extraImages : [],
+      resources: Array.isArray(promo.resources) ? promo.resources : [],
       aiContext: promo.aiContext || "",
       priority: Number(promo.priority) || 0,
       isActive: promo.isActive,
@@ -296,6 +358,7 @@ export default function Promos() {
       message: promo.message,
       imageUrl: promo.imageUrl || "",
       extraImages: Array.isArray(promo.extraImages) ? promo.extraImages : [],
+      resources: Array.isArray(promo.resources) ? promo.resources : [],
       aiContext: promo.aiContext || "",
       priority: Number(promo.priority) || 0,
       isActive: true,
@@ -658,6 +721,99 @@ export default function Promos() {
             )}
           </div>
 
+          <div className="rounded-xl border border-border bg-[var(--bg-panel)]/50 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-ink">
+                  Recursos de apoyo (opcional · video MP4, foto o PDF)
+                </p>
+                <p className="text-[11px] text-ink-3">
+                  El bot los envía solo cuando el cliente pregunta (sin repetirlos) y las vendedoras también pueden mandarlos en 1 clic desde el chat. Máx. 16 MB por archivo.
+                </p>
+              </div>
+              <label
+                className={`btn-secondary text-xs py-1.5 px-3 flex items-center gap-1.5 ${
+                  form.resources.length >= 6 || uploadingResource ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
+                }`}
+              >
+                <Film size={14} />
+                {uploadingResource ? "Subiendo..." : `Agregar recurso (${form.resources.length}/6)`}
+                <input
+                  type="file"
+                  accept="video/mp4,image/jpeg,image/png,image/webp,application/pdf"
+                  className="hidden"
+                  disabled={uploadingResource || form.resources.length >= 6}
+                  onChange={handleUploadResource}
+                />
+              </label>
+            </div>
+
+            {form.resources.length > 0 && (
+              <div className="space-y-2">
+                {form.resources.map((res, idx) => (
+                  <div key={`${res.id}-${idx}`} className="rounded-lg border border-border bg-[var(--bg-surface)] p-2.5 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-500 border border-violet-500/30">
+                          {res.type === "video" ? <Film size={11} /> : res.type === "document" ? <FileText size={11} /> : <ImageIcon size={11} />}
+                          {res.type === "video" ? "Video" : res.type === "document" ? "PDF" : "Foto"}
+                        </span>
+                        <span className="text-[11px] font-mono text-ink-3 truncate">{res.id}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm((p) => ({
+                            ...p,
+                            resources: p.resources.filter((_, i) => i !== idx),
+                          }))
+                        }
+                        className="text-xs text-[var(--danger)] hover:underline inline-flex items-center gap-1"
+                      >
+                        <Trash2 size={12} /> Quitar
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      <input
+                        value={res.title}
+                        onChange={(e) =>
+                          setForm((p) => ({
+                            ...p,
+                            resources: p.resources.map((item, i) => (i === idx ? { ...item, title: e.target.value } : item)),
+                          }))
+                        }
+                        placeholder="Título (ej. Video de instalación)"
+                        className="input text-xs"
+                      />
+                      <input
+                        value={res.caption || ""}
+                        onChange={(e) =>
+                          setForm((p) => ({
+                            ...p,
+                            resources: p.resources.map((item, i) => (i === idx ? { ...item, caption: e.target.value } : item)),
+                          }))
+                        }
+                        placeholder="Texto corto al enviar (opcional)"
+                        className="input text-xs"
+                      />
+                    </div>
+                    <input
+                      value={res.whenToSend}
+                      onChange={(e) =>
+                        setForm((p) => ({
+                          ...p,
+                          resources: p.resources.map((item, i) => (i === idx ? { ...item, whenToSend: e.target.value } : item)),
+                        }))
+                      }
+                      placeholder="Cuándo enviarlo (ej. Cuando pregunte cómo se instala, si sirve para su canilla o pida instrucciones)"
+                      className="input w-full text-xs"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs mb-1 text-ink-3">Mensaje inicial automatico (se envia con la imagen)</label>
@@ -734,6 +890,12 @@ export default function Promos() {
                     )}
                     {extraCount > 0 && (
                       <span className="pill text-[10.5px]">+{extraCount} {extraCount === 1 ? "foto" : "fotos"}</span>
+                    )}
+                    {Array.isArray(promo.resources) && promo.resources.length > 0 && (
+                      <span className="pill text-[10.5px] !border-violet-500/30 !text-violet-500 inline-flex items-center gap-1">
+                        <Film size={10} />
+                        {promo.resources.length} {promo.resources.length === 1 ? "recurso" : "recursos"}
+                      </span>
                     )}
                   </div>
                 </div>

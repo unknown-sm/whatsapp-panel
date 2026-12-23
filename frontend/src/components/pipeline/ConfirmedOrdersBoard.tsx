@@ -350,6 +350,42 @@ export default function ConfirmedOrdersBoard({
   const [busyDealId, setBusyDealId] = useState<string | null>(null);
   const [unlinkedGps, setUnlinkedGps] = useState<Array<{ contactId: string; name: string | null; phone: string }>>([]);
   const [recoveringGps, setRecoveringGps] = useState(false);
+  const [notifyBanner, setNotifyBanner] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function handleNotifyDealCustomer(
+    dealId: string,
+    kind: "apology" | "reschedule",
+    scheduledDate?: string,
+  ) {
+    try {
+      const { data } = await api.post(`/api/pipeline/deals/${dealId}/notify-customer`, {
+        kind,
+        ...(scheduledDate ? { scheduledDate } : {}),
+      });
+      if (data?.sent) {
+        setNotifyBanner({
+          ok: true,
+          text:
+            kind === "apology"
+              ? "✓ Disculpa enviada por WhatsApp al cliente."
+              : "✓ Aviso de reprogramación enviado por WhatsApp al cliente.",
+        });
+      } else if (data?.skippedReason === "window_closed") {
+        setNotifyBanner({
+          ok: false,
+          text: "No se envió el mensaje: la ventana de 24h de WhatsApp está cerrada para este cliente.",
+        });
+      } else {
+        setNotifyBanner({ ok: false, text: "No se pudo enviar el aviso por WhatsApp." });
+      }
+    } catch (err: any) {
+      setNotifyBanner({
+        ok: false,
+        text: err?.response?.data?.error || "Error enviando aviso por WhatsApp.",
+      });
+    }
+    setTimeout(() => setNotifyBanner(null), 5000);
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -663,6 +699,22 @@ export default function ConfirmedOrdersBoard({
         </div>
       )}
 
+      {/* ── Aviso de envío de disculpa / reprogramación por WhatsApp ── */}
+      {notifyBanner && (
+        <div
+          className={`rounded-xl px-4 py-2 text-xs font-medium flex items-center justify-between gap-2 ${
+            notifyBanner.ok
+              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30"
+              : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30"
+          }`}
+        >
+          <span>{notifyBanner.text}</span>
+          <button type="button" onClick={() => setNotifyBanner(null)} className="opacity-70 hover:opacity-100">
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
       {/* ── Alerta de clientes que enviaron GPS sin ficha en Ventas ── */}
       {unlinkedGps.length > 0 && (
         <div className="rounded-xl border border-orange-500/40 bg-orange-500/10 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
@@ -926,6 +978,7 @@ export default function ConfirmedOrdersBoard({
               resetKey={`${windowRange}|${urgencyFilter}|${typeFilter}|${productFilter}|${sortBy}|${searchQuery}|${pageSize}`}
               onMoveStage={handleStageMove}
               onRescheduleDeal={onRescheduleDeal}
+              onNotifyDealCustomer={handleNotifyDealCustomer}
               onOpenChat={onOpenChat}
               onEditDeal={onEditDeal}
             />
@@ -982,6 +1035,7 @@ function ConfirmedColumn({
   resetKey,
   onMoveStage,
   onRescheduleDeal,
+  onNotifyDealCustomer,
   onOpenChat,
   onEditDeal,
 }: {
@@ -993,6 +1047,7 @@ function ConfirmedColumn({
   resetKey: string;
   onMoveStage: (deal: Deal, target: ConfirmedOrderStage) => Promise<void>;
   onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
+  onNotifyDealCustomer?: (dealId: string, kind: "apology" | "reschedule", scheduledDate?: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
   onEditDeal: (deal: Deal) => void;
   onRefreshDeals?: () => Promise<void> | void;
@@ -1053,6 +1108,7 @@ function ConfirmedColumn({
                 isBusy={busyDealId === deal.id}
                 onMoveStage={onMoveStage}
                 onRescheduleDeal={onRescheduleDeal}
+                onNotifyDealCustomer={onNotifyDealCustomer}
                 onOpenChat={onOpenChat}
                 onEditDeal={onEditDeal}
               />
@@ -1102,6 +1158,7 @@ function OrderCard({
   isBusy = false,
   onMoveStage,
   onRescheduleDeal,
+  onNotifyDealCustomer,
   onOpenChat,
   onEditDeal,
 }: {
@@ -1112,6 +1169,7 @@ function OrderCard({
   isBusy?: boolean;
   onMoveStage: (deal: Deal, target: ConfirmedOrderStage) => Promise<void>;
   onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
+  onNotifyDealCustomer?: (dealId: string, kind: "apology" | "reschedule", scheduledDate?: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
   onEditDeal: (deal: Deal) => void;
   onRefreshDeals?: () => Promise<void> | void;
@@ -1122,6 +1180,7 @@ function OrderCard({
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [confirmNotDelivered, setConfirmNotDelivered] = useState(false);
   const [rescheduleDate, setRescheduleDate] = useState("");
+  const [notifyReschedule, setNotifyReschedule] = useState(true);
   const [savingReschedule, setSavingReschedule] = useState(false);
 
   const isPending = columnId !== "delivered" && columnId !== "cancelled";
@@ -1139,6 +1198,9 @@ function OrderCard({
     setSavingReschedule(true);
     try {
       await onRescheduleDeal(deal.id, dateValue);
+      if (notifyReschedule && onNotifyDealCustomer) {
+        await onNotifyDealCustomer(deal.id, "reschedule", dateValue);
+      }
       setShowReschedule(false);
       setRescheduleDate("");
     } catch {
@@ -1403,16 +1465,28 @@ function OrderCard({
 
         {columnId === "delivered" && (
           confirmNotDelivered ? (
-            <div className="inline-flex items-center gap-1 ml-auto">
+            <div className="inline-flex flex-wrap items-center gap-1 ml-auto">
+              <button
+                type="button"
+                onClick={async () => {
+                  setConfirmNotDelivered(false);
+                  await onMoveStage(deal, "cancelled");
+                  await onNotifyDealCustomer?.(deal.id, "apology");
+                }}
+                className="h-7 px-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-semibold"
+                title="Cancela y envía disculpa por WhatsApp (sin prometer prioridad)"
+              >
+                + Disculpa
+              </button>
               <button
                 type="button"
                 onClick={() => {
                   setConfirmNotDelivered(false);
                   onMoveStage(deal, "cancelled");
                 }}
-                className="h-7 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold"
+                className="h-7 px-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-semibold"
               >
-                ¿No entregado?
+                Solo cancelar
               </button>
               <button
                 type="button"
@@ -1437,7 +1511,19 @@ function OrderCard({
 
         {isPending && (
           confirmCancel ? (
-            <div className="inline-flex items-center gap-1">
+            <div className="inline-flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  setConfirmCancel(false);
+                  await onMoveStage(deal, "cancelled");
+                  await onNotifyDealCustomer?.(deal.id, "apology");
+                }}
+                className="h-7 px-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-semibold"
+                title="Cancela y envía disculpa por WhatsApp (sin prometer prioridad)"
+              >
+                Cancelar + disculpa
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1446,7 +1532,7 @@ function OrderCard({
                 }}
                 className="h-7 px-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10.5px] font-semibold"
               >
-                ¿Cancelar?
+                Solo cancelar
               </button>
               <button
                 type="button"
@@ -1495,6 +1581,15 @@ function OrderCard({
           <p className="text-[11px] font-medium text-ink-2">
             Elegí una fecha concreta (obligatoria):
           </p>
+          <label className="flex items-center gap-1.5 text-[10.5px] text-ink-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={notifyReschedule}
+              onChange={(e) => setNotifyReschedule(e.target.checked)}
+              className="rounded"
+            />
+            Avisar al cliente por WhatsApp (14:30 a 18:30 hs)
+          </label>
           <div className="flex items-center gap-1.5">
             <button
               type="button"

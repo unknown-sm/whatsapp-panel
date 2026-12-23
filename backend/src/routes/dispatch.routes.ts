@@ -31,7 +31,13 @@ router.get("/status", async (req: AuthRequest, res: Response) => {
 router.post("/close-today", async (req: AuthRequest, res: Response) => {
   try {
     const promoteReconfirmed = req.body?.promoteReconfirmed !== false;
-    const result = await markDispatchClosedToday(getOrgId(req), { promoteReconfirmed });
+    const notifyCustomers = Boolean(req.body?.notifyCustomers);
+    const messageTemplate = typeof req.body?.messageTemplate === "string" ? req.body.messageTemplate : undefined;
+    const result = await markDispatchClosedToday(getOrgId(req), {
+      promoteReconfirmed,
+      notifyCustomers,
+      messageTemplate,
+    });
     res.json(result);
   } catch (err: any) {
     res.status(400).json({ error: err.message });

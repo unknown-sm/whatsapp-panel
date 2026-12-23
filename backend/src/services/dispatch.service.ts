@@ -1,5 +1,9 @@
 import prisma from "../lib/prisma";
+import { getIo } from "../lib/socket";
 import { parseHolidayList } from "./ai.service";
+import { canSendFreeForm, trackOutbound } from "./session.service";
+import { resolveEngine } from "./whatsapp-engine";
+import { isGenericOrEmojiContactName } from "./bot-response.service";
 import {
   DEFAULT_DELIVERY_ZONES_CONFIG,
   getDeliveryZonesConfig,
@@ -596,18 +600,162 @@ export async function promoteDueRescheduledDeals(orgId: string, now = new Date()
  * (con GPS, sin reprogramar, no encomienda ni zona alejada), guardando despachado-at:<ISO>
  * para que el auto-ganado de 24h cuente desde la salida real a reparto.
  */
-export async function promoteReadyDealsForTodayToInTransit(
+export const DEFAULT_DISPATCH_OUT_TEMPLATE =
+  "¡Hola {nombre}! 🚚 Te avisamos que tu pedido de *{producto}* ya salió en la ruta de hoy. El repartidor entrega por zonas entre las *14:30 y 18:30 hs* y te avisa unos minutos antes de llegar. ¡Gracias por tu paciencia!";
+
+function extractCleanFirstName(name?: string | null): string {
+  const clean = String(name || "").trim();
+  if (!clean || isGenericOrEmojiContactName(clean)) return "";
+  const first = clean.split(/\s+/)[0] || "";
+  return first.replace(/[^\p{L}'-]/gu, "").trim();
+}
+
+function cleanProductLabelForMessage(productName?: string | null): string {
+  const cleaned = String(productName || "")
+    .replace(/\s*\(revisar\s+pedido\)\s*/gi, "")
+    .trim();
+  return cleaned || "tu compra";
+}
+
+function applyMessageTemplate(
+  template: string,
+  firstName: string,
+  productLabel: string,
+): string {
+  return template
+    .replace(/\{nombre\}/gi, firstName)
+    .replace(/\{producto\}/gi, productLabel)
+    .replace(/¡Hola\s+([!.,])/g, "¡Hola$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
+export function buildDispatchOutForDeliveryMessage(params: {
+  contactName?: string | null;
+  productName?: string | null;
+  template?: string | null;
+}): string {
+  const firstName = extractCleanFirstName(params.contactName);
+  const productLabel = cleanProductLabelForMessage(params.productName);
+  const tpl = params.template?.trim() || DEFAULT_DISPATCH_OUT_TEMPLATE;
+  return applyMessageTemplate(tpl, firstName, productLabel);
+}
+
+export function buildCancelApologyMessage(params: {
+  contactName?: string | null;
+  productName?: string | null;
+}): string {
+  const firstName = extractCleanFirstName(params.contactName);
+  const productLabel = cleanProductLabelForMessage(params.productName);
+  const tpl =
+    "¡Hola {nombre}! Te pedimos mil disculpas por la demora de hoy con el delivery 🙏 Hoy tuvimos una ruta muy cargada y sabemos que tu tiempo vale mucho.\n\nSi todavía querés recibir tu *{producto}*, podemos coordinarlo para mañana o el día que te quede mejor (reparto de *14:30 a 18:30 hs*), o enviártelo a tu trabajo / dejar con alguien encargado. ¡Disculpá las molestias!";
+  return applyMessageTemplate(tpl, firstName, productLabel);
+}
+
+export function buildRescheduleNoticeMessage(params: {
+  contactName?: string | null;
+  productName?: string | null;
+  dateStr: string;
+  now?: Date;
+}): string {
+  const firstName = extractCleanFirstName(params.contactName);
+  const productLabel = cleanProductLabelForMessage(params.productName);
+  const now = params.now || new Date();
+  const todayClock = getParaguayClockNow(now);
+  const cleanDate = String(params.dateStr || "").trim().slice(0, 10);
+  let dateLabel = cleanDate;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    const [ty, tm, td] = todayClock.dateKey.split("-").map(Number);
+    const [dy, dm, dd] = cleanDate.split("-").map(Number);
+    const diffDays = Math.round(
+      (Date.UTC(dy, dm - 1, dd) - Date.UTC(ty, tm - 1, td)) / (24 * 60 * 60 * 1000),
+    );
+    if (diffDays === 1) {
+      dateLabel = "mañana";
+    } else if (diffDays === 0) {
+      dateLabel = "hoy";
+    } else {
+      const targetDate = new Date(Date.UTC(dy, dm - 1, dd, 15, 0, 0));
+      const weekday = new Intl.DateTimeFormat("es-PY", {
+        timeZone: "America/Asuncion",
+        weekday: "long",
+      }).format(targetDate);
+      dateLabel = `el ${weekday} ${String(dd).padStart(2, "0")}/${String(dm).padStart(2, "0")}`;
+    }
+  }
+  const tpl =
+    "¡Hola {nombre}! 📅 Te confirmamos que reagendamos tu pedido de *{producto}* para *{fecha}* en nuestra franja de reparto de *14:30 a 18:30 hs* (el repartidor te avisa unos minutos antes de llegar). ¡Gracias!";
+  return applyMessageTemplate(tpl.replace(/\{fecha\}/gi, dateLabel), firstName, productLabel);
+}
+
+export async function sendDealNotificationWhatsApp(params: {
+  contactId: string;
+  phone: string;
+  orgId?: string | null;
+  text: string;
+}): Promise<{ sent: boolean; skippedReason?: "window_closed" | "send_failed"; messageId?: string }> {
+  const window = await canSendFreeForm(params.contactId).catch(() => ({ allowed: false }));
+  if (!window.allowed) {
+    return { sent: false, skippedReason: "window_closed" };
+  }
+
+  const engine = resolveEngine();
+  const res = await engine.sendTextWithId(params.phone, params.text);
+  if (!res.ok) {
+    return { sent: false, skippedReason: "send_failed" };
+  }
+
+  trackOutbound(params.contactId).catch(() => {});
+  const conv = await prisma.conversation
+    .findFirst({
+      where: {
+        contactId: params.contactId,
+        status: { in: ["active", "waiting_agent"] },
+      },
+      orderBy: { updatedAt: "desc" },
+      select: { id: true },
+    })
+    .catch(() => null);
+
+  let messageId: string | undefined;
+  if (conv) {
+    try {
+      const msg = await prisma.message.create({
+        data: {
+          conversationId: conv.id,
+          direction: "outbound",
+          type: "text",
+          content: params.text,
+          externalId: res.wamid || null,
+        },
+      });
+      messageId = msg.id;
+      getIo().emit("message:new", { ...msg, timestamp: msg.timestamp.toISOString() });
+    } catch {}
+  }
+
+  return { sent: true, ...(messageId ? { messageId } : {}) };
+}
+
+async function promoteReadyDealsForTodayWithDetails(
   orgId: string,
   now = new Date(),
   options?: { cutoffMinutes?: number },
-): Promise<number> {
+): Promise<{
+  promotedCount: number;
+  promotedDeals: Array<{ id: string; name: string; contact: { id: string; name: string | null; phone: string } | null }>;
+}> {
   const clock = getParaguayClockNow(now);
   const openDeals = await prisma.deal.findMany({
     where: { ...(orgId ? { orgId } : {}), status: "OPEN" },
-    include: { contact: { select: { latitude: true, longitude: true, address: true, locationName: true } } },
+    include: {
+      contact: {
+        select: { id: true, name: true, phone: true, latitude: true, longitude: true, address: true, locationName: true },
+      },
+    },
   });
 
-  let promotedCount = 0;
+  const promotedDeals: Array<{ id: string; name: string; contact: { id: string; name: string | null; phone: string } | null }> = [];
   for (const deal of openDeals) {
     const tags = deal.tags || [];
     const lower = tags.map((t) => t.toLowerCase());
@@ -649,15 +797,36 @@ export async function promoteReadyDealsForTodayToInTransit(
       where: { id: deal.id },
       data: { tags: nextTags },
     });
-    promotedCount += 1;
+    promotedDeals.push({
+      id: deal.id,
+      name: deal.name,
+      contact: deal.contact
+        ? { id: deal.contact.id, name: deal.contact.name, phone: deal.contact.phone }
+        : null,
+    });
   }
-  return promotedCount;
+  return { promotedCount: promotedDeals.length, promotedDeals };
+}
+
+export async function promoteReadyDealsForTodayToInTransit(
+  orgId: string,
+  now = new Date(),
+  options?: { cutoffMinutes?: number },
+): Promise<number> {
+  const res = await promoteReadyDealsForTodayWithDetails(orgId, now, options);
+  return res.promotedCount;
 }
 
 export async function markDispatchClosedToday(
   orgId: string,
-  options?: { promoteReconfirmed?: boolean; now?: Date },
-): Promise<{ config: DispatchConfig; status: DispatchWindowStatus; promotedCount: number }> {
+  options?: { promoteReconfirmed?: boolean; notifyCustomers?: boolean; messageTemplate?: string; now?: Date },
+): Promise<{
+  config: DispatchConfig;
+  status: DispatchWindowStatus;
+  promotedCount: number;
+  notifiedCount: number;
+  skippedWindowCount: number;
+}> {
   const now = options?.now || new Date();
   const clock = getParaguayClockNow(now);
   const config = await saveDispatchConfig(orgId, {
@@ -665,12 +834,42 @@ export async function markDispatchClosedToday(
     closedAt: now.toISOString(),
   });
 
-  const promotedCount =
+  const promoted =
     options?.promoteReconfirmed !== false
-      ? await promoteReadyDealsForTodayToInTransit(orgId, now)
-      : 0;
+      ? await promoteReadyDealsForTodayWithDetails(orgId, now)
+      : { promotedCount: 0, promotedDeals: [] };
 
-  return { config, status: getDispatchWindowStatus(config, now), promotedCount };
+  let notifiedCount = 0;
+  let skippedWindowCount = 0;
+  if (options?.notifyCustomers && promoted.promotedDeals.length > 0) {
+    const seenContactIds = new Set<string>();
+    for (const deal of promoted.promotedDeals) {
+      if (!deal.contact?.id || !deal.contact?.phone || seenContactIds.has(deal.contact.id)) continue;
+      seenContactIds.add(deal.contact.id);
+      const text = buildDispatchOutForDeliveryMessage({
+        contactName: deal.contact.name,
+        productName: deal.name,
+        template: options.messageTemplate,
+      });
+      const sendRes = await sendDealNotificationWhatsApp({
+        contactId: deal.contact.id,
+        phone: deal.contact.phone,
+        orgId,
+        text,
+      }).catch(() => ({ sent: false, skippedReason: "send_failed" as const }));
+      if (sendRes.sent) notifiedCount += 1;
+      else if (sendRes.skippedReason === "window_closed") skippedWindowCount += 1;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+
+  return {
+    config,
+    status: getDispatchWindowStatus(config, now),
+    promotedCount: promoted.promotedCount,
+    notifiedCount,
+    skippedWindowCount,
+  };
 }
 
 export async function reopenDispatchToday(

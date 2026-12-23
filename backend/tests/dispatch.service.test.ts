@@ -1,6 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildCancelApologyMessage,
+  buildDispatchOutForDeliveryMessage,
+  buildRescheduleNoticeMessage,
   classifyDispatchDeals,
   formatDailyDispatch,
   isValidSendTime,
@@ -173,5 +176,46 @@ describe("dispatch.service & post-sale", () => {
     assert.equal(out.summary.groupedZoneTotalGs, 450000);
     assert.match(out.whatsappText, /ZONA ALEJADA — AGRUPAR RUTA \(3\)/);
     assert.match(out.telegramParts[0], /ZONA ALEJADA — AGRUPAR RUTA \(3\)/);
+  });
+
+  it("construye avisos de salida, disculpa sin prometer prioridad y reprogramación (14:30 a 18:30 hs)", () => {
+    const outMsg = buildDispatchOutForDeliveryMessage({
+      contactName: "Mirian Caballero",
+      productName: "2x Filtro Purificador",
+    });
+    assert.match(outMsg, /¡Hola Mirian!/);
+    assert.match(outMsg, /14:30 y 18:30 hs/);
+    assert.match(outMsg, /2x Filtro Purificador/);
+
+    const apology = buildCancelApologyMessage({
+      contactName: "Graciela Rojas",
+      productName: "1x Purificador",
+    });
+    assert.match(apology, /¡Hola Graciela!/);
+    assert.match(apology, /14:30 a 18:30 hs/);
+    assert.doesNotMatch(apology, /prioridad/i);
+
+    const noName = buildCancelApologyMessage({ contactName: "🤍", productName: "1x Purificador (revisar pedido)" });
+    assert.match(noName, /^¡Hola!/);
+    assert.doesNotMatch(noName, /revisar pedido/i);
+
+    const now = new Date("2026-12-23T23:30:00Z"); // 23/12 20:30 PY
+    const tomorrowMsg = buildRescheduleNoticeMessage({
+      contactName: "Ignacio",
+      productName: "1x Purificador",
+      dateStr: "2026-12-24",
+      now,
+    });
+    assert.match(tomorrowMsg, /\*mañana\*/);
+    assert.match(tomorrowMsg, /14:30 a 18:30 hs/);
+
+    const laterMsg = buildRescheduleNoticeMessage({
+      contactName: "Ignacio",
+      productName: "1x Purificador",
+      dateStr: "2026-12-26",
+      now,
+    });
+    assert.match(laterMsg, /26\/12/);
+    assert.match(laterMsg, /14:30 a 18:30 hs/);
   });
 });

@@ -199,6 +199,50 @@ export async function rescheduleDeal(req: Request, res: Response) {
   }
 }
 
+export async function notifyDealCustomer(req: Request, res: Response) {
+  try {
+    const orgId = getOrgId(req);
+    const { kind, scheduledDate, customText } = req.body || {};
+    if (kind !== "apology" && kind !== "reschedule") {
+      return res.status(400).json({ error: "kind debe ser 'apology' o 'reschedule'" });
+    }
+    const deal = await prisma.deal.findFirst({
+      where: { id: req.params.id, ...(orgId ? { orgId } : {}) },
+      include: { contact: true },
+    });
+    if (!deal || !deal.contact?.phone) {
+      return res.status(404).json({ error: "Pedido o teléfono del cliente no encontrado" });
+    }
+
+    const {
+      buildCancelApologyMessage,
+      buildRescheduleNoticeMessage,
+      sendDealNotificationWhatsApp,
+    } = await import("../services/dispatch.service");
+
+    const text =
+      typeof customText === "string" && customText.trim()
+        ? customText.trim()
+        : kind === "apology"
+          ? buildCancelApologyMessage({ contactName: deal.contact.name, productName: deal.name })
+          : buildRescheduleNoticeMessage({
+              contactName: deal.contact.name,
+              productName: deal.name,
+              dateStr: String(scheduledDate || ""),
+            });
+
+    const result = await sendDealNotificationWhatsApp({
+      contactId: deal.contact.id,
+      phone: deal.contact.phone,
+      orgId: deal.orgId,
+      text,
+    });
+    res.json({ sent: result.sent, skippedReason: result.skippedReason || null, text });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message || "Error enviando aviso por WhatsApp" });
+  }
+}
+
 export async function moveDeal(req: Request, res: Response) {
   try {
     const { dealId, stageId } = req.body;

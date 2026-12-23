@@ -87,6 +87,11 @@ export default function Pipeline() {
   const [dispatchStatus, setDispatchStatus] = useState<DispatchWindowStatusInfo | null>(null);
   const [dispatchActionLoading, setDispatchActionLoading] = useState(false);
   const [dispatchStatusNotice, setDispatchStatusNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showDispatchModal, setShowDispatchModal] = useState(false);
+  const [notifyOnDispatch, setNotifyOnDispatch] = useState(true);
+  const [dispatchOutMessage, setDispatchOutMessage] = useState(
+    "¡Hola {nombre}! 🚚 Te avisamos que tu pedido de *{producto}* ya salió en la ruta de hoy. El repartidor entrega por zonas entre las *14:30 y 18:30 hs* y te avisa unos minutos antes de llegar. ¡Gracias por tu paciencia!",
+  );
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -105,23 +110,35 @@ export default function Pipeline() {
 
   async function handleCloseDispatchToday() {
     if (dispatchActionLoading) return;
-    if (!confirm("¿Confirmar que el delivery ya salió hoy?\n\n• Todos los pedidos de delivery listos para HOY con GPS pasarán a En Camino / Despachado (inicia el contador de 24h para auto-ganado).\n• El bot dejará de ofrecer entrega para hoy y agendará los nuevos pedidos para mañana.")) {
-      return;
-    }
+    setShowDispatchModal(true);
+  }
+
+  async function confirmCloseDispatchToday() {
+    if (dispatchActionLoading) return;
     setDispatchActionLoading(true);
     setDispatchStatusNotice(null);
     try {
-      const { data } = await api.post("/api/dispatch/close-today", { promoteReconfirmed: true });
+      const { data } = await api.post("/api/dispatch/close-today", {
+        promoteReconfirmed: true,
+        notifyCustomers: notifyOnDispatch,
+        messageTemplate: dispatchOutMessage,
+      });
+      setShowDispatchModal(false);
       if (data?.status) setDispatchStatus(data.status);
       if (data?.config) setDispatchConfig(data.config);
       if (selectedPipelineId) {
         await fetchDeals({ pipelineId: selectedPipelineId });
       }
       const moved = Number(data?.promotedCount || 0);
+      const notified = Number(data?.notifiedCount || 0);
+      const skipped = Number(data?.skippedWindowCount || 0);
+      const notifySuffix = notifyOnDispatch
+        ? ` · ${notified} aviso(s) enviado(s) por WhatsApp${skipped > 0 ? ` (${skipped} fuera de ventana 24h)` : ""}.`
+        : ".";
       setDispatchStatusNotice({
         ok: true,
         text: moved > 0
-          ? `Despacho cerrado hoy: ${moved} pedido(s) pasaron a En camino y el bot ya agenda nuevos pedidos para mañana.`
+          ? `Despacho cerrado hoy: ${moved} pedido(s) pasaron a En camino y el bot ya agenda nuevos pedidos para mañana${notifySuffix}`
           : "Despacho cerrado hoy: el bot ya agenda los nuevos pedidos para mañana.",
       });
     } catch (err: any) {
@@ -622,6 +639,64 @@ export default function Pipeline() {
         </DndContext>
       )}
         </>
+      )}
+
+      {showDispatchModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="card w-full max-w-lg !p-5 space-y-4 shadow-2xl border border-border">
+            <div>
+              <h3 className="text-base font-semibold text-ink">Confirmar salida del delivery</h3>
+              <p className="text-xs text-ink-3 mt-1">
+                Todos los pedidos listos con GPS para HOY pasarán a <strong>En Camino / Despachado</strong> (inicia el contador de 24h para auto-ganado) y el bot empezará a agendar nuevos pedidos para mañana.
+              </p>
+            </div>
+
+            <label className="flex items-start gap-2.5 rounded-xl border border-border p-3 cursor-pointer hover:bg-[var(--bg-hover)]">
+              <input
+                type="checkbox"
+                checked={notifyOnDispatch}
+                onChange={(e) => setNotifyOnDispatch(e.target.checked)}
+                className="mt-0.5 rounded"
+              />
+              <span className="text-xs text-ink leading-relaxed">
+                <strong>Enviar aviso de salida por WhatsApp</strong> a los clientes que pasan a En Camino (respeta ventana de 24h).
+              </span>
+            </label>
+
+            {notifyOnDispatch && (
+              <div className="space-y-1.5">
+                <label className="block text-[11.5px] font-medium text-ink-2">
+                  Mensaje (variables: <code>{"{nombre}"}</code> y <code>{"{producto}"}</code>)
+                </label>
+                <textarea
+                  value={dispatchOutMessage}
+                  onChange={(e) => setDispatchOutMessage(e.target.value)}
+                  rows={4}
+                  className="input w-full text-xs leading-relaxed resize-y"
+                />
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={dispatchActionLoading}
+                onClick={() => setShowDispatchModal(false)}
+                className="btn-secondary text-xs px-3 py-2"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={dispatchActionLoading}
+                onClick={confirmCloseDispatchToday}
+                className="btn-primary text-xs px-3.5 py-2 disabled:opacity-50"
+              >
+                {dispatchActionLoading ? "Cerrando y avisando..." : "Confirmar salida del delivery"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {showModal && (

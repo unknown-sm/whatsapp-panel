@@ -1338,6 +1338,7 @@ export async function createReviewDealForUnlinkedGps(params: {
   productHint?: string | null;
   locationLabel?: string | null;
   reason?: string;
+  createdAt?: Date | null;
 }) {
   const seventyTwoHoursAgo = new Date(Date.now() - 72 * 60 * 60 * 1000);
   const existing = await prisma.deal.findFirst({
@@ -1385,6 +1386,7 @@ export async function createReviewDealForUnlinkedGps(params: {
       source: "gps_review",
       tags: ["pedido-bot", TAG_MANUAL_REVIEW, TAG_REVIEW_ORDER],
       notes: noteText,
+      ...(params.createdAt ? { createdAt: params.createdAt } : {}),
     },
     include: { contact: true, stage: true },
   });
@@ -1400,13 +1402,7 @@ export async function findUnlinkedGpsContacts(orgId: string, days = 3) {
     where: {
       ...(orgId ? { orgId } : {}),
       latitude: { not: null },
-      OR: [
-        { locationUpdatedAt: { gte: since } },
-        {
-          lastActivity: { gte: since },
-          tags: { some: { tag: { name: { equals: "GPS recibido", mode: "insensitive" } } } },
-        },
-      ],
+      locationUpdatedAt: { gte: since },
     },
     include: {
       tags: { include: { tag: { select: { name: true } } } },
@@ -1446,8 +1442,10 @@ export async function findUnlinkedGpsContacts(orgId: string, days = 3) {
     if (isBlacklisted) continue;
     if (tagNames.some((n) => /encomienda/i.test(n))) continue;
 
+    const gpsMs = c.locationUpdatedAt ? new Date(c.locationUpdatedAt).getTime() : since.getTime();
+    const matchCutoffMs = Math.min(since.getTime(), gpsMs - 24 * 60 * 60 * 1000);
     const hasOpenOrRecentWonDeal = c.deals.some(
-      (d) => d.status === "OPEN" || new Date(d.createdAt).getTime() >= since.getTime(),
+      (d) => d.status === "OPEN" || new Date(d.createdAt).getTime() >= matchCutoffMs,
     );
     if (hasOpenOrRecentWonDeal) continue;
 
@@ -1480,6 +1478,7 @@ export async function recoverUnlinkedGpsDeals(orgId: string, days = 3) {
       productHint: item.activePromoName,
       locationLabel: item.locationName || item.address,
       reason: "Cliente envió GPS sin ficha en Ventas (rescatado). Revisar chat para confirmar producto y monto.",
+      createdAt: item.locationUpdatedAt ? new Date(item.locationUpdatedAt) : null,
     });
     if (created) {
       createdDeals.push(deal);

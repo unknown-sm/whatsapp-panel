@@ -12,11 +12,15 @@ import { buildDeliveryDispatchText } from "../utils/whatsappFormat";
 import {
   Plus, Filter, BarChart3, Loader2, Trophy, XCircle, GripVertical,
   DollarSign, Calendar, AlertCircle, MessageSquare, Copy, Check, Search, X,
-  Send, Clock, Truck,
+  Send, Clock, Truck, MapPin,
 } from "lucide-react";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
-import ConfirmedOrdersBoard, { deriveConfirmedOrderStage, type DispatchWindowStatusInfo } from "../components/pipeline/ConfirmedOrdersBoard";
+import ConfirmedOrdersBoard, {
+  deriveConfirmedOrderStage,
+  extractDealCity,
+  type DispatchWindowStatusInfo,
+} from "../components/pipeline/ConfirmedOrdersBoard";
 
 function formatMoney(value: number, currency?: string | null): string {
   const num = Number(value || 0);
@@ -1011,7 +1015,8 @@ function DealCard({ deal, allStages, isDragging, dragHandle, onEdit, onQuickOutc
 }) {
   const [copiedDispatch, setCopiedDispatch] = useState(false);
   const priorityColors = { LOW: "var(--text-3)", MEDIUM: "var(--info)", HIGH: "var(--warning)" };
-  const contactLabel = deal.contact?.name || deal.contact?.phone;
+  const customerName = deal.contact?.name || deal.contact?.phone || null;
+  const cityLabel = extractDealCity(deal);
   const chatId = deal.contact?.conversations?.[0]?.id;
   const missingGps = (deal.tags || []).some((t) => /falta-gps|falta gps/i.test(t));
   const metaBadge = deal.metaOutcomeEvent
@@ -1028,14 +1033,30 @@ function DealCard({ deal, allStages, isDragging, dragHandle, onEdit, onQuickOutc
       style={{ borderLeft: `3px solid ${priorityColors[deal.priority]}` }}
       onClick={onEdit}
     >
-      <div className="flex items-start justify-between mb-1.5">
-        <p className="text-[13.5px] font-[650] text-ink leading-tight flex-1 pr-1">{deal.name}</p>
+      <div className="flex items-start justify-between mb-1">
+        <p className="text-[14px] font-bold text-ink leading-snug flex-1 pr-1 truncate" title={customerName || deal.name}>
+          {customerName || deal.name}
+        </p>
         {dragHandle && (
           <button {...dragHandle} className="text-ink-3 hover:text-ink-2 cursor-grab active:cursor-grabbing touch-none p-1" onClick={(e) => e.stopPropagation()} aria-label="Arrastrar">
             <GripVertical size={14} />
           </button>
         )}
       </div>
+      {(deal.contact?.phone || cityLabel) && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mb-1 text-[11px] text-ink-3">
+          {deal.contact?.name && deal.contact?.phone && <span className="tabular-nums">{deal.contact.phone}</span>}
+          {cityLabel && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300 font-semibold text-[10.5px]">
+              <MapPin size={10} className="flex-shrink-0" />
+              {cityLabel}
+            </span>
+          )}
+        </div>
+      )}
+      {customerName && (
+        <p className="text-[12.5px] font-medium text-ink-2 leading-snug mb-1.5">{deal.name}</p>
+      )}
       <div className="flex items-center justify-between text-[12px] text-ink-3">
         <span className="font-[650] text-ink">{formatMoney(deal.value || 0, deal.currency)}</span>
         {deal.expectedCloseDate && (
@@ -1063,9 +1084,8 @@ function DealCard({ deal, allStages, isDragging, dragHandle, onEdit, onQuickOutc
         </div>
       )}
 
-      {(contactLabel || chatId || deal.contact) && (
-        <div className="mt-2 pt-2 border-t border-border flex flex-wrap items-center justify-between gap-1.5" onClick={(e) => e.stopPropagation()}>
-          <p className="text-[11.5px] text-ink-2 truncate max-w-[140px]">{contactLabel || ""}</p>
+      {(chatId || deal.contact) && (
+        <div className="mt-2 pt-2 border-t border-border flex flex-wrap items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center gap-1.5">
             {chatId && onOpenChat && (
               <button

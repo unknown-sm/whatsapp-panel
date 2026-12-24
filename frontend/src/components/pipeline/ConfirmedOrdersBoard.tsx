@@ -220,6 +220,92 @@ export function deriveConfirmedOrderStage(deal: Deal): ConfirmedOrderStage {
 const ENCOMIENDA_RE =
   /\b(encomienda|interior|agencia|concepci[oó]n|encarnaci[oó]n|ciudad\s+del\s+este|cde|pedro\s+juan|coronel\s+oviedo|caaguaz[uú]|villarrica|pilar|salto\s+del\s+guair[aá]|caacup[eé]|paraguar[ií]|san\s+pedro|horqueta|san\s+ignacio|santa\s+rita|hernandarias|minga\s+guaz[uú])\b/i;
 
+const PARAGUAY_CITY_MATCHERS: Array<{ label: string; patterns: string[] }> = [
+  { label: "Fernando de la Mora", patterns: ["fernando de la mora"] },
+  { label: "Mariano Roque Alonso", patterns: ["mariano roque alonso"] },
+  { label: "J. Augusto Saldívar", patterns: ["j augusto saldivar", "julian augusto saldivar", "augusto saldivar"] },
+  { label: "Pedro Juan Caballero", patterns: ["pedro juan caballero"] },
+  { label: "Salto del Guairá", patterns: ["salto del guaira"] },
+  { label: "Ciudad del Este", patterns: ["ciudad del este", "cde"] },
+  { label: "Coronel Oviedo", patterns: ["coronel oviedo"] },
+  { label: "Presidente Franco", patterns: ["presidente franco"] },
+  { label: "Benjamín Aceval", patterns: ["benjamin aceval"] },
+  { label: "San Bernardino", patterns: ["san bernardino"] },
+  { label: "Minga Guazú", patterns: ["minga guazu"] },
+  { label: "Eusebio Ayala", patterns: ["eusebio ayala"] },
+  { label: "San Antonio", patterns: ["san antonio"] },
+  { label: "San Lorenzo", patterns: ["san lorenzo"] },
+  { label: "Villa Elisa", patterns: ["villa elisa"] },
+  { label: "Villa Hayes", patterns: ["villa hayes"] },
+  { label: "Nueva Italia", patterns: ["nueva italia"] },
+  { label: "San Ignacio", patterns: ["san ignacio"] },
+  { label: "Santa Rita", patterns: ["santa rita"] },
+  { label: "Loma Plata", patterns: ["loma plata"] },
+  { label: "San Pedro", patterns: ["san pedro"] },
+  { label: "Asunción", patterns: ["asuncion"] },
+  { label: "Hernandarias", patterns: ["hernandarias"] },
+  { label: "Encarnación", patterns: ["encarnacion"] },
+  { label: "Concepción", patterns: ["concepcion"] },
+  { label: "Guarambaré", patterns: ["guarambare"] },
+  { label: "Villarrica", patterns: ["villarrica"] },
+  { label: "Carapeguá", patterns: ["carapegua"] },
+  { label: "Emboscada", patterns: ["emboscada"] },
+  { label: "Filadelfia", patterns: ["filadelfia"] },
+  { label: "Piribebuy", patterns: ["piribebuy"] },
+  { label: "Paraguarí", patterns: ["paraguari"] },
+  { label: "Curuguaty", patterns: ["curuguaty"] },
+  { label: "Ypacaraí", patterns: ["ypacarai"] },
+  { label: "Caaguazú", patterns: ["caaguazu"] },
+  { label: "Horqueta", patterns: ["horqueta"] },
+  { label: "Itauguá", patterns: ["itaugua", "itagua"] },
+  { label: "Lambaré", patterns: ["lambare"] },
+  { label: "Capiatá", patterns: ["capiata"] },
+  { label: "Caacupé", patterns: ["caacupe"] },
+  { label: "Villeta", patterns: ["villeta"] },
+  { label: "Santaní", patterns: ["santani"] },
+  { label: "Tobatí", patterns: ["tobati"] },
+  { label: "Limpio", patterns: ["limpio"] },
+  { label: "Areguá", patterns: ["aregua"] },
+  { label: "Ayolas", patterns: ["ayolas"] },
+  { label: "Luque", patterns: ["luque"] },
+  { label: "Ñemby", patterns: ["nemby"] },
+  { label: "Ypané", patterns: ["ypane"] },
+  { label: "Pilar", patterns: ["pilar"] },
+  { label: "Altos", patterns: ["altos"] },
+  { label: "Itá", patterns: ["ita"] },
+];
+
+function normalizeForCityMatch(text: string): string {
+  return String(text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[.,;:/\-()]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function extractDealCity(deal: Deal): string | null {
+  const fields = [deal.notes, deal.contact?.address, deal.contact?.locationName, deal.name];
+  for (const raw of fields) {
+    if (!raw) continue;
+    const norm = normalizeForCityMatch(raw);
+    if (!norm) continue;
+    for (const entry of PARAGUAY_CITY_MATCHERS) {
+      for (const pat of entry.patterns) {
+        const re = new RegExp(`(?:^|\\s)${pat}(?:\\s|$)`);
+        if (re.test(norm)) return entry.label;
+      }
+    }
+  }
+  const noteMatch = String(deal.notes || "").match(/\(([^()]{3,35})\):/);
+  const candidate = noteMatch?.[1]?.trim();
+  if (candidate && !/falta\s+ubicaci|rescatado|revisar/i.test(candidate)) {
+    return candidate;
+  }
+  return null;
+}
+
 function isEncomiendaDeal(deal: Deal): boolean {
   if ((deal.tags || []).some((t) => /encomienda/i.test(t))) return true;
   const text = [
@@ -1246,6 +1332,7 @@ function OrderCard({
   const tomorrowKey = getTomorrowParaguayKey();
   const chatId = deal.contact?.conversations?.[0]?.id;
   const locationText = deal.contact?.locationName || deal.contact?.address || "";
+  const cityLabel = extractDealCity(deal);
 
   async function handleSaveReschedule(dateValue: string) {
     if (!onRescheduleDeal || !dateValue) return;
@@ -1400,17 +1487,25 @@ function OrderCard({
         </div>
       </div>
 
-      {/* Cliente y producto */}
-      <p className="text-[13px] font-[650] text-ink leading-snug mb-1">{deal.name}</p>
-      <div className="flex items-center justify-between gap-2 mb-1.5">
-        <p className="text-[12px] text-ink-2 truncate">
+      {/* Cliente (destacado), monto, teléfono/ciudad y producto */}
+      <div className="flex items-start justify-between gap-2 mb-0.5">
+        <p className="text-[14.5px] font-bold text-ink leading-snug truncate" title={deal.contact?.name || "Sin nombre"}>
           {deal.contact?.name || "Sin nombre"}
-          {deal.contact?.phone ? ` · ${deal.contact.phone}` : ""}
         </p>
-        <span className="text-[12.5px] font-bold text-emerald-600 dark:text-emerald-400 flex-shrink-0">
+        <span className="text-[13px] font-bold text-emerald-600 dark:text-emerald-400 flex-shrink-0">
           {formatMoney(deal.value, deal.currency)}
         </span>
       </div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mb-1.5 text-[11.5px] text-ink-3">
+        {deal.contact?.phone && <span className="tabular-nums">{deal.contact.phone}</span>}
+        {cityLabel && (
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300 font-semibold text-[10.5px]">
+            <MapPin size={10} className="flex-shrink-0" />
+            {cityLabel}
+          </span>
+        )}
+      </div>
+      <p className="text-[12.5px] font-medium text-ink-2 leading-snug mb-1.5">{deal.name}</p>
 
       {/* Ubicación / GPS */}
       <div className="flex flex-wrap items-center gap-1.5 text-[11px] mb-2.5">

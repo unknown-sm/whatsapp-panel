@@ -39,7 +39,7 @@ import dispatchRoutes from "./routes/dispatch.routes";
 import encomiendaProofRoutes from "./routes/encomienda-proof.routes";
 import { runPendingWebhookEvents } from "./services/webhook-event.service";
 import { checkHumanHandoffTimeouts, checkHumanSlaAlerts, recoverUnansweredConversations } from "./services/whatsapp.service";
-import { checkScheduledDailyDispatches, getParaguayClockNow } from "./services/dispatch.service";
+import { checkScheduledCancelApologies, checkScheduledDailyDispatches, getParaguayClockNow } from "./services/dispatch.service";
 import { checkScheduledPostSaleMessages } from "./services/post-sale.service";
 import { checkAutoWinConfirmedOrders } from "./services/order-auto-win.service";
 import { checkFollowUps } from "./services/followup.service";
@@ -655,6 +655,11 @@ const postSaleInterval = setInterval(() => {
   checkScheduledPostSaleMessages().catch(() => {});
 }, 15 * 60 * 1000);
 
+// Disculpas diferidas por cancelación (~3h después, respetando horario diurno PY, cada 5 min)
+const cancelApologyInterval = setInterval(() => {
+  checkScheduledCancelApologies().catch(() => {});
+}, 5 * 60 * 1000);
+
 // Auto-cierre de pedidos confirmados a las 48h -> Meta Purchase (cada 15 min)
 const autoWinInterval = setInterval(() => {
   checkAutoWinConfirmedOrders().catch((err) => console.error("[AUTO_WIN] Error:", err));
@@ -674,6 +679,7 @@ function gracefulShutdown(signal: string) {
   clearInterval(humanSlaInterval);
   clearInterval(handoffTimeoutInterval);
   clearInterval(postSaleInterval);
+  clearInterval(cancelApologyInterval);
   clearInterval(autoWinInterval);
 
   server.close(async () => {

@@ -456,7 +456,12 @@ export default function ConfirmedOrdersBoard({
         kind,
         ...(scheduledDate ? { scheduledDate } : {}),
       });
-      if (data?.sent) {
+      if (data?.scheduled) {
+        setNotifyBanner({
+          ok: true,
+          text: `✓ Disculpa agendada para enviarse ${data.scheduledLabel || "en unas horas"} por WhatsApp.`,
+        });
+      } else if (data?.sent) {
         setNotifyBanner({
           ok: true,
           text:
@@ -1617,7 +1622,7 @@ function OrderCard({
                   await onNotifyDealCustomer?.(deal.id, "apology");
                 }}
                 className="h-7 px-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-semibold"
-                title="Cancela y envía disculpa por WhatsApp (sin prometer prioridad)"
+                title="Cancela y agenda disculpa por WhatsApp (sale en ~3 h, sin descuento ni prioridad)"
               >
                 + Disculpa
               </button>
@@ -1663,7 +1668,7 @@ function OrderCard({
                   await onNotifyDealCustomer?.(deal.id, "apology");
                 }}
                 className="h-7 px-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-semibold"
-                title="Cancela y envía disculpa por WhatsApp (sin prometer prioridad)"
+                title="Cancela y agenda disculpa por WhatsApp (sale en ~3 h, sin descuento ni prioridad)"
               >
                 Cancelar + disculpa
               </button>

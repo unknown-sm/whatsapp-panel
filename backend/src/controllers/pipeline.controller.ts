@@ -217,6 +217,7 @@ export async function notifyDealCustomer(req: Request, res: Response) {
     const {
       buildCancelApologyMessage,
       buildRescheduleNoticeMessage,
+      scheduleCancelApology,
       sendDealNotificationWhatsApp,
     } = await import("../services/dispatch.service");
 
@@ -230,6 +231,24 @@ export async function notifyDealCustomer(req: Request, res: Response) {
               productName: deal.name,
               dateStr: String(scheduledDate || ""),
             });
+
+    if (kind === "apology") {
+      const result = await scheduleCancelApology({
+        dealId: deal.id,
+        contactId: deal.contact.id,
+        phone: deal.contact.phone,
+        orgId: deal.orgId,
+        text,
+      });
+      return res.json({
+        sent: false,
+        scheduled: result.scheduled,
+        scheduledAt: result.dueAt || null,
+        scheduledLabel: result.scheduledLabel || null,
+        skippedReason: result.skippedReason || null,
+        text,
+      });
+    }
 
     const result = await sendDealNotificationWhatsApp({
       contactId: deal.contact.id,

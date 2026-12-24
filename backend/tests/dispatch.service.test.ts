@@ -5,8 +5,10 @@ import {
   buildDispatchOutForDeliveryMessage,
   buildRescheduleNoticeMessage,
   classifyDispatchDeals,
+  computeDelayedApologyDueAt,
   formatDailyDispatch,
   isValidSendTime,
+  scheduleCancelApology,
   shouldTriggerScheduledDispatch,
   type DispatchDealItem,
 } from "../src/services/dispatch.service";
@@ -192,7 +194,7 @@ describe("dispatch.service & post-sale", () => {
       productName: "1x Purificador",
     });
     assert.match(apology, /¡Hola Graciela!/);
-    assert.match(apology, /10% de descuento/i);
+    assert.doesNotMatch(apology, /descuento|10%/i);
     assert.match(apology, /14:30 a 18:30 hs/);
     assert.doesNotMatch(apology, /prioridad/i);
 
@@ -218,5 +220,28 @@ describe("dispatch.service & post-sale", () => {
     });
     assert.match(laterMsg, /26\/12/);
     assert.match(laterMsg, /14:30 a 18:30 hs/);
+  });
+
+  it("programa disculpas con 3h de espera respetando horario diurno PY (09:00 a 20:00)", async () => {
+    const afternoon = computeDelayedApologyDueAt(new Date("2026-12-24T18:00:00Z"), 3); // 15:00 PY -> 18:00 PY
+    assert.equal(afternoon.scheduledLabel, "hoy a las 18:00 hs");
+
+    const evening = computeDelayedApologyDueAt(new Date("2026-12-24T21:30:00Z"), 3); // 18:30 PY -> 21:30 PY => mañana 09:00
+    assert.equal(evening.scheduledLabel, "mañana a las 09:00 hs");
+
+    const earlyMorning = computeDelayedApologyDueAt(new Date("2026-12-24T07:00:00Z"), 3); // 04:00 PY -> 07:00 PY => hoy 09:00
+    assert.equal(earlyMorning.scheduledLabel, "hoy a las 09:00 hs");
+
+    const blocked = await scheduleCancelApology(
+      {
+        dealId: "deal-bl",
+        contactId: "contact-bl",
+        phone: "595981000000",
+        orgId: "org-1",
+        text: "Disculpas",
+      },
+      { isBlacklisted: async () => true },
+    );
+    assert.deepEqual(blocked, { scheduled: false, skippedReason: "blacklisted" });
   });
 });

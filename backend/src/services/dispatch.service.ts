@@ -649,7 +649,7 @@ export function buildCancelApologyMessage(params: {
   const firstName = extractCleanFirstName(params.contactName);
   const productLabel = cleanProductLabelForMessage(params.productName);
   const tpl =
-    "¡Hola {nombre}! Te pedimos mil disculpas por la demora de hoy con el delivery 🙏 Hoy tuvimos una ruta muy cargada y sabemos que tu tiempo vale mucho.\n\nPor el inconveniente, si todavía querés recibir tu *{producto}* te ofrecemos un *10% de descuento* para coordinarlo mañana o el día que te quede mejor, en nuestra franja habitual de reparto de *14:30 a 18:30 hs* (o enviártelo a tu trabajo / dejar con alguien encargado). ¡Disculpá las molestias!";
+    "¡Hola {nombre}! Te pedimos mil disculpas por la demora de hoy con el delivery 🙏 Hoy tuvimos una ruta muy cargada y sabemos que tu tiempo vale mucho.\n\nSi más adelante querés volver a coordinar tu *{producto}* para otro día (en nuestra franja habitual de reparto de *14:30 a 18:30 hs*), escribinos nomás y lo agendamos con gusto. ¡Disculpá las molestias!";
   return applyMessageTemplate(tpl, firstName, productLabel);
 }
 
@@ -750,6 +750,234 @@ export async function sendDealNotificationWhatsApp(
   }
 
   return { sent: true, ...(messageId ? { messageId } : {}) };
+}
+
+const CANCEL_APOLOGY_QUEUE_PREFIX = "cancel_apology_queue_";
+const MAX_APOLOGY_QUEUE_LEN = 200;
+export const DEFAULT_APOLOGY_DELAY_HOURS = 3;
+
+export interface ScheduledApologyTask {
+  id: string;
+  dealId: string;
+  orgId: string;
+  contactId: string;
+  phone: string;
+  text: string;
+  dueAt: string;
+  status: "pending" | "sent" | "skipped";
+  skippedReason?: string;
+  createdAt: string;
+  processedAt?: string;
+}
+
+function apologyQueueKey(orgId?: string | null): string {
+  return `${CANCEL_APOLOGY_QUEUE_PREFIX}${orgId || "default"}`;
+}
+
+async function readApologyQueue(orgId?: string | null): Promise<ScheduledApologyTask[]> {
+  const row = await prisma.setting.findUnique({ where: { key: apologyQueueKey(orgId) } });
+  if (!row?.value) return [];
+  try {
+    const parsed = JSON.parse(row.value);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeApologyQueue(orgId: string | null | undefined, tasks: ScheduledApologyTask[]): Promise<void> {
+  const trimmed = tasks.slice(-MAX_APOLOGY_QUEUE_LEN);
+  const key = apologyQueueKey(orgId);
+  await prisma.setting.upsert({
+    where: { key },
+    create: { key, value: JSON.stringify(trimmed) },
+    update: { value: JSON.stringify(trimmed) },
+  });
+}
+
+export function computeDelayedApologyDueAt(
+  now = new Date(),
+  delayHours = DEFAULT_APOLOGY_DELAY_HOURS,
+): { dueAt: Date; scheduledLabel: string } {
+  const candidate = new Date(now.getTime() + delayHours * 60 * 60 * 1000);
+  const clock = getParaguayClockNow(candidate);
+  let dueAt = candidate;
+
+  if (clock.hour >= 20 || clock.hour < 9) {
+    const [cy, cm, cd] = clock.dateKey.split("-").map(Number);
+    const pyOffsetMs =
+      Date.UTC(cy, cm - 1, cd, clock.hour, clock.minute) -
+      Math.floor(candidate.getTime() / 60000) * 60000;
+    const targetDayOffset = clock.hour >= 20 ? 1 : 0;
+    dueAt = new Date(Date.UTC(cy, cm - 1, cd + targetDayOffset, 9, 0) - pyOffsetMs);
+  }
+
+  const dueClock = getParaguayClockNow(dueAt);
+  const nowKey = getParaguayDateKey(now);
+  const hh = String(dueClock.hour).padStart(2, "0");
+  const mm = String(dueClock.minute).padStart(2, "0");
+  const scheduledLabel =
+    dueClock.dateKey === nowKey
+      ? `hoy a las ${hh}:${mm} hs`
+      : `mañana a las ${hh}:${mm} hs`;
+
+  return { dueAt, scheduledLabel };
+}
+
+export async function scheduleCancelApology(
+  params: {
+    dealId: string;
+    contactId: string;
+    phone: string;
+    orgId?: string | null;
+    text: string;
+    delayHours?: number;
+    now?: Date;
+  },
+  deps?: { isBlacklisted?: (contactId: string) => Promise<boolean> },
+): Promise<{
+  scheduled: boolean;
+  dueAt?: string;
+  scheduledLabel?: string;
+  skippedReason?: "blacklisted";
+}> {
+  const checkBl = deps?.isBlacklisted || isBlacklisted;
+  if (await checkBl(params.contactId).catch(() => false)) {
+    return { scheduled: false, skippedReason: "blacklisted" };
+  }
+
+  const now = params.now || new Date();
+  const { dueAt, scheduledLabel } = computeDelayedApologyDueAt(now, params.delayHours);
+  const orgId = params.orgId || "default";
+
+  const queue = await readApologyQueue(orgId);
+  const filtered = queue.filter(
+    (t) => !(t.status === "pending" && (t.dealId === params.dealId || t.contactId === params.contactId)),
+  );
+  filtered.push({
+    id: `${params.dealId}:${now.getTime()}`,
+    dealId: params.dealId,
+    orgId,
+    contactId: params.contactId,
+    phone: params.phone,
+    text: params.text,
+    dueAt: dueAt.toISOString(),
+    status: "pending",
+    createdAt: now.toISOString(),
+  });
+  await writeApologyQueue(orgId, filtered);
+
+  return { scheduled: true, dueAt: dueAt.toISOString(), scheduledLabel };
+}
+
+let apologyQueueRunning = false;
+
+export async function checkScheduledCancelApologies(
+  now = new Date(),
+): Promise<{ sent: number; skipped: number }> {
+  if (apologyQueueRunning) return { sent: 0, skipped: 0 };
+  apologyQueueRunning = true;
+  let sent = 0;
+  let skipped = 0;
+
+  try {
+    const rows = await prisma.setting.findMany({
+      where: { key: { startsWith: CANCEL_APOLOGY_QUEUE_PREFIX } },
+    });
+
+    for (const row of rows) {
+      const orgId = row.key.slice(CANCEL_APOLOGY_QUEUE_PREFIX.length);
+      let queue: ScheduledApologyTask[] = [];
+      try {
+        const parsed = JSON.parse(row.value);
+        if (!Array.isArray(parsed)) continue;
+        queue = parsed;
+      } catch {
+        continue;
+      }
+
+      const dueTasks = queue.filter(
+        (t) => t.status === "pending" && new Date(t.dueAt).getTime() <= now.getTime(),
+      );
+      if (dueTasks.length === 0) continue;
+
+      let changed = false;
+      for (const task of dueTasks.slice(0, 20)) {
+        try {
+          if (await isBlacklisted(task.contactId).catch(() => false)) {
+            task.status = "skipped";
+            task.skippedReason = "blacklisted";
+            task.processedAt = now.toISOString();
+            changed = true;
+            skipped += 1;
+            continue;
+          }
+
+          const deal = await prisma.deal
+            .findUnique({ where: { id: task.dealId }, select: { status: true } })
+            .catch(() => null);
+          if (deal && deal.status !== "LOST") {
+            task.status = "skipped";
+            task.skippedReason = "deal_reopened";
+            task.processedAt = now.toISOString();
+            changed = true;
+            skipped += 1;
+            continue;
+          }
+
+          const replied = await prisma.message
+            .findFirst({
+              where: {
+                direction: "inbound",
+                timestamp: { gt: new Date(task.createdAt) },
+                conversation: { contactId: task.contactId },
+              },
+              select: { id: true },
+            })
+            .catch(() => null);
+          if (replied) {
+            task.status = "skipped";
+            task.skippedReason = "customer_replied";
+            task.processedAt = now.toISOString();
+            changed = true;
+            skipped += 1;
+            continue;
+          }
+
+          const res = await sendDealNotificationWhatsApp({
+            contactId: task.contactId,
+            phone: task.phone,
+            orgId: task.orgId || orgId,
+            text: task.text,
+          });
+          if (res.sent) {
+            task.status = "sent";
+            sent += 1;
+          } else {
+            task.status = "skipped";
+            task.skippedReason = res.skippedReason || "send_failed";
+            skipped += 1;
+          }
+          task.processedAt = now.toISOString();
+          changed = true;
+        } catch {
+          task.status = "skipped";
+          task.skippedReason = "send_failed";
+          task.processedAt = now.toISOString();
+          changed = true;
+          skipped += 1;
+        }
+      }
+
+      if (changed) {
+        await writeApologyQueue(orgId, queue);
+      }
+    }
+  } finally {
+    apologyQueueRunning = false;
+  }
+
+  return { sent, skipped };
 }
 
 async function promoteReadyDealsForTodayWithDetails(

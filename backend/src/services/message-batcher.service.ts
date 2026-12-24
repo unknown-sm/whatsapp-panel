@@ -1,11 +1,13 @@
 type PendingBatch<T> = {
   items: T[];
   timer: ReturnType<typeof setTimeout> | null;
+  firstPushedAt: number;
 };
 
 /**
- * Agrupa ráfagas por conversación. Cada mensaje nuevo reinicia la espera y el
- * handler recibe una única tanda cuando el cliente deja de escribir.
+ * Agrupa ráfagas por conversación. Cada mensaje nuevo reinicia la espera (con
+ * tope máximo opcional para evitar demoras infinitas) y el handler recibe una
+ * única tanda cuando el cliente deja de escribir.
  * Además serializa las ejecuciones por conversación para evitar respuestas duplicadas.
  */
 export class MessageBatcher<T> {
@@ -47,7 +49,8 @@ export class MessageBatcher<T> {
       });
   }
 
-  push(key: string, item: T): void {
+  push(key: string, item: T, options?: { waitMs?: number; maxWaitMs?: number }): void {
+    const now = Date.now();
     const pending = this.batches.get(key);
     if (pending?.timer) {
       clearTimeout(pending.timer);
@@ -55,6 +58,13 @@ export class MessageBatcher<T> {
 
     const items = pending?.items || [];
     items.push(item);
+    const firstPushedAt = pending?.firstPushedAt ?? now;
+
+    const baseWait = Math.max(0, options?.waitMs ?? this.waitMs);
+    const delayMs =
+      typeof options?.maxWaitMs === "number" && options.maxWaitMs > 0
+        ? Math.min(baseWait, Math.max(0, options.maxWaitMs - (now - firstPushedAt)))
+        : baseWait;
 
     const timer = setTimeout(() => {
       const current = this.batches.get(key);
@@ -65,7 +75,7 @@ export class MessageBatcher<T> {
       }
       this.batches.delete(key);
       this.runFlush(key, current.items);
-    }, this.waitMs);
-    this.batches.set(key, { items, timer });
+    }, delayMs);
+    this.batches.set(key, { items, timer, firstPushedAt });
   }
 }

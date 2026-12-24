@@ -1381,6 +1381,7 @@ function AISettings() {
     promoResumeHours: 2,
     humanOpenHour: 8,
     humanCloseHour: 19,
+    botReplyDelaySeconds: 30,
   });
   const [handoffLoading, setHandoffLoading] = useState(true);
   const [handoffSaving, setHandoffSaving] = useState(false);
@@ -1515,7 +1516,7 @@ function AISettings() {
     setHandoffLoading(true);
     try {
       const { data }: any = await api.get("/api/ai/handoff-settings");
-      if (data?.settings) setHandoffSettings(data.settings);
+      if (data?.settings) setHandoffSettings({ botReplyDelaySeconds: 30, ...data.settings });
     } catch {}
     finally { setHandoffLoading(false); }
   }
@@ -1525,7 +1526,7 @@ function AISettings() {
     setHandoffNotice(null);
     try {
       const { data }: any = await api.put("/api/ai/handoff-settings", handoffSettings);
-      if (data?.settings) setHandoffSettings(data.settings);
+      if (data?.settings) setHandoffSettings({ botReplyDelaySeconds: 30, ...data.settings });
       setHandoffNotice({ ok: true, text: "Ajustes guardados: se aplican al instante sin reiniciar el servidor." });
     } catch (e: any) {
       setHandoffNotice({ ok: false, text: "Error: " + (e.response?.data?.error || e.message) });
@@ -2173,6 +2174,53 @@ function AISettings() {
             </div>
           </div>
         )}
+
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
+          <p className="text-xs font-semibold flex items-center gap-1.5" style={{ color: "var(--text-secondary)" }}>
+            <Clock size={14} /> Tiempo de espera del bot antes de responder (segundos)
+          </p>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              type="number"
+              min={3}
+              max={120}
+              step={1}
+              value={handoffSettings.botReplyDelaySeconds}
+              onChange={(e) => {
+                const v = Math.round(Number(e.target.value));
+                setHandoffSettings({
+                  ...handoffSettings,
+                  botReplyDelaySeconds: Number.isFinite(v) ? Math.min(120, Math.max(3, v)) : 30,
+                });
+              }}
+              disabled={!isAdmin}
+              className="input w-24 rounded-xl font-mono text-sm"
+            />
+            <div className="flex flex-wrap gap-1.5">
+              {[6, 15, 30, 45, 60, 90].map((sec) => {
+                const active = handoffSettings.botReplyDelaySeconds === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    disabled={!isAdmin}
+                    onClick={() => setHandoffSettings({ ...handoffSettings, botReplyDelaySeconds: sec })}
+                    className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                      active
+                        ? "border-violet-500 bg-violet-600 text-white"
+                        : "border-slate-200 dark:border-slate-700 text-ink-2 hover:border-violet-400"
+                    }`}
+                  >
+                    {sec} s
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+            Espera este tiempo agrupando mensajes seguidos del cliente (nombre, ciudad, GPS, dudas) antes de responder, para cargar mejor los datos en las fichas. Se aplica al instante al guardar.
+          </p>
+        </div>
 
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
           <p className="text-xs font-semibold flex items-center gap-1.5" style={{ color: "var(--text-secondary)" }}>

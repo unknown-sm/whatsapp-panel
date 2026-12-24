@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MessageBatcher } from "../src/services/message-batcher.service";
+import { normalizeHandoffPolicyConfig } from "../src/services/ai.service";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -96,4 +97,28 @@ test("cancel detiene cualquier tanda pendiente cuando interviene un humano", asy
   await sleep(70);
   assert.equal(batches.length, 0);
   assert.equal(batcher.hasPending("conv-cancel"), false);
+});
+
+test("permite configurar waitMs dinamico por mensaje y respeta tope maxWaitMs", async () => {
+  const batches: string[][] = [];
+  const batcher = new MessageBatcher<string>(500, async (_key, items) => {
+    batches.push(items);
+  });
+
+  batcher.push("conv-dyn", "hola", { waitMs: 30, maxWaitMs: 65 });
+  await sleep(20);
+  batcher.push("conv-dyn", "soy juan", { waitMs: 30, maxWaitMs: 65 });
+  await sleep(25);
+  batcher.push("conv-dyn", "de luque", { waitMs: 30, maxWaitMs: 65 });
+  // ya pasaron ~45ms desde el primer mensaje; el tope maxWaitMs=65 dispara pronto (~20ms)
+  await sleep(40);
+
+  assert.deepEqual(batches, [["hola", "soy juan", "de luque"]]);
+});
+
+test("normalizeHandoffPolicyConfig usa 30s por defecto y acota entre 3 y 120s", () => {
+  assert.equal(normalizeHandoffPolicyConfig({}).botReplyDelaySeconds, 30);
+  assert.equal(normalizeHandoffPolicyConfig({ botReplyDelaySeconds: 1 }).botReplyDelaySeconds, 3);
+  assert.equal(normalizeHandoffPolicyConfig({ botReplyDelaySeconds: 999 }).botReplyDelaySeconds, 120);
+  assert.equal(normalizeHandoffPolicyConfig({ botReplyDelaySeconds: 60 }).botReplyDelaySeconds, 60);
 });

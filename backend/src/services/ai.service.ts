@@ -270,6 +270,7 @@ export interface HandoffPolicyConfig {
   promoResumeHours: number;
   humanOpenHour: number;
   humanCloseHour: number;
+  botReplyDelaySeconds: number;
 }
 
 export const DEFAULT_HANDOFF_POLICY: HandoffPolicyConfig = {
@@ -278,6 +279,7 @@ export const DEFAULT_HANDOFF_POLICY: HandoffPolicyConfig = {
   promoResumeHours: 2,
   humanOpenHour: 8,
   humanCloseHour: 19,
+  botReplyDelaySeconds: 30,
 };
 
 const HANDOFF_POLICY_CACHE_TTL_MS = 30_000;
@@ -319,12 +321,20 @@ export function normalizeHandoffPolicyConfig(raw: any): HandoffPolicyConfig {
     raw?.humanCloseHour !== undefined && Number.isFinite(rawClose) ? rawClose : DEFAULT_HANDOFF_POLICY.humanCloseHour;
   const humanCloseHour = Math.min(24, Math.max(humanOpenHour + 1, Math.round(closeDefault)));
 
+  const rawDelay = Number(raw?.botReplyDelaySeconds);
+  const delayBase =
+    raw?.botReplyDelaySeconds !== undefined && raw?.botReplyDelaySeconds !== null && Number.isFinite(rawDelay)
+      ? rawDelay
+      : DEFAULT_HANDOFF_POLICY.botReplyDelaySeconds;
+  const botReplyDelaySeconds = Math.min(120, Math.max(3, Math.round(delayBase)));
+
   return {
     autoResumeEnabled,
     inactivityHours,
     promoResumeHours,
     humanOpenHour,
     humanCloseHour,
+    botReplyDelaySeconds,
   };
 }
 

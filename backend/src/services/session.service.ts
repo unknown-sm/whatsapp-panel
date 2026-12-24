@@ -42,7 +42,8 @@ export async function trackOutbound(contactId: string) {
   const now = new Date();
   const w = await prisma.conversationWindow.findUnique({ where: { contactId } });
   if (!w) return null;
-  if (w.fepReplyDeadline && !w.freeEntryPointUntil && now <= w.fepReplyDeadline) {
+  const fepCurrentlyActive = Boolean(w.freeEntryPointUntil && w.freeEntryPointUntil > now);
+  if (w.fepReplyDeadline && !fepCurrentlyActive && now <= w.fepReplyDeadline) {
     return prisma.conversationWindow.update({
       where: { contactId },
       data: { freeEntryPointUntil: new Date(now.getTime() + FEP_DURATION_HOURS * 60 * 60 * 1000) },

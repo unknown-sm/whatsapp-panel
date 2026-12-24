@@ -230,6 +230,7 @@ describe("getParaguayHumanAttentionStatus & horario comercial", () => {
       promoResumeHours: 2,
       humanOpenHour: 8,
       humanCloseHour: 19,
+      botReplyDelaySeconds: 30,
     });
 
     assert.deepEqual(
@@ -246,6 +247,7 @@ describe("getParaguayHumanAttentionStatus & horario comercial", () => {
         promoResumeHours: 0,
         humanOpenHour: 10,
         humanCloseHour: 11,
+        botReplyDelaySeconds: 30,
       },
     );
 

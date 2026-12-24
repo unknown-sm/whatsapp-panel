@@ -77,7 +77,7 @@ const watchdogTracker = new Map<string, { attempts: number; alerted: boolean; la
 const lastAnsweredInboundTsByConv = new Map<string, number>();
 
 const botMessageBatcher = new MessageBatcher<{ text: string; inboundMessageId?: string; timestampMs?: number }>(
-  6000,
+  30_000,
   async (conversationId, batch) => {
     const maxBatchTs = batch.reduce((max, item) => Math.max(max, item.timestampMs || 0), 0);
     if (maxBatchTs > 0 && (lastAnsweredInboundTsByConv.get(conversationId) || 0) >= maxBatchTs) {
@@ -831,12 +831,19 @@ export async function processIncomingMessage(data: any, organizationId?: string)
       if (conversation.botId && conversation.status === "active" && !conversation.humanTakeover) {
         const blocked = await isBlacklisted(contact.id);
         if (!blocked) {
+          const replyPolicy = await getHandoffPolicyConfig(conversation.orgId || contact.orgId || orgId).catch(() => null);
+          const waitMs = (replyPolicy?.botReplyDelaySeconds ?? 30) * 1000;
+          const maxWaitMs = Math.min(waitMs + 20_000, 150_000);
           const botInputText = formatInboundContentForAI(text, transcription);
-          botMessageBatcher.push(conversation.id, {
-            text: botInputText,
-            inboundMessageId: msg.id,
-            timestampMs: savedInbound.timestamp.getTime(),
-          });
+          botMessageBatcher.push(
+            conversation.id,
+            {
+              text: botInputText,
+              inboundMessageId: msg.id,
+              timestampMs: savedInbound.timestamp.getTime(),
+            },
+            { waitMs, maxWaitMs },
+          );
         }
       }
     }
@@ -2100,6 +2107,11 @@ export async function recoverUnansweredConversations(options?: {
     const ageMs = nowMs - lastMsg.timestamp.getTime();
     if (ageMs < minAgeMs || ageMs > maxAgeMs) continue;
     if (botMessageBatcher.hasPending(conv.id)) continue;
+    if (options?.minAgeMs === undefined) {
+      const orgPolicy = await getHandoffPolicyConfig(conv.orgId).catch(() => null);
+      const dynamicMinAgeMs = Math.max(minAgeMs, (orgPolicy?.botReplyDelaySeconds ?? 30) * 1000 + 30_000);
+      if (ageMs < dynamicMinAgeMs) continue;
+    }
     if (await isBlacklisted(conv.contactId)) continue;
 
     checked += 1;

@@ -5,10 +5,12 @@ import {
   PointerSensor,
   TouchSensor,
   closestCorners,
+  pointerWithin,
   useDraggable,
   useDroppable,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
@@ -323,6 +325,12 @@ const COLUMNS: Array<{
     icon: Trophy,
   },
 ];
+
+const pointerFirstCollision: CollisionDetection = (args) => {
+  const pointerHits = pointerWithin(args);
+  if (pointerHits.length > 0) return pointerHits;
+  return closestCorners(args);
+};
 
 export default function ConfirmedOrdersBoard({
   deals,
@@ -967,7 +975,7 @@ export default function ConfirmedOrdersBoard({
       {/* ── Tablero Kanban Amplio de 4 columnas ── */}
       <DndContext
         sensors={sensors}
-        collisionDetection={closestCorners}
+        collisionDetection={pointerFirstCollision}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
       >
@@ -1105,7 +1113,7 @@ function ConfirmedColumn({
         <>
           <div className="space-y-2.5">
             {visibleDeals.map((deal) => (
-              <OrderCard
+              <DraggableOrderCard
                 key={deal.id}
                 deal={deal}
                 orderNumber={orderNumbers.get(deal.id)}
@@ -1155,12 +1163,53 @@ function ConfirmedColumn({
   );
 }
 
+function DraggableOrderCard({
+  deal,
+  orderNumber,
+  columnId,
+  isBusy = false,
+  onMoveStage,
+  onRescheduleDeal,
+  onNotifyDealCustomer,
+  onOpenChat,
+  onEditDeal,
+}: {
+  deal: Deal;
+  orderNumber?: string;
+  columnId: ConfirmedOrderStage;
+  isBusy?: boolean;
+  onMoveStage: (deal: Deal, target: ConfirmedOrderStage) => Promise<void>;
+  onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
+  onNotifyDealCustomer?: (dealId: string, kind: "apology" | "reschedule", scheduledDate?: string) => Promise<void>;
+  onOpenChat: (chatId: string) => void;
+  onEditDeal: (deal: Deal) => void;
+}) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: deal.id });
+  return (
+    <div ref={setNodeRef} style={{ opacity: isDragging ? 0.35 : 1 }}>
+      <OrderCard
+        deal={deal}
+        orderNumber={orderNumber}
+        columnId={columnId}
+        isBusy={isBusy}
+        dragHandleProps={{ ...attributes, ...listeners }}
+        onMoveStage={onMoveStage}
+        onRescheduleDeal={onRescheduleDeal}
+        onNotifyDealCustomer={onNotifyDealCustomer}
+        onOpenChat={onOpenChat}
+        onEditDeal={onEditDeal}
+      />
+    </div>
+  );
+}
+
 function OrderCard({
   deal,
   orderNumber,
   columnId,
   isDragging = false,
   isBusy = false,
+  dragHandleProps,
   onMoveStage,
   onRescheduleDeal,
   onNotifyDealCustomer,
@@ -1172,6 +1221,7 @@ function OrderCard({
   columnId: ConfirmedOrderStage;
   isDragging?: boolean;
   isBusy?: boolean;
+  dragHandleProps?: Record<string, any>;
   onMoveStage: (deal: Deal, target: ConfirmedOrderStage) => Promise<void>;
   onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
   onNotifyDealCustomer?: (dealId: string, kind: "apology" | "reschedule", scheduledDate?: string) => Promise<void>;
@@ -1179,7 +1229,6 @@ function OrderCard({
   onEditDeal: (deal: Deal) => void;
   onRefreshDeals?: () => Promise<void> | void;
 }) {
-  const { attributes, listeners, setNodeRef, transform } = useDraggable({ id: deal.id });
   const [copied, setCopied] = useState(false);
   const [showReschedule, setShowReschedule] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -1215,10 +1264,6 @@ function OrderCard({
     }
   }
 
-  const style = transform
-    ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
-    : undefined;
-
   function handleCopyDispatch() {
     const text = buildDeliveryDispatchText({
       orderCode: age.code,
@@ -1240,8 +1285,6 @@ function OrderCard({
 
   return (
     <div
-      ref={setNodeRef}
-      style={style}
       className={`rounded-xl border p-3 bg-[var(--bg-surface)] shadow-sm transition-all ${
         isDragging ? "opacity-80 shadow-lg ring-2 ring-violet-500" : ""
       } ${
@@ -1254,9 +1297,8 @@ function OrderCard({
     >
       {/* Cabecera: arrastrable completa + botones protegidos */}
       <div
-        {...listeners}
-        {...attributes}
-        className="flex items-center justify-between gap-2 mb-2 cursor-grab active:cursor-grabbing select-none"
+        {...(dragHandleProps || {})}
+        className="flex items-center justify-between gap-2 mb-2 cursor-grab active:cursor-grabbing select-none touch-none"
         title="Arrastrá desde acá para mover de columna"
       >
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
@@ -1300,7 +1342,7 @@ function OrderCard({
               Esperando cliente
             </span>
           )}
-          {columnId === "bot_confirmed" && !isReviewOrderDeal(deal) && deal.orderTracking?.stateLabel !== "awaiting_customer" && (
+          {columnId === "bot_confirmed" && !isReviewOrderDeal(deal) && !(rescheduled && !undatedDefer) && deal.orderTracking?.stateLabel === "no_contact" && !deal.orderTracking?.humanContacted && (
             <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-300">
               Sin contacto humano
             </span>
@@ -1339,19 +1381,20 @@ function OrderCard({
             </span>
           )}
         </div>
-        <div
-          className="flex items-center gap-1 flex-shrink-0"
-          onPointerDown={(e) => e.stopPropagation()}
-        >
+        <div className="flex items-center gap-1 flex-shrink-0">
           <button
             type="button"
+            onPointerDown={(e) => e.stopPropagation()}
             onClick={() => onEditDeal(deal)}
             className="p-1 rounded text-ink-3 hover:text-ink"
             title="Editar pedido"
           >
             <Edit3 size={13} />
           </button>
-          <span className="p-1 rounded text-ink-3 pointer-events-none" title="Arrastrar a otra columna">
+          <span
+            className="p-1 rounded text-ink-3 hover:text-ink cursor-grab active:cursor-grabbing touch-none"
+            title="Arrastrar a otra columna"
+          >
             <GripVertical size={14} />
           </span>
         </div>

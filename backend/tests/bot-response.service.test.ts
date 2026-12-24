@@ -632,3 +632,21 @@ test("extrae y oculta [[RECURSO:...]] ignorando IDs desconocidos o ya enviados",
   assert.deepEqual(res.requestedResourceIds, ["video-instalacion"]);
   assert.doesNotMatch(res.text, /RECURSO:/i);
 });
+
+test("no guarda 'Ubicación Compartida' como nombre y permite reemplazarlo por el nombre real", () => {
+  assert.equal(
+    extractCustomerNameFromMessage("Ubicación compartida", [
+      { role: "assistant", content: "Solo me falta tu nombre y apellido" },
+    ]),
+    null,
+  );
+  assert.equal(
+    extractCustomerNameFromMessage(
+      "[Ubicación GPS de WhatsApp recibida: Ubicación compartida (-25.3, -57.5)]",
+      [{ role: "assistant", content: "¿Me pasás tu nombre y apellido?" }],
+    ),
+    null,
+  );
+  assert.equal(isGenericOrEmojiContactName("Ubicación Compartida"), true);
+  assert.equal(shouldUpgradeContactName("Ubicación Compartida", "Carlos Benítez"), true);
+});

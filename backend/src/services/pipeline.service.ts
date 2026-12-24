@@ -556,10 +556,17 @@ export function detectHumanOrderFollowUpState(params: {
     : null;
   const isFutureScheduled = Boolean(expectedKey && expectedKey > todayKey);
 
+  const createdMs = new Date(params.dealCreatedAt).getTime();
+  const takeoverMs = params.humanTakeoverAt ? new Date(params.humanTakeoverAt).getTime() : NaN;
+  const lastHumanReplyMs = params.lastHumanReplyAt ? new Date(params.lastHumanReplyAt).getTime() : NaN;
+  const hasHistoricalHumanReply = Number.isFinite(lastHumanReplyMs) && lastHumanReplyMs >= createdMs;
+  const hasHumanTakeoverAfterOrder =
+    params.humanTakeover && Number.isFinite(takeoverMs) && takeoverMs >= createdMs;
+
   // Pedidos reprogramados o diferidos sin fecha jamás se autopromueven a En Camino
   if (lowerTags.includes(TAG_RESCHEDULED) || lowerTags.includes(TAG_UNDATED_DEFER)) {
     return {
-      humanContacted: Boolean(params.humanTakeover),
+      humanContacted: Boolean(params.humanTakeover || hasHistoricalHumanReply || hasHumanTakeoverAfterOrder),
       autoStage: null,
       stateLabel: "manual",
       scheduledForTomorrow: false,
@@ -617,13 +624,6 @@ export function detectHumanOrderFollowUpState(params: {
   if (lowerTags.includes(TAG_HUMAN_RECONFIRMED)) {
     return maybeAutoTransit({ humanContacted: true, autoStage: null, stateLabel: "manual" });
   }
-
-  const createdMs = new Date(params.dealCreatedAt).getTime();
-  const takeoverMs = params.humanTakeoverAt ? new Date(params.humanTakeoverAt).getTime() : NaN;
-  const lastHumanReplyMs = params.lastHumanReplyAt ? new Date(params.lastHumanReplyAt).getTime() : NaN;
-  const hasHistoricalHumanReply = Number.isFinite(lastHumanReplyMs) && lastHumanReplyMs >= createdMs;
-  const hasHumanTakeoverAfterOrder =
-    params.humanTakeover && Number.isFinite(takeoverMs) && takeoverMs >= createdMs;
 
   const afterOrder = [...(params.messages || [])]
     .filter((m) => new Date(m.timestamp).getTime() > createdMs)

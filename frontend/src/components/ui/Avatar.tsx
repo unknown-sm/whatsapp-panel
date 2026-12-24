@@ -26,10 +26,21 @@ function hashId(id: string): number {
 
 function getInitials(name: string | null | undefined, fallback: string = "?"): string {
   if (!name) return fallback;
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 0) return fallback;
-  if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  const cleanedWords = name
+    .trim()
+    .split(/\s+/)
+    .map((word) => Array.from(word).filter((ch) => /[\p{L}\p{N}]/u.test(ch)).join(""))
+    .filter(Boolean);
+  if (cleanedWords.length === 0) {
+    const first = Array.from(name.trim())[0];
+    return first || fallback;
+  }
+  if (cleanedWords.length === 1) {
+    return Array.from(cleanedWords[0]).slice(0, 2).join("").toUpperCase();
+  }
+  const firstChar = Array.from(cleanedWords[0])[0] || "";
+  const lastChar = Array.from(cleanedWords[cleanedWords.length - 1])[0] || "";
+  return (firstChar + lastChar).toUpperCase() || fallback;
 }
 
 interface AvatarProps extends HTMLAttributes<HTMLDivElement> {

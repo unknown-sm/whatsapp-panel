@@ -268,6 +268,8 @@ export default function Conversations() {
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [savingName, setSavingName] = useState(false);
+  const [copiedContact, setCopiedContact] = useState(false);
+  const [copiedChat, setCopiedChat] = useState(false);
   const [importingContacts, setImportingContacts] = useState(false);
   const contactsFileInputRef = useRef<HTMLInputElement>(null);
   const [, setClock] = useState(Date.now());
@@ -283,6 +285,96 @@ export default function Conversations() {
   // Ref espejo de selectedConv: el handler del socket se registra una sola vez
   // (closure) y sin esto siempre vería selectedConv = null.
   const selectedConvRef = useRef<Conversation | null>(null);
+
+  function copyTextWithFallback(text: string, onDone: () => void) {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(text).then(onDone).catch(() => {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+          onDone();
+        } catch {}
+      });
+      return;
+    }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+      onDone();
+    } catch {}
+  }
+
+  function handleCopyContact() {
+    if (!selectedConv) return;
+    const text = `${selectedConv.contact.name || "Sin nombre"} · ${selectedConv.contact.phone}`;
+    copyTextWithFallback(text, () => {
+      setCopiedContact(true);
+      window.setTimeout(() => setCopiedContact(false), 1800);
+    });
+  }
+
+  function handleCopyChatDebug() {
+    if (!selectedConv) return;
+    const tags = (selectedConv.contact.tags || []).map((t) => t.tag.name).join(", ") || "Ninguna";
+    const statusLabel = STATUS_LABELS[selectedConv.status] || selectedConv.status;
+    const agentName = selectedConv.assignedAgent?.name || "Sin asignar";
+    const gpsParts: string[] = [];
+    if (selectedConv.contact.locationName) gpsParts.push(selectedConv.contact.locationName);
+    if (selectedConv.contact.address) gpsParts.push(selectedConv.contact.address);
+    if (selectedConv.contact.latitude != null && selectedConv.contact.longitude != null) {
+      gpsParts.push(`${selectedConv.contact.latitude}, ${selectedConv.contact.longitude}`);
+    }
+    const dealSummary = latestDeal
+      ? `${latestDeal.name} | Gs. ${Math.round(Number(latestDeal.value || 0)).toLocaleString("es-PY")} | ${latestDeal.status} | Etapa: ${latestDeal.stage?.name || "-"}`
+      : "Sin ficha";
+
+    const fmtTs = (ts: string) => {
+      const d = new Date(ts);
+      if (Number.isNaN(d.getTime())) return "--/-- --:--";
+      return new Intl.DateTimeFormat("es-PY", {
+        timeZone: "America/Asuncion",
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(d);
+    };
+
+    const msgLines = messages.slice(-35).map((m) => {
+      const who = m.direction === "inbound" ? "Cliente" : m.agentId || m.agent?.name ? "Humana" : "Bot/CRM";
+      const body = String(m.content || "").trim() || `[${m.type || "adjunto"}]`;
+      return `[${fmtTs(m.timestamp)}] [${who}]: ${body}`;
+    });
+
+    const report = [
+      `Cliente: ${selectedConv.contact.name || "Sin nombre"} | Tel: ${selectedConv.contact.phone}`,
+      `Estado: ${statusLabel} | humanTakeover: ${selectedConv.humanTakeover ? "Sí" : "No"} | Agente: ${agentName}`,
+      `Etiquetas: ${tags}`,
+      `Pedido: ${dealSummary}`,
+      `GPS: ${gpsParts.length > 0 ? gpsParts.join(" · ") : "Sin GPS"}`,
+      "",
+      `--- Últimos ${msgLines.length} mensajes ---`,
+      ...msgLines,
+    ].join("\n");
+
+    copyTextWithFallback(report, () => {
+      setCopiedChat(true);
+      window.setTimeout(() => setCopiedChat(false), 2000);
+    });
+  }
 
   useEffect(() => {
     selectedConvRef.current = selectedConv;
@@ -1099,8 +1191,35 @@ export default function Conversations() {
                         </>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                       <p className="text-[12px] text-ink-3 truncate">{selectedConv.contact.phone}</p>
+                      <button
+                        type="button"
+                        onClick={handleCopyContact}
+                        className="p-0.5 rounded text-ink-3 hover:text-ink hover:bg-[var(--bg-hover)] flex-shrink-0 transition-colors"
+                        title="Copiar nombre y teléfono"
+                        aria-label="Copiar nombre y teléfono"
+                      >
+                        {copiedContact ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyChatDebug}
+                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-border bg-[var(--bg-surface)] text-[10.5px] font-medium text-ink-2 hover:text-ink hover:bg-[var(--bg-hover)] flex-shrink-0 transition-colors"
+                        title="Copiar resumen y mensajes del chat para revisar"
+                      >
+                        {copiedChat ? (
+                          <>
+                            <Check size={11} className="text-emerald-500" />
+                            <span className="text-emerald-600 dark:text-emerald-400">Copiado</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={11} />
+                            <span>Copiar chat</span>
+                          </>
+                        )}
+                      </button>
                       {selectedConv.assignedAgent && (
                         <span className="hidden sm:inline-flex items-center gap-1 text-[11px] text-ink-3 truncate">
                           · <UserCheck size={11} /> {selectedConv.assignedAgent.name}

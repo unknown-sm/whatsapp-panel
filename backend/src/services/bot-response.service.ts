@@ -316,11 +316,16 @@ function cleanMarkdownField(raw: string): string {
   return raw.replace(/\*/g, "").trim();
 }
 
+const GENERIC_CONTACT_NAME_RE =
+  /^(?:ubicacion compartida|ubicacion recibida|ubicacion gps|pin gps|enlace de google maps|google maps|sin nombre|cliente|desconocido|contacto|imagen|imagen recibida|foto|audio|audio recibido|mensaje de voz|video|video recibido|sticker|sticker recibido|documento|documento recibido|archivo|comprobante|reaccion|pago al recibir|delivery gratis|pedido confirmado)$/;
+
 export function isGenericOrEmojiContactName(name?: string | null): boolean {
   const clean = (name || "").trim();
   if (!clean) return true;
   if (/^[\d\s+\-()]+$/.test(clean)) return true;
-  return !/[a-zA-ZÀ-ÿ]{2,}/.test(clean);
+  if (!/[a-zA-ZÀ-ÿ]{2,}/.test(clean)) return true;
+  const norm = normalize(clean).replace(/\s+/g, " ").trim();
+  return GENERIC_CONTACT_NAME_RE.test(norm);
 }
 
 export function extractCustomerNameFromOrderSummary(text: string): string | null {
@@ -329,7 +334,7 @@ export function extractCustomerNameFromOrderSummary(text: string): string | null
   const cleaned = cleanMarkdownField(match[1]).replace(/^[<\[("']+|[>\]"']+$/g, "").trim();
   if (!cleaned || cleaned.length > 80) return null;
   if (/^(nombre|cliente|sin\s+nombre|no\s+indicado|pendiente)$/i.test(cleaned)) return null;
-  if (!/[a-zA-ZÀ-ÿ]{2,}/.test(cleaned)) return null;
+  if (isGenericOrEmojiContactName(cleaned)) return null;
   return cleaned;
 }
 
@@ -345,6 +350,12 @@ const NAME_STOPWORDS = new Set([
   "potasio", "magnesio", "vitamina", "omega", "espirulina", "berberina", "filtro",
   "casa", "trabajo", "tarde", "manana", "hoy", "lunes", "martes", "miercoles",
   "jueves", "viernes", "sabado", "domingo", "porque", "tengo", "estoy", "soy",
+  "ubicacion", "compartida", "compartido", "recibida", "recibido", "gps", "mapa",
+  "maps", "google", "enlace", "link", "direccion", "barrio", "calle", "imagen",
+  "foto", "audio", "video", "sticker", "documento", "archivo", "comprobante",
+  "reaccion", "voz", "mensaje", "envio", "pago", "recibir", "gratis", "pedido",
+  "producto", "purificador", "repuesto", "capsulas", "frasco", "caja", "pack",
+  "promo", "descuento", "noche", "horario", "despues", "antes", "ahora", "luego",
 ]);
 
 const NAME_QUESTION_RE =
@@ -380,6 +391,7 @@ export function extractCustomerNameFromMessage(
 ): string | null {
   const raw = String(userMessage || "").trim();
   if (!raw || raw.length > 100) return null;
+  if (/^\[?(?:ubicaci[oó]n|audio|imagen|foto|video|sticker|documento|reacci[oó]n)\b/i.test(raw)) return null;
 
   const explicitMatch = raw.match(
     /\b(?:me\s+llamo|mi\s+nombre(?:\s+y\s+apellido)?\s+es|soy)\s+([A-ZÁÉÍÓÚÑa-záéíóúñ]{2,}(?:\s+[A-ZÁÉÍÓÚÑa-záéíóúñ]{2,}){1,3})\b/i,
@@ -387,7 +399,9 @@ export function extractCustomerNameFromMessage(
   if (explicitMatch?.[1]) {
     const candidate = explicitMatch[1].trim();
     if (isCleanPersonNamePhrase(candidate)) {
-      return formatPersonNameCase(candidate);
+      const formatted = formatPersonNameCase(candidate);
+      if (isGenericOrEmojiContactName(formatted)) return null;
+      return formatted;
     }
   }
 
@@ -399,7 +413,9 @@ export function extractCustomerNameFromMessage(
     .replace(/[.,!]+$/g, "")
     .trim();
   if (!isCleanPersonNamePhrase(stripped)) return null;
-  return formatPersonNameCase(stripped);
+  const formatted = formatPersonNameCase(stripped);
+  if (isGenericOrEmojiContactName(formatted)) return null;
+  return formatted;
 }
 
 /**

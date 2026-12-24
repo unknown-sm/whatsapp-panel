@@ -2,8 +2,8 @@ import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   DndContext, DragOverlay, useDraggable, useDroppable,
-  PointerSensor, TouchSensor, useSensor, useSensors, closestCorners,
-  type DragStartEvent, type DragEndEvent,
+  PointerSensor, TouchSensor, useSensor, useSensors, closestCorners, pointerWithin,
+  type CollisionDetection, type DragStartEvent, type DragEndEvent,
 } from "@dnd-kit/core";
 import { usePipelineStore, Deal, PipelineStage } from "../store/pipelineStore";
 import { useAuthStore } from "../store/authStore";
@@ -31,6 +31,12 @@ function getStageKind(stage: PipelineStage): "won" | "lost" | "open" {
   if (/perdid|lost|cancelad/.test(lower)) return "lost";
   return "open";
 }
+
+const pointerFirstCollision: CollisionDetection = (args) => {
+  const pointerHits = pointerWithin(args);
+  if (pointerHits.length > 0) return pointerHits;
+  return closestCorners(args);
+};
 
 export default function Pipeline() {
   const navigate = useNavigate();
@@ -620,7 +626,7 @@ export default function Pipeline() {
       {isLoading && !deals.length ? (
         <div className="flex items-center justify-center py-12 text-ink-3"><Loader2 className="animate-spin mr-2" size={20} />Cargando...</div>
       ) : (
-        <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+        <DndContext sensors={sensors} collisionDetection={pointerFirstCollision} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
           <div className="flex gap-3 overflow-x-auto pb-3" style={{ minHeight: "60vh" }}>
             {stages.map((stage) => (
               <StageColumn
@@ -1025,7 +1031,7 @@ function DealCard({ deal, allStages, isDragging, dragHandle, onEdit, onQuickOutc
       <div className="flex items-start justify-between mb-1.5">
         <p className="text-[13.5px] font-[650] text-ink leading-tight flex-1 pr-1">{deal.name}</p>
         {dragHandle && (
-          <button {...dragHandle} className="text-ink-3 hover:text-ink-2 cursor-grab active:cursor-grabbing p-1" onClick={(e) => e.stopPropagation()} aria-label="Arrastrar">
+          <button {...dragHandle} className="text-ink-3 hover:text-ink-2 cursor-grab active:cursor-grabbing touch-none p-1" onClick={(e) => e.stopPropagation()} aria-label="Arrastrar">
             <GripVertical size={14} />
           </button>
         )}

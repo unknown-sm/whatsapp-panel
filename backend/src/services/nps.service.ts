@@ -1,4 +1,5 @@
 import prisma from "../lib/prisma";
+import { isBlacklisted } from "./blacklist.service";
 import * as metaOAuth from "./meta-oauth.service";
 import { decrypt, isEncrypted } from "./crypto.service";
 
@@ -19,6 +20,9 @@ export function classifyNps(score: number): { category: "detractor" | "passive" 
 export async function sendNpsToContact(campaignId: string, contactId: string) {
   const contact = await prisma.contact.findUnique({ where: { id: contactId } });
   if (!contact) throw new Error("Contacto no encontrado");
+  if (await isBlacklisted(contact.id).catch(() => false)) {
+    throw new Error("Contacto en lista negra: no se envia encuesta NPS");
+  }
 
   const campaign = await prisma.npsCampaign.findUnique({ where: { id: campaignId } });
   if (!campaign) throw new Error("Campana no encontrada");
@@ -165,6 +169,8 @@ export async function sendCampaignNow(campaignId: string) {
 
   let sent = 0;
   for (const contact of contacts) {
+    if (await isBlacklisted(contact.id).catch(() => false)) continue;
+
     // Skip if already responded to this campaign
     const existing = await prisma.npsResponse.findFirst({
       where: { campaignId, contactId: contact.id },

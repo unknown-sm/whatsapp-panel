@@ -132,8 +132,12 @@ export default function Pipeline() {
       const moved = Number(data?.promotedCount || 0);
       const notified = Number(data?.notifiedCount || 0);
       const skipped = Number(data?.skippedWindowCount || 0);
+      const skippedBlacklist = Number(data?.skippedBlacklistCount || 0);
+      const skippedParts: string[] = [];
+      if (skipped > 0) skippedParts.push(`${skipped} fuera de ventana 24h`);
+      if (skippedBlacklist > 0) skippedParts.push(`${skippedBlacklist} en Lista negra`);
       const notifySuffix = notifyOnDispatch
-        ? ` · ${notified} aviso(s) enviado(s) por WhatsApp${skipped > 0 ? ` (${skipped} fuera de ventana 24h)` : ""}.`
+        ? ` · ${notified} aviso(s) enviado(s) por WhatsApp${skippedParts.length > 0 ? ` (${skippedParts.join(", ")})` : ""}.`
         : ".";
       setDispatchStatusNotice({
         ok: true,

@@ -1,4 +1,5 @@
 import prisma from "../lib/prisma";
+import { isBlacklisted } from "./blacklist.service";
 import { getParaguayClockNow } from "./dispatch.service";
 import { sendTemplate } from "./template.service";
 
@@ -66,16 +67,21 @@ function extractFirstHumanName(name?: string | null): string {
   return clean || "Cliente";
 }
 
-export async function schedulePostSaleForWonDeal(deal: {
-  id: string;
-  name: string;
-  notes?: string | null;
-  tags?: string[] | null;
-  contactId: string | null;
-  orgId: string | null;
-  contact?: { name: string | null; phone: string } | null;
-}): Promise<number> {
+export async function schedulePostSaleForWonDeal(
+  deal: {
+    id: string;
+    name: string;
+    notes?: string | null;
+    tags?: string[] | null;
+    contactId: string | null;
+    orgId: string | null;
+    contact?: { name: string | null; phone: string } | null;
+  },
+  deps?: { isBlacklisted?: (contactId: string) => Promise<boolean> },
+): Promise<number> {
   if (!deal.contactId) return 0;
+  const checkBlacklisted = deps?.isBlacklisted || isBlacklisted;
+  if (await checkBlacklisted(deal.contactId).catch(() => false)) return 0;
   const orgId = deal.orgId || "default";
   const contact =
     deal.contact ||
@@ -170,6 +176,14 @@ export async function checkScheduledPostSaleMessages(now = new Date()): Promise<
       let changed = false;
       for (const task of dueTasks.slice(0, 15)) {
         try {
+          if (task.contactId && (await isBlacklisted(task.contactId).catch(() => false))) {
+            task.status = "skipped";
+            task.processedAt = now.toISOString();
+            changed = true;
+            skipped += 1;
+            continue;
+          }
+
           const template = await prisma.messageTemplate.findFirst({
             where: {
               orgId,

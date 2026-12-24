@@ -3,6 +3,7 @@ import { AuthRequest } from "../middleware/auth";
 import prisma from "../lib/prisma";
 import { requireOrgId } from "../lib/tenant";
 import { getOwnedContact } from "../services/conversation.service";
+import { isBlacklistTagName } from "../services/blacklist.service";
 import { promoteGpsReceivedDealsForContact } from "../services/pipeline.service";
 
 export async function getTags(req: Request, res: Response) {
@@ -65,6 +66,13 @@ export async function assignTag(req: AuthRequest, res: Response) {
       create: { contactId, tagId },
       update: {},
     });
+    const assignedTag = await prisma.tag.findUnique({ where: { id: tagId }, select: { name: true } });
+    if (isBlacklistTagName(assignedTag?.name)) {
+      await prisma.conversation.updateMany({
+        where: { contactId, nextFollowUpDueAt: { not: null } },
+        data: { nextFollowUpDueAt: null },
+      });
+    }
     res.json({ ok: true });
   } catch (err: any) { res.status(400).json({ error: err.message }); }
 }

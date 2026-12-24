@@ -370,6 +370,11 @@ export default function ConfirmedOrdersBoard({
               ? "✓ Disculpa enviada por WhatsApp al cliente."
               : "✓ Aviso de reprogramación enviado por WhatsApp al cliente.",
         });
+      } else if (data?.skippedReason === "blacklisted") {
+        setNotifyBanner({
+          ok: false,
+          text: "No se envió el mensaje: el cliente está en Lista negra.",
+        });
       } else if (data?.skippedReason === "window_closed") {
         setNotifyBanner({
           ok: false,

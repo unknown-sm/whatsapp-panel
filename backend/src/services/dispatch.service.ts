@@ -1,6 +1,7 @@
 import prisma from "../lib/prisma";
 import { getIo } from "../lib/socket";
 import { parseHolidayList } from "./ai.service";
+import { isBlacklisted } from "./blacklist.service";
 import { canSendFreeForm, trackOutbound } from "./session.service";
 import { resolveEngine } from "./whatsapp-engine";
 import { isGenericOrEmojiContactName } from "./bot-response.service";
@@ -688,18 +689,32 @@ export function buildRescheduleNoticeMessage(params: {
   return applyMessageTemplate(tpl.replace(/\{fecha\}/gi, dateLabel), firstName, productLabel);
 }
 
-export async function sendDealNotificationWhatsApp(params: {
-  contactId: string;
-  phone: string;
-  orgId?: string | null;
-  text: string;
-}): Promise<{ sent: boolean; skippedReason?: "window_closed" | "send_failed"; messageId?: string }> {
-  const window = await canSendFreeForm(params.contactId).catch(() => ({ allowed: false }));
+export async function sendDealNotificationWhatsApp(
+  params: {
+    contactId: string;
+    phone: string;
+    orgId?: string | null;
+    text: string;
+  },
+  deps?: {
+    isBlacklisted?: (contactId: string) => Promise<boolean>;
+    canSendFreeForm?: typeof canSendFreeForm;
+    resolveEngine?: typeof resolveEngine;
+  },
+): Promise<{ sent: boolean; skippedReason?: "blacklisted" | "window_closed" | "send_failed"; messageId?: string }> {
+  const checkBlacklisted = deps?.isBlacklisted || isBlacklisted;
+  if (await checkBlacklisted(params.contactId).catch(() => false)) {
+    return { sent: false, skippedReason: "blacklisted" };
+  }
+
+  const checkWindow = deps?.canSendFreeForm || canSendFreeForm;
+  const window = await checkWindow(params.contactId).catch(() => ({ allowed: false }));
   if (!window.allowed) {
     return { sent: false, skippedReason: "window_closed" };
   }
 
-  const engine = resolveEngine();
+  const getEngine = deps?.resolveEngine || resolveEngine;
+  const engine = getEngine();
   const res = await engine.sendTextWithId(params.phone, params.text);
   if (!res.ok) {
     return { sent: false, skippedReason: "send_failed" };
@@ -826,6 +841,7 @@ export async function markDispatchClosedToday(
   promotedCount: number;
   notifiedCount: number;
   skippedWindowCount: number;
+  skippedBlacklistCount: number;
 }> {
   const now = options?.now || new Date();
   const clock = getParaguayClockNow(now);
@@ -841,6 +857,7 @@ export async function markDispatchClosedToday(
 
   let notifiedCount = 0;
   let skippedWindowCount = 0;
+  let skippedBlacklistCount = 0;
   if (options?.notifyCustomers && promoted.promotedDeals.length > 0) {
     const seenContactIds = new Set<string>();
     for (const deal of promoted.promotedDeals) {
@@ -859,6 +876,7 @@ export async function markDispatchClosedToday(
       }).catch(() => ({ sent: false, skippedReason: "send_failed" as const }));
       if (sendRes.sent) notifiedCount += 1;
       else if (sendRes.skippedReason === "window_closed") skippedWindowCount += 1;
+      else if (sendRes.skippedReason === "blacklisted") skippedBlacklistCount += 1;
       await new Promise((r) => setTimeout(r, 300));
     }
   }
@@ -869,6 +887,7 @@ export async function markDispatchClosedToday(
     promotedCount: promoted.promotedCount,
     notifiedCount,
     skippedWindowCount,
+    skippedBlacklistCount,
   };
 }
 

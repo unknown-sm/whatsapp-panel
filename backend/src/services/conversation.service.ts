@@ -29,6 +29,42 @@ export function withWindowFields<T extends { contact?: { conversationWindow?: Wi
   };
 }
 
+export function buildContactSearchWhere(rawSearch?: string): any[] | undefined {
+  const trimmed = String(rawSearch || "").trim();
+  if (!trimmed) return undefined;
+
+  const orClauses: any[] = [];
+  const seen = new Set<string>();
+  const addClause = (clause: any) => {
+    const key = JSON.stringify(clause);
+    if (!seen.has(key)) {
+      seen.add(key);
+      orClauses.push(clause);
+    }
+  };
+
+  addClause({ name: { contains: trimmed, mode: "insensitive" } });
+  const plain = trimmed.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (plain.toLowerCase() !== trimmed.toLowerCase()) {
+    addClause({ name: { contains: plain, mode: "insensitive" } });
+  }
+
+  addClause({ phone: { contains: trimmed } });
+  const digits = trimmed.replace(/\D/g, "");
+  if (digits.length >= 4 && digits !== trimmed) {
+    addClause({ phone: { contains: digits } });
+  }
+  if (digits.startsWith("0") && digits.length >= 9) {
+    addClause({ phone: { contains: digits.slice(1) } });
+    addClause({ phone: { contains: `595${digits.slice(1)}` } });
+  }
+  if (digits.startsWith("595") && digits.length >= 11) {
+    addClause({ phone: { contains: digits.slice(3) } });
+  }
+
+  return orClauses;
+}
+
 export async function getConversations(filters: {
   status?: string;
   botId?: string;
@@ -63,11 +99,9 @@ export async function getConversations(filters: {
   }
 
   const contactFilter: any = {};
-  if (filters.search) {
-    contactFilter.OR = [
-      { phone: { contains: filters.search } },
-      { name: { contains: filters.search, mode: "insensitive" } },
-    ];
+  const searchOr = buildContactSearchWhere(filters.search);
+  if (searchOr) {
+    contactFilter.OR = searchOr;
   }
   if (filters.onlyBlacklist) {
     contactFilter.tags = blacklistSomeFilter.tags;
@@ -434,11 +468,9 @@ export async function getOwnedContact(id: string, orgId: string) {
 
 export async function getContacts(search: string | undefined, page: number | undefined, pageSize: number | undefined, orgId: string) {
   const where: any = { orgId };
-  if (search) {
-    where.OR = [
-      { phone: { contains: search } },
-      { name: { contains: search } },
-    ];
+  const searchOr = buildContactSearchWhere(search);
+  if (searchOr) {
+    where.OR = searchOr;
   }
 
   const p = Math.max(1, page || 1);

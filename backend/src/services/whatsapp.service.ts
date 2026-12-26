@@ -570,18 +570,9 @@ export async function processIncomingMessage(data: any, organizationId?: string)
       }
 
       // Guardar titulo/texto del anuncio CTWA en contextVars para identificar el producto aunque el cliente no escriba keyword
-      if (referral && (referral.headline || referral.body || referral.source_url)) {
+      if (referral && (referral.headline || referral.body || referral.source_url || referral.source_id || referral.ctwa_clid)) {
         const prevVars = (conversation.contextVars as any) || {};
-        const nextVars = {
-          ...prevVars,
-          adReferral: {
-            headline: typeof referral.headline === "string" ? referral.headline : null,
-            body: typeof referral.body === "string" ? referral.body : null,
-            sourceUrl: typeof referral.source_url === "string" ? referral.source_url : null,
-            sourceId: typeof referral.source_id === "string" ? referral.source_id : null,
-            receivedAt: now.toISOString(),
-          },
-        };
+        const nextVars = applyAdReferralToContextVars(prevVars, referral, now);
         conversation = await prisma.conversation.update({
           where: { id: conversation.id },
           data: { contextVars: nextVars },
@@ -848,6 +839,49 @@ export async function processIncomingMessage(data: any, organizationId?: string)
       }
     }
   }
+}
+
+export function applyAdReferralToContextVars(
+  prevVars: Record<string, any> | null | undefined,
+  referral: any,
+  now = new Date(),
+): Record<string, any> {
+  const base = { ...(prevVars || {}) };
+  const nextSourceId =
+    typeof referral?.source_id === "string" && referral.source_id.trim()
+      ? referral.source_id.trim()
+      : null;
+  const prevSourceId =
+    typeof base.adReferral?.sourceId === "string" && base.adReferral.sourceId.trim()
+      ? base.adReferral.sourceId.trim()
+      : null;
+  const sameSourceId = Boolean(nextSourceId && prevSourceId && nextSourceId === prevSourceId);
+
+  const adReferral = {
+    headline: typeof referral?.headline === "string" ? referral.headline : null,
+    body: typeof referral?.body === "string" ? referral.body : null,
+    sourceUrl: typeof referral?.source_url === "string" ? referral.source_url : null,
+    sourceId: nextSourceId,
+    receivedAt: now.toISOString(),
+  };
+
+  if (sameSourceId) {
+    return { ...base, adReferral };
+  }
+
+  const previousPromo = base.activePromo?.id
+    ? {
+        id: base.activePromo.id,
+        activatedAt: base.activePromo.activatedAt || null,
+      }
+    : base.previousPromo;
+
+  const { activePromo: _dropPromo, sentPromoResources: _dropRes, ...rest } = base;
+  return {
+    ...rest,
+    adReferral,
+    ...(previousPromo ? { previousPromo } : {}),
+  };
 }
 
 export const DEFAULT_AI_AUTO_RESUME_HOURS = 4;
@@ -1117,8 +1151,40 @@ async function processBotFlow(conversation: any, userMessage: string) {
         .join(" ")
         .trim();
   const candidatePromo = promoLookupText ? await findMatchingPromoForBot(bot.id, promoLookupText) : null;
+  const prevPromoId = contextVars.previousPromo?.id;
+  const prevPromoAtMs = contextVars.previousPromo?.activatedAt
+    ? new Date(contextVars.previousPromo.activatedAt).getTime()
+    : 0;
+  const isSamePromoRecentlySent =
+    Boolean(candidatePromo && !contextVars.activePromo && prevPromoId && candidatePromo.id === prevPromoId) &&
+    prevPromoAtMs > 0 &&
+    Date.now() - prevPromoAtMs < 24 * 60 * 60 * 1000;
+
+  if (isSamePromoRecentlySent && candidatePromo) {
+    const restoredActivePromo = {
+      id: candidatePromo.id,
+      name: candidatePromo.name,
+      category: candidatePromo.category || "general",
+      message: candidatePromo.message,
+      aiContext: candidatePromo.aiContext || null,
+      activatedAt: contextVars.previousPromo.activatedAt,
+    };
+    const { previousPromo: _dropPrev, ...restVars } = contextVars;
+    const nextVars = { ...restVars, activePromo: restoredActivePromo };
+    Object.assign(contextVars, nextVars);
+    delete contextVars.previousPromo;
+    await prisma.conversation
+      .update({
+        where: { id: conversation.id },
+        data: { contextVars: nextVars },
+      })
+      .catch(() => {});
+  }
+
   const matchedPromo =
-    candidatePromo && candidatePromo.id !== contextVars.activePromo?.id ? candidatePromo : null;
+    !isSamePromoRecentlySent && candidatePromo && candidatePromo.id !== contextVars.activePromo?.id
+      ? candidatePromo
+      : null;
   if (matchedPromo) {
     const prePromoCheck = await prisma.conversation.findUnique({
       where: { id: conversation.id },
@@ -1197,11 +1263,12 @@ async function processBotFlow(conversation: any, userMessage: string) {
         aiContext: matchedPromo.aiContext || null,
         activatedAt: new Date().toISOString(),
       };
+      const { previousPromo: _dropPrevPromo, ...baseVarsForPromo } = contextVars;
       await prisma.conversation.update({
         where: { id: conversation.id },
         data: {
           contextVars: {
-            ...contextVars,
+            ...baseVarsForPromo,
             currentStepIndex: nextStepIdx,
             activePromo,
           },
@@ -1435,6 +1502,12 @@ async function processBotFlow(conversation: any, userMessage: string) {
       const sentResourceIds: string[] = Array.isArray(contextVars.sentPromoResources)
         ? contextVars.sentPromoResources.map(String)
         : [];
+      const adRefForInventory = !contextVars.activePromo
+        ? [contextVars.adReferral?.headline, contextVars.adReferral?.body].filter(Boolean).join(" ").trim()
+        : "";
+      const inventoryMessages = adRefForInventory
+        ? [...aiMessages, { role: "user", content: adRefForInventory }]
+        : aiMessages;
       const [
         knowledge,
         liveInventory,
@@ -1450,7 +1523,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
         livePromoRow,
       ] = await Promise.all([
         getKnowledgeContent(bot.id),
-        getLiveInventoryContext(aiMessages),
+        getLiveInventoryContext(inventoryMessages),
         getPlaybookPromptForContact(conversation.contactId).catch(() => ""),
         getHandoffPolicyConfig(conversation.orgId),
         getDeliveryZonesConfig(conversation.orgId).catch(() => DEFAULT_DELIVERY_ZONES_CONFIG),
@@ -1480,28 +1553,51 @@ async function processBotFlow(conversation: any, userMessage: string) {
           .catch(() => []),
         contextVars.activePromo?.id
           ? prisma.botPromo
-              .findUnique({ where: { id: contextVars.activePromo.id }, select: { resources: true } })
+              .findUnique({
+                where: { id: contextVars.activePromo.id },
+                select: {
+                  name: true,
+                  category: true,
+                  message: true,
+                  aiContext: true,
+                  resources: true,
+                  isActive: true,
+                },
+              })
               .catch(() => null)
           : Promise.resolve(null),
       ]);
+      const effectiveActivePromo = contextVars.activePromo
+        ? {
+            ...contextVars.activePromo,
+            ...(livePromoRow
+              ? {
+                  name: livePromoRow.name,
+                  category: livePromoRow.category || contextVars.activePromo.category || "general",
+                  message: livePromoRow.message,
+                  aiContext: livePromoRow.aiContext,
+                }
+              : {}),
+          }
+        : null;
       const activePromoResources = normalizePromoResources(
         livePromoRow?.resources ?? contextVars.activePromo?.resources,
       );
-      const promoPrompt = contextVars.activePromo
+      const promoPrompt = effectiveActivePromo
         ? formatActivePromoPrompt({
-            ...contextVars.activePromo,
+            ...effectiveActivePromo,
             resources: activePromoResources,
             sentResourceIds,
           })
         : "";
       const adRef = contextVars.adReferral;
       const adReferralPrompt =
-        !contextVars.activePromo && (adRef?.headline || adRef?.body)
+        !effectiveActivePromo && (adRef?.headline || adRef?.body)
           ? [
               "## Anuncio de Meta desde el que llegó el cliente",
               ...(adRef.headline ? [`Título del anuncio: ${adRef.headline}`] : []),
               ...(adRef.body ? [`Texto del anuncio: ${adRef.body}`] : []),
-              "Si el anuncio menciona un producto concreto, atiende la consulta sobre ESE producto.",
+              "IMPORTANTE: El cliente acaba de entrar desde ESTE anuncio nuevo. Ignorá cualquier otro producto que haya consultado en días anteriores. Si el anuncio menciona un producto concreto, respondé sobre ESE producto; si el texto del anuncio no especifica qué producto es (porque solo estaba en la imagen), preguntale amablemente sobre cuál producto del anuncio consulta en vez de asumir uno anterior.",
             ].join("\n")
           : "";
       const combinedPromoPrompt = [promoPrompt, adReferralPrompt].filter(Boolean).join("\n\n");
@@ -1551,16 +1647,16 @@ async function processBotFlow(conversation: any, userMessage: string) {
         let contact = contactRecord;
         if (contact) {
           const prepared = prepareBotResponse(response, userMessage, combinedKnowledge, aiMessages, {
-            activePromoName: contextVars.activePromo?.name,
+            activePromoName: effectiveActivePromo?.name,
             availableResourceIds: activePromoResources.map((r) => r.id),
             sentResourceIds,
             humanOpenHour: handoffPolicy.humanOpenHour,
             humanCloseHour: handoffPolicy.humanCloseHour,
           });
-          if (!prepared.escalateToHuman && isConsultativeDiscoveryTurn(aiMessages, Boolean(contextVars.activePromo))) {
+          if (!prepared.escalateToHuman && isConsultativeDiscoveryTurn(aiMessages, Boolean(effectiveActivePromo))) {
             prepared.text = sanitizePromoOpenerText(prepared.text, {
               userMessage,
-              category: contextVars.activePromo?.category,
+              category: effectiveActivePromo?.category,
             });
           }
           if (prepared.customerName && shouldUpgradeContactName(contact.name, prepared.customerName)) {

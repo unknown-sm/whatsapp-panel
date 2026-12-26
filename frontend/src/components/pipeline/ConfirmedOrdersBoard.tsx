@@ -595,8 +595,16 @@ export default function ConfirmedOrdersBoard({
   }, [windowDeals, deals]);
 
   const filteredDeals = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const baseList = urgencyFilter === "overdue" ? deals : windowDeals;
+    const normalizeSearchText = (s: string) =>
+      String(s || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim();
+    const q = normalizeSearchText(searchQuery);
+    const qDigits = searchQuery.replace(/\D/g, "");
+    const qDigitsNoZero = qDigits.startsWith("0") && qDigits.length >= 9 ? qDigits.slice(1) : "";
+    const baseList = urgencyFilter === "overdue" || Boolean(q) ? deals : windowDeals;
     return baseList.filter((deal) => {
       if (deal.status === "LOST" && !showCancelled) return false;
       const stage = deriveConfirmedOrderStage(deal);
@@ -618,22 +626,27 @@ export default function ConfirmedOrdersBoard({
       }
 
       if (q) {
-        const hay = [
-          deal.name,
-          deal.contact?.name,
-          deal.contact?.phone,
-          deal.contact?.address,
-          deal.contact?.locationName,
-          deal.notes,
-          ...(deal.tags || []).filter((t) => {
-            const l = t.toLowerCase();
-            return !l.startsWith("despachado-at:") && l !== "revision-manual";
-          }),
-        ]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
-        if (!hay.includes(q)) return false;
+        const hay = normalizeSearchText(
+          [
+            deal.name,
+            deal.contact?.name,
+            deal.contact?.phone,
+            deal.contact?.address,
+            deal.contact?.locationName,
+            deal.notes,
+            ...(deal.tags || []).filter((t) => {
+              const l = t.toLowerCase();
+              return !l.startsWith("despachado-at:") && l !== "revision-manual";
+            }),
+          ]
+            .filter(Boolean)
+            .join(" "),
+        );
+        const phoneDigits = String(deal.contact?.phone || "").replace(/\D/g, "");
+        const phoneMatch =
+          qDigits.length >= 4 &&
+          (phoneDigits.includes(qDigits) || (qDigitsNoZero ? phoneDigits.includes(qDigitsNoZero) : false));
+        if (!hay.includes(q) && !phoneMatch) return false;
       }
       return true;
     });

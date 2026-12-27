@@ -271,7 +271,7 @@ function extractQtyPricesFromChunk(chunk: string): Record<number, number> {
   const plain = chunk.replace(/[*_`]/g, "");
   // Captura patrones como: "1 unidad: 120.000 Gs", "1 es 120", "2 son 220", "2 x 220.000", "2x220", "2 unidades por 220.000"
   const re =
-    /(?:^|[\s•\-,(;/])([1-9]|10)\s*(?:(?:unidades?|u\.?|frascos?|filtros?|purificadores?|cajas?|pares?)\s*(?:x|por|es|son|a|=|:)?|(?:x|por|es|son|=|:))\s*(?:gs\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{2,3}[.,]00\b|\d{2,3}\s*(?:mil|k)\b|\d{5,7}|\d{2,3})(?!\s*(?:mg|ml|mcg|g\b|kg|cm|mm|hs\b|horas?|d[ií]as?|cap|c[aá]p|%|años?))/gi;
+    /(?:^|[\s•\-,(;/])([1-9]|10)\s*(?:(?:unidad(?:es)?|u\.?|frascos?|filtros?|purificadores?|cajas?|pares?)\s*(?:x|por|es|son|a|=|:)?|(?:x|por|es|son|=|:))\s*(?:gs\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{2,3}[.,]00\b|\d{2,3}\s*(?:mil|k)\b|\d{5,7}|\d{2,3})(?!\s*(?:mg|ml|mcg|g\b|kg|cm|mm|hs\b|horas?|d[ií]as?|cap|c[aá]p|%|años?))/gi;
   let match: RegExpExecArray | null;
   while ((match = re.exec(plain)) !== null) {
     const qty = Number(match[1]);

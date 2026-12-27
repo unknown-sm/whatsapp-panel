@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { applyAdReferralToContextVars } from "../src/services/whatsapp.service";
 import { buildContactSearchWhere } from "../src/services/conversation.service";
+import { inferOrderDetailsFromChat } from "../src/services/pipeline.service";
 
 describe("CTWA ad referral promo switching", () => {
   it("limpia activePromo y sentPromoResources cuando llega un anuncio con distinto source_id", () => {
@@ -75,5 +76,76 @@ describe("buildContactSearchWhere", () => {
     const clauses = buildContactSearchWhere("José") || [];
     assert.ok(clauses.some((c) => c.name?.contains === "José" && c.name?.mode === "insensitive"));
     assert.ok(clauses.some((c) => c.name?.contains === "Jose" && c.name?.mode === "insensitive"));
+  });
+});
+
+describe("inferOrderDetailsFromChat", () => {
+  it("extrae monto y producto exactos desde un Resumen de tu pedido del bot", () => {
+    const res = inferOrderDetailsFromChat({
+      messages: [
+        {
+          direction: "outbound",
+          content: "📋 *Resumen de tu pedido:*\n• *Producto:* 2x Filtro Purificador\n• *Precio:* 220.000 Gs.\n• *Ciudad:* Asunción",
+        },
+        { direction: "inbound", content: "[Ubicación GPS]" },
+      ],
+    });
+    assert.equal(res.value, 220_000);
+    assert.equal(res.productName, "2x Filtro Purificador");
+    assert.equal(res.source, "summary");
+  });
+
+  it("extrae el total acordado en chat e ignora flyers multi-precio", () => {
+    const res = inferOrderDetailsFromChat({
+      messages: [
+        {
+          direction: "outbound",
+          content: "Promo: 1x 100.000 Gs. | 2x 180.000 Gs.",
+        },
+        { direction: "outbound", content: "Perfecto, 2 frascos serían 180.000 Gs." },
+      ],
+      fallbackProductName: "Aceite de Oregano y coco 60 caps 1000mg FB",
+    });
+    assert.equal(res.value, 180_000);
+    assert.equal(res.source, "chat_price");
+  });
+
+  it("usa precio de la promo activa según la cantidad pedida por el cliente", () => {
+    const res = inferOrderDetailsFromChat({
+      messages: [
+        { direction: "outbound", content: "¿Cuántos querés llevar?" },
+        { direction: "inbound", content: "Quiero 2" },
+      ],
+      activePromo: {
+        name: "Aceite de Oregano y coco 60 caps 1000mg FB",
+        message: "💰 Precio: 100.000 Gs. | 2x 180.000 Gs.",
+        aiContext: "1x 100.000 Gs. o 2x 180.000 Gs.",
+      },
+    });
+    assert.equal(res.value, 180_000);
+    assert.equal(res.qty, 2);
+    assert.equal(res.productName, "2x Aceite de Oregano y coco 60 caps 1000mg FB");
+    assert.equal(res.source, "promo_qty");
+  });
+
+  it("usa 1x de la promo activa cuando no se mencionó cantidad", () => {
+    const res = inferOrderDetailsFromChat({
+      messages: [{ direction: "inbound", content: "[Ubicación GPS de WhatsApp recibida]" }],
+      activePromo: {
+        name: "Aceite de Oregano y coco 60 caps 1000mg FB",
+        message: "1 unidad: 100.000 Gs. / 2 unidades: 180.000 Gs.",
+      },
+    });
+    assert.equal(res.value, 100_000);
+    assert.equal(res.qty, 1);
+    assert.equal(res.source, "promo_default_1x");
+  });
+
+  it("devuelve 0 si no hay resumen, precio ni promo activa", () => {
+    const res = inferOrderDetailsFromChat({
+      messages: [{ direction: "inbound", content: "Hola, aquí mi ubicación" }],
+    });
+    assert.equal(res.value, 0);
+    assert.equal(res.source, "none");
   });
 });

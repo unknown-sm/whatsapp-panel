@@ -13,6 +13,7 @@ import {
   type MetaEventResult,
 } from "./meta-conversions.service";
 import { getDispatchConfig, getDispatchWindowStatus, getParaguayClockNow, isEncomiendaText, type DispatchWindowStatus } from "./dispatch.service";
+import { extractPromoPricingOverrides, formatActivePromoPrompt } from "./promo.service";
 
 export function inferStageKind(stage: { name?: string | null; kind?: string | null }): "won" | "lost" | "open" {
   if (stage.kind === "won" || stage.kind === "lost" || stage.kind === "open") {
@@ -1330,6 +1331,254 @@ export async function applyInboundPaymentReceiptToOpenDeals(
   return updated;
 }
 
+export interface InferredChatOrder {
+  value: number;
+  qty?: number;
+  productName?: string;
+  source: "summary" | "chat_price" | "promo_qty" | "promo_default_1x" | "none";
+}
+
+function parseGsAmountLoose(raw: string): number | null {
+  const cleaned = String(raw || "").trim().toLowerCase();
+  if (!cleaned) return null;
+  const milMatch = cleaned.match(/^(\d{2,4})\s*(?:mil|k)$/);
+  if (milMatch) {
+    const val = Number(milMatch[1]) * 1000;
+    return val >= 15_000 && val <= 5_000_000 ? val : null;
+  }
+  if (/^\d{1,3}(?:[.,]\d{3})+$/.test(cleaned)) {
+    const val = Number(cleaned.replace(/[.,]/g, ""));
+    return val >= 15_000 && val <= 5_000_000 ? val : null;
+  }
+  const twoZeroTypo = cleaned.match(/^(\d{2,3})[.,]00$/);
+  if (twoZeroTypo) {
+    const val = Number(twoZeroTypo[1]) * 1000;
+    return val >= 15_000 && val <= 5_000_000 ? val : null;
+  }
+  if (/^\d{5,7}$/.test(cleaned)) {
+    const val = Number(cleaned);
+    return val >= 15_000 && val <= 5_000_000 ? val : null;
+  }
+  return null;
+}
+
+function parseQtyWordOrDigit(raw: string): number | null {
+  const norm = String(raw || "").trim().toLowerCase();
+  if (/^(?:un|una|uno|1)$/.test(norm)) return 1;
+  if (/^(?:dos|2)$/.test(norm)) return 2;
+  if (/^(?:tres|3)$/.test(norm)) return 3;
+  if (/^(?:cuatro|4)$/.test(norm)) return 4;
+  if (/^(?:cinco|5)$/.test(norm)) return 5;
+  const n = Number(norm);
+  if (Number.isInteger(n) && n >= 1 && n <= 10) return n;
+  return null;
+}
+
+function formatProductWithQty(qty: number | undefined, baseName?: string | null): string | undefined {
+  const clean = String(baseName || "").replace(/\s*\(revisar pedido\)\s*$/i, "").trim();
+  if (!clean) return undefined;
+  if (!qty || qty < 1) return clean;
+  if (/^\s*\d+\s*x\s+/i.test(clean)) return clean;
+  return `${qty}x ${clean}`;
+}
+
+function isMultiTierPromoMenu(text: string): boolean {
+  if (!text) return false;
+  if (text.length > 380) return true;
+  const matches = text.match(/\b[1-5]\s*(?:x|u\.?|unidades?|frascos?|filtros?)\b[^.\n]{0,20}\d{2,3}(?:[.,]\d{3}|\s*mil|\s*k)\b/gi);
+  return Boolean(matches && matches.length >= 2);
+}
+
+/**
+ * Infiere monto, cantidad y nombre del producto desde el historial de chat y la promo activa
+ * para evitar fichas de revisión con Gs. 0 cuando el precio ya se conversó antes del pin GPS.
+ */
+export function inferOrderDetailsFromChat(params: {
+  messages: Array<{ direction: string; content: string; timestamp?: Date | string }>;
+  activePromo?: { name?: string | null; message?: string | null; aiContext?: string | null } | null;
+  fallbackProductName?: string | null;
+}): InferredChatOrder {
+  const messages = Array.isArray(params.messages) ? params.messages : [];
+  const reversed = [...messages].reverse();
+  const baseProduct = (params.activePromo?.name || params.fallbackProductName || "").trim() || undefined;
+
+  // Capa 1: Resumen estructurado del bot ("Producto:" + "Precio:" / "Total:")
+  for (const msg of reversed) {
+    const content = String(msg.content || "");
+    if (!content) continue;
+    const prodMatch = content.match(/^[•*\-\s]*\*?\s*Producto\s*:?\s*\*?\s*(.+)$/im);
+    const priceMatch = content.match(/^[•*\-\s]*\*?\s*(?:Precio|Total(?:\s+a\s+pagar)?)\s*:?\s*\*?\s*(.+)$/im);
+    if (!prodMatch?.[1] || !priceMatch?.[1]) continue;
+    const productName = prodMatch[1].replace(/\*/g, "").trim();
+    const numMatch = priceMatch[1].match(/(\d{1,3}(?:[.,]\d{3})+|\d{2,3}[.,]00\b|\d{2,3}\s*(?:mil|k)\b|\d{5,7})/i);
+    const value = numMatch?.[1] ? parseGsAmountLoose(numMatch[1]) : null;
+    if (value && value >= 15_000) {
+      return { value, productName: productName || baseProduct, source: "summary" };
+    }
+  }
+
+  // Capa 2: Precio total explícito acordado en mensajes recientes (excluye flyers con múltiples precios)
+  const agreedTotalRe =
+    /(?:total(?:\s+a\s+pagar)?|ser[ií]an?|son|queda(?:\s+en)?|te\s+sale|monto|precio|valor|pagar[ií]as?|cuesta)\s*(?:de\s*)?[:\-]?\s*(?:gs\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{2,3}[.,]00\b|\d{2,3}\s*(?:mil|k)\b|\d{5,7})(?!\s*(?:mg|ml|mcg|g\b|kg|cm|mm|hs\b|horas?|d[ií]as?|cap|c[aá]p|%))/i;
+  const qtyPriceRe =
+    /(?:^|[\s•\-,;])([1-9]|10)\s*(?:x|por|unidad(?:es)?|frascos?|filtros?|purificadores?)\s*(?:x|por|a|son|=|:|-)?\s*(?:gs\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{2,3}[.,]00\b|\d{2,3}\s*(?:mil|k)\b|\d{5,7})(?!\s*(?:mg|ml|mcg|g\b|kg|cm|mm|hs\b|horas?|d[ií]as?|cap|c[aá]p|%))/i;
+
+  for (const msg of reversed) {
+    const content = String(msg.content || "").trim();
+    if (!content || isMultiTierPromoMenu(content)) continue;
+
+    const totalMatch = agreedTotalRe.exec(content);
+    if (totalMatch?.[1]) {
+      const before = content.slice(Math.max(0, totalMatch.index - 25), totalMatch.index);
+      const val = parseGsAmountLoose(totalMatch[1]);
+      if (val && val >= 20_000 && !/\b(?:delivery|env[ií]o)\b/i.test(before)) {
+        return { value: val, productName: baseProduct, source: "chat_price" };
+      }
+    }
+
+    const qpMatch = qtyPriceRe.exec(content);
+    if (qpMatch?.[1] && qpMatch?.[2]) {
+      const qty = Number(qpMatch[1]);
+      const val = parseGsAmountLoose(qpMatch[2]);
+      if (qty >= 1 && qty <= 10 && val && val >= 20_000) {
+        return {
+          value: val,
+          qty,
+          productName: formatProductWithQty(qty, baseProduct),
+          source: "chat_price",
+        };
+      }
+    }
+  }
+
+  // Capa 3: Precios de la promo activa + cantidad detectada en el chat (o 1x por defecto)
+  if (params.activePromo) {
+    const promoPrompt = formatActivePromoPrompt({
+      name: params.activePromo.name || baseProduct || "Pedido",
+      message: params.activePromo.message || null,
+      aiContext: params.activePromo.aiContext || null,
+    });
+    const pricing = extractPromoPricingOverrides(promoPrompt);
+    const totalsByQty = pricing?.totalsByQty || {};
+    const entries = Object.entries(totalsByQty)
+      .map(([k, v]) => [Number(k), Number(v)] as const)
+      .filter(([k, v]) => Number.isFinite(k) && k >= 1 && Number.isFinite(v) && v >= 15_000)
+      .sort((a, b) => a[0] - b[0]);
+
+    if (entries.length > 0) {
+      let detectedQty: number | null = null;
+      const inboundFirst = [
+        ...reversed.filter((m) => m.direction === "inbound"),
+        ...reversed.filter((m) => m.direction !== "inbound"),
+      ];
+
+      for (const msg of inboundFirst) {
+        const content = String(msg.content || "").trim();
+        if (!content || isMultiTierPromoMenu(content)) continue;
+        if (/^\[Ubicación GPS/i.test(content)) continue;
+
+        const mUnit = content.match(/\b([1-9]|10)\s*(?:unidad(?:es)?|u\.?|frascos?|filtros?|purificadores?|cajas?|par(?:es)?|paquetes?)\b/i);
+        if (mUnit?.[1]) {
+          detectedQty = parseQtyWordOrDigit(mUnit[1]);
+          if (detectedQty) break;
+        }
+        const mVerb = content.match(/\b(?:llevo|quiero|mandame|enviame|pedir|ser[ií]an?|me\s+llevo|dame|pack\s+de|promo\s+de|el\s+de)\s+(un[oa]?|dos|tres|cuatro|cinco|[1-9]|10)\b/i);
+        if (mVerb?.[1]) {
+          detectedQty = parseQtyWordOrDigit(mVerb[1]);
+          if (detectedQty) break;
+        }
+        const mStandalone = content.match(/^(un[oa]?|dos|tres|cuatro|[1-4])[.!]*$/i);
+        if (mStandalone?.[1]) {
+          detectedQty = parseQtyWordOrDigit(mStandalone[1]);
+          if (detectedQty) break;
+        }
+      }
+
+      if (detectedQty) {
+        if (totalsByQty[detectedQty]) {
+          return {
+            value: totalsByQty[detectedQty],
+            qty: detectedQty,
+            productName: formatProductWithQty(detectedQty, baseProduct),
+            source: "promo_qty",
+          };
+        }
+        if (detectedQty >= 3) {
+          const highestLower = [...entries].reverse().find(([q]) => q < detectedQty!);
+          if (highestLower) {
+            const unit = Math.round(highestLower[1] / highestLower[0]);
+            return {
+              value: unit * detectedQty,
+              qty: detectedQty,
+              productName: formatProductWithQty(detectedQty, baseProduct),
+              source: "promo_qty",
+            };
+          }
+        }
+        if (totalsByQty[1]) {
+          return {
+            value: totalsByQty[1] * detectedQty,
+            qty: detectedQty,
+            productName: formatProductWithQty(detectedQty, baseProduct),
+            source: "promo_qty",
+          };
+        }
+      }
+
+      if (totalsByQty[1]) {
+        return {
+          value: totalsByQty[1],
+          qty: 1,
+          productName: formatProductWithQty(1, baseProduct),
+          source: "promo_default_1x",
+        };
+      }
+    }
+  }
+
+  return { value: 0, source: "none" };
+}
+
+async function resolveInferredOrderForContact(
+  contactId: string,
+  fallbackProductName?: string | null,
+): Promise<InferredChatOrder> {
+  try {
+    const conv = await prisma.conversation.findFirst({
+      where: { contactId },
+      orderBy: { updatedAt: "desc" },
+      select: {
+        contextVars: true,
+        messages: {
+          orderBy: { timestamp: "desc" },
+          take: 25,
+          select: { direction: true, content: true, timestamp: true },
+        },
+      },
+    });
+    if (!conv) return { value: 0, source: "none" };
+    const vars = (conv.contextVars as Record<string, any>) || {};
+    let activePromo: { name?: string | null; message?: string | null; aiContext?: string | null } | null =
+      vars.activePromo || null;
+    if (vars.activePromo?.id) {
+      const livePromo = await prisma.botPromo
+        .findUnique({
+          where: { id: vars.activePromo.id },
+          select: { name: true, message: true, aiContext: true },
+        })
+        .catch(() => null);
+      if (livePromo) activePromo = livePromo;
+    }
+    return inferOrderDetailsFromChat({
+      messages: [...conv.messages].reverse(),
+      activePromo,
+      fallbackProductName,
+    });
+  } catch {
+    return { value: 0, source: "none" };
+  }
+}
+
 export async function createReviewDealForUnlinkedGps(params: {
   contactId: string;
   contactName?: string | null;
@@ -1362,21 +1611,29 @@ export async function createReviewDealForUnlinkedGps(params: {
     openStages[0] ||
     pipeline.stages[0];
 
-  const dealTitle = params.productHint?.trim()
-    ? `${params.productHint.trim()} (revisar pedido)`
-    : "Pedido con GPS — revisar chat";
+  const inferred = await resolveInferredOrderForContact(params.contactId, params.productHint);
+  const dealTitle =
+    inferred.value > 0 && inferred.productName
+      ? inferred.productName
+      : params.productHint?.trim()
+        ? `${params.productHint.trim()} (revisar pedido)`
+        : "Pedido con GPS — revisar chat";
   const baseNote =
     params.reason?.trim() ||
     "Cliente envió ubicación GPS sin ficha de pedido registrada. Revisar chat para confirmar producto y monto.";
+  const inferredNote =
+    inferred.value > 0
+      ? ` Monto estimado automáticamente desde el chat (Gs. ${Math.round(inferred.value).toLocaleString("es-PY")}) — verificar antes de despachar.`
+      : "";
   const noteText = params.locationLabel?.trim()
-    ? `${baseNote} Ubicación: ${params.locationLabel.trim()}.`
-    : baseNote;
+    ? `${baseNote} Ubicación: ${params.locationLabel.trim()}.${inferredNote}`
+    : `${baseNote}${inferredNote}`;
 
   const deal = await prisma.deal.create({
     data: {
       orgId: params.orgId || null,
       name: dealTitle,
-      value: 0,
+      value: inferred.value,
       currency: "PYG",
       contactId: params.contactId,
       stageId: targetStage.id,
@@ -1466,7 +1723,61 @@ export async function findUnlinkedGpsContacts(orgId: string, days = 3) {
   return results;
 }
 
+export async function backfillZeroValueReviewDeals(
+  orgId?: string,
+): Promise<{ checked: number; updated: number }> {
+  const zeroDeals = await prisma.deal.findMany({
+    where: {
+      ...(orgId ? { orgId } : {}),
+      status: "OPEN",
+      value: 0,
+      contactId: { not: null },
+      OR: [{ source: "gps_review" }, { tags: { has: TAG_REVIEW_ORDER } }],
+    },
+    orderBy: { createdAt: "desc" },
+    take: 50,
+  });
+
+  let updated = 0;
+  for (const deal of zeroDeals) {
+    if (!deal.contactId) continue;
+    const cleanBase = String(deal.name || "").replace(/\s*\(revisar pedido\)\s*$/i, "").trim();
+    const inferred = await resolveInferredOrderForContact(
+      deal.contactId,
+      cleanBase && !/pedido con gps/i.test(cleanBase) ? cleanBase : null,
+    );
+    if (!(inferred.value > 0)) continue;
+
+    const nextName =
+      inferred.productName && inferred.productName.trim()
+        ? inferred.productName.trim()
+        : cleanBase || deal.name;
+    const estNote = `Monto estimado automáticamente desde el chat (Gs. ${Math.round(inferred.value).toLocaleString("es-PY")}) — verificar antes de despachar.`;
+    const nextNotes = deal.notes
+      ? deal.notes.includes("Monto estimado automáticamente")
+        ? deal.notes
+        : `${deal.notes} ${estNote}`
+      : estNote;
+
+    await prisma.deal.update({
+      where: { id: deal.id },
+      data: {
+        value: inferred.value,
+        name: nextName,
+        notes: nextNotes,
+      },
+    });
+    updated += 1;
+    try {
+      getIo().emit("deal:updated", { contactId: deal.contactId, dealId: deal.id });
+    } catch {}
+  }
+
+  return { checked: zeroDeals.length, updated };
+}
+
 export async function recoverUnlinkedGpsDeals(orgId: string, days = 3) {
+  const backfill = await backfillZeroValueReviewDeals(orgId).catch(() => ({ checked: 0, updated: 0 }));
   const unlinked = await findUnlinkedGpsContacts(orgId, days);
   const createdDeals: any[] = [];
   for (const item of unlinked) {
@@ -1496,7 +1807,7 @@ export async function recoverUnlinkedGpsDeals(orgId: string, days = 3) {
       } catch {}
     }
   }
-  return { createdCount: createdDeals.length, deals: createdDeals };
+  return { createdCount: createdDeals.length, backfilledCount: backfill.updated, deals: createdDeals };
 }
 
 export async function dispatchOrderCreatedToMeta(deal: {

@@ -1437,9 +1437,9 @@ function OrderCard({
           {isReviewOrderDeal(deal) && (
             <span
               className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-orange-500/15 text-orange-600 dark:text-orange-300"
-              title="Cliente envió ubicación GPS (pedido cerrado por humana o sin monto registrado): cargá el producto y monto con el lápiz"
+              title="Cliente envió ubicación GPS (pedido cerrado por humana o sin monto registrado): revisá o editá el monto con el lápiz"
             >
-              👤 Pasó GPS · Cargar monto
+              {Number(deal.value || 0) > 0 ? "👤 Pasó GPS · Verificar monto" : "👤 Pasó GPS · Cargar monto"}
             </span>
           )}
           {columnId === "bot_confirmed" && deal.orderTracking?.stateLabel === "awaiting_customer" && (

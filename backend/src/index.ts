@@ -42,6 +42,7 @@ import { checkHumanHandoffTimeouts, checkHumanSlaAlerts, recoverUnansweredConver
 import { checkScheduledCancelApologies, checkScheduledDailyDispatches, getParaguayClockNow } from "./services/dispatch.service";
 import { checkScheduledPostSaleMessages } from "./services/post-sale.service";
 import { checkAutoWinConfirmedOrders } from "./services/order-auto-win.service";
+import { backfillZeroValueReviewDeals } from "./services/pipeline.service";
 import { checkFollowUps } from "./services/followup.service";
 import * as reportsService from "./services/reports.service";
 import { checkWeeklySalesLearningDigest } from "./services/sales-learning.service";
@@ -665,6 +666,17 @@ const autoWinInterval = setInterval(() => {
   checkAutoWinConfirmedOrders().catch((err) => console.error("[AUTO_WIN] Error:", err));
 }, 15 * 60 * 1000);
 
+// Backfill inicial: completa montos Gs. 0 en fichas de revisión con GPS usando el chat/promo
+const initialReviewBackfillTimer = setTimeout(() => {
+  backfillZeroValueReviewDeals()
+    .then((res) => {
+      if (res.updated > 0) {
+        console.log(`[PIPELINE_BACKFILL] ${res.updated}/${res.checked} ficha(s) GPS actualizadas con monto estimado.`);
+      }
+    })
+    .catch((err) => console.error("[PIPELINE_BACKFILL] Error:", err));
+}, 5000);
+
 function gracefulShutdown(signal: string) {
   console.log(`[SHUTDOWN] Señal ${signal} recibida. Cerrando recursos ordenadamente...`);
   clearInterval(webhookInterval);
@@ -681,6 +693,7 @@ function gracefulShutdown(signal: string) {
   clearInterval(postSaleInterval);
   clearInterval(cancelApologyInterval);
   clearInterval(autoWinInterval);
+  clearTimeout(initialReviewBackfillTimer);
 
   server.close(async () => {
     console.log("[SHUTDOWN] Servidor HTTP cerrado.");

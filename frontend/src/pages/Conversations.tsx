@@ -10,7 +10,7 @@ import {
   Check, CheckCheck, X, Clock, ChevronRight,
   AlertCircle, AlertTriangle, UserCheck, ArrowRight, ArrowLeft, Hash, Plus, Loader2,
   FileText, Mic, Bot, Pause, Play,
-  Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info, Copy, Pencil, Upload, Eye, Film, FileText, Image as ImageIcon,
+  Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info, Copy, Pencil, Upload, Eye, Film, Image as ImageIcon,
   ExternalLink, ZoomIn, ZoomOut,
 } from "lucide-react";
 import { Avatar } from "../components/ui/Avatar";
@@ -328,7 +328,7 @@ export default function Conversations() {
   function handleCopyChatDebug() {
     if (!selectedConv) return;
     const tags = (selectedConv.contact.tags || []).map((t) => t.tag.name).join(", ") || "Ninguna";
-    const statusLabel = STATUS_LABELS[selectedConv.status] || selectedConv.status;
+    const statusLabel = statusLabels[getDisplayStatus(selectedConv)] || selectedConv.status;
     const agentName = selectedConv.assignedAgent?.name || "Sin asignar";
     const gpsParts: string[] = [];
     if (selectedConv.contact.locationName) gpsParts.push(selectedConv.contact.locationName);
@@ -2512,7 +2512,7 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
         setSentResourceIds((prev) => Array.from(new Set([...prev, item.id])));
       }
       setShowResourcesMenu(false);
-      onSent?.();
+      if (data?.message) onMediaSent?.(data.message);
     } catch (err: any) {
       setRecordError(err?.response?.data?.error || "No se pudo enviar el recurso.");
     } finally {

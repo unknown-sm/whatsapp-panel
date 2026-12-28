@@ -1392,7 +1392,6 @@ function AISettings() {
   const [zonesSaving, setZonesSaving] = useState(false);
   const [zonesNotice, setZonesNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [dispatchCutoffTime, setDispatchCutoffTime] = useState("13:00");
-  const [dispatchAutoTransitMin, setDispatchAutoTransitMin] = useState(0);
   const [dispatchCfgSaving, setDispatchCfgSaving] = useState(false);
   const [dispatchCfgNotice, setDispatchCfgNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [autoWinConfig, setAutoWinConfig] = useState({ enabled: true, delayHours: 24, skipSundays: true });
@@ -1431,7 +1430,6 @@ function AISettings() {
       const { data }: any = await api.get("/api/dispatch/status");
       const cfg = data?.config;
       if (cfg?.cutoffTime) setDispatchCutoffTime(cfg.cutoffTime);
-      if (typeof cfg?.autoTransitMinutes === "number") setDispatchAutoTransitMin(cfg.autoTransitMinutes);
     } catch {}
   }
 
@@ -1444,7 +1442,6 @@ function AISettings() {
         autoTransitMinutes: 0,
       });
       if (data?.cutoffTime) setDispatchCutoffTime(data.cutoffTime);
-      if (typeof data?.autoTransitMinutes === "number") setDispatchAutoTransitMin(data.autoTransitMinutes);
       setDispatchCfgNotice({
         ok: true,
         text: `Horario de cierre de despacho guardado (${data?.cutoffTime || dispatchCutoffTime} hs). Ya aplica al bot y a Pedidos Confirmados.`,

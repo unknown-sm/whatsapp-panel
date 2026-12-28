@@ -408,10 +408,12 @@ export async function processIncomingMessage(data: any, organizationId?: string)
           where: { id: conv.id },
           data: {
             updatedAt: now,
+            ...(conv.status === "waiting_agent" ? { status: "active" } : {}),
             humanTakeover: true,
             contextVars: { ...cleanVars, humanTakeoverAt: now.toISOString() },
           },
         });
+        removeContactTagByName(contact.id, "Atender humano").catch(() => {});
         removeContactTagByName(contact.id, "Cliente desatendido").catch(() => {});
         markOpenDealInTransitFromHumanMessage(contact.id, echo.text || echoTranscription || "").catch(() => {});
         sessionService.trackOutbound(contact.id).catch(() => {});
@@ -420,6 +422,7 @@ export async function processIncomingMessage(data: any, organizationId?: string)
         getIo().emit("conversation:updated", {
           id: conv.id,
           contactId: contact.id,
+          status: conv.status === "waiting_agent" ? "active" : conv.status,
           humanTakeover: true,
           updatedAt: now.toISOString(),
         });
@@ -2505,4 +2508,159 @@ export async function checkHumanHandoffTimeouts(
   }
 
   return { checked: candidates.length, releasedToAi, markedUnattended };
+}
+
+const TRIVIAL_ACK_RE =
+  /^(?:(?:ok|okay|okey|dale|listo|perfecto|genial|bueno|si|sí|gracias|muchas gracias|mil gracias|excelente|entendido|bien|barbaro|bárbaro|esta bien|está bien|de nada|igualmente|👍|👌|🙏|❤️|🥰|😊|👏|🤝|✨|🫶|🙌|✅)+[!.,\s]*)+$/i;
+
+export function isTrivialInboundAck(content?: string | null, type?: string | null): boolean {
+  const lowerType = String(type || "").toLowerCase();
+  if (lowerType === "reaction" || lowerType === "sticker") return true;
+  const trimmed = String(content || "").trim();
+  if (!trimmed) return true;
+  if (/^\[(?:reaction|sticker)\]$/i.test(trimmed)) return true;
+  if (detectConversationFarewell(trimmed)) return true;
+  return TRIVIAL_ACK_RE.test(trimmed);
+}
+
+/**
+ * Opción B: si una conversación ya fue atendida por humana (status=active, humanTakeover=true),
+ * el cliente manda un mensaje real (no sticker/reacción/"ok"/"gracias") y pasan >= 15 min
+ * sin respuesta de una vendedora, vuelve a marcarse como `waiting_agent` + "Atender humano".
+ */
+export function shouldReopenHumanAttention(params: {
+  status: string;
+  humanTakeover: boolean;
+  lastMessageDirection: "inbound" | "outbound" | null;
+  lastMessageContent?: string | null;
+  lastMessageType?: string | null;
+  lastMessageAt: Date | null;
+  now?: Date;
+  delayMinutes?: number;
+}): boolean {
+  if (params.status !== "active" || !params.humanTakeover) return false;
+  if (params.lastMessageDirection !== "inbound" || !params.lastMessageAt) return false;
+  if (isTrivialInboundAck(params.lastMessageContent, params.lastMessageType)) return false;
+
+  const nowMs = (params.now || new Date()).getTime();
+  const elapsedMs = Math.max(0, nowMs - params.lastMessageAt.getTime());
+  const delayMs = Math.max(1, params.delayMinutes ?? 15) * 60 * 1000;
+  return elapsedMs >= delayMs && elapsedMs <= 24 * 60 * 60 * 1000;
+}
+
+export async function reopenUnansweredHumanConversations(
+  now = new Date(),
+  delayMinutes = 15,
+): Promise<{ checked: number; reopened: number }> {
+  const since = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const candidates = await prisma.conversation.findMany({
+    where: {
+      status: "active",
+      humanTakeover: true,
+      updatedAt: { gte: since },
+    },
+    include: {
+      messages: {
+        orderBy: { timestamp: "desc" },
+        take: 1,
+        select: { direction: true, content: true, type: true, timestamp: true },
+      },
+    },
+    take: 100,
+  });
+
+  let reopened = 0;
+  for (const conv of candidates) {
+    const lastMsg = conv.messages[0];
+    if (!lastMsg) continue;
+    const lastDir =
+      lastMsg.direction === "inbound"
+        ? "inbound"
+        : lastMsg.direction === "outbound"
+          ? "outbound"
+          : null;
+    if (
+      !shouldReopenHumanAttention({
+        status: conv.status,
+        humanTakeover: conv.humanTakeover,
+        lastMessageDirection: lastDir,
+        lastMessageContent: lastMsg.content,
+        lastMessageType: lastMsg.type,
+        lastMessageAt: lastMsg.timestamp,
+        now,
+        delayMinutes,
+      })
+    ) {
+      continue;
+    }
+    if (await isBlacklisted(conv.contactId)) continue;
+
+    await prisma.conversation.update({
+      where: { id: conv.id },
+      data: { status: "waiting_agent" },
+    });
+    await ensureContactTag(conv.contactId, "Atender humano", "#EF4444").catch(() => {});
+    getIo().emit("conversation:updated", {
+      id: conv.id,
+      contactId: conv.contactId,
+      status: "waiting_agent",
+      humanTakeover: true,
+    });
+    reopened += 1;
+  }
+
+  return { checked: candidates.length, reopened };
+}
+
+export async function cleanupStaleHumanAttentionTags(
+  now = new Date(),
+  delayMinutes = 15,
+): Promise<{ checked: number; cleaned: number }> {
+  const tagged = await prisma.contactTags.findMany({
+    where: { tag: { name: "Atender humano" } },
+    select: { contactId: true },
+    take: 200,
+  });
+
+  let cleaned = 0;
+  for (const { contactId } of tagged) {
+    const conv = await prisma.conversation.findFirst({
+      where: { contactId },
+      orderBy: { updatedAt: "desc" },
+      include: {
+        messages: {
+          orderBy: { timestamp: "desc" },
+          take: 1,
+          select: { direction: true, content: true, type: true, timestamp: true },
+        },
+      },
+    });
+    if (!conv || conv.status !== "active" || !conv.humanTakeover) continue;
+    const lastMsg = conv.messages[0];
+    const lastDir =
+      lastMsg?.direction === "inbound"
+        ? "inbound"
+        : lastMsg?.direction === "outbound"
+          ? "outbound"
+          : null;
+    if (
+      shouldReopenHumanAttention({
+        status: conv.status,
+        humanTakeover: conv.humanTakeover,
+        lastMessageDirection: lastDir,
+        lastMessageContent: lastMsg?.content,
+        lastMessageType: lastMsg?.type,
+        lastMessageAt: lastMsg?.timestamp || null,
+        now,
+        delayMinutes,
+      })
+    ) {
+      continue;
+    }
+    await removeContactTagByName(contactId, "Atender humano").catch(() => {});
+    getIo().emit("conversation:updated", { id: conv.id, contactId });
+    cleaned += 1;
+  }
+
+  return { checked: tagged.length, cleaned };
 }

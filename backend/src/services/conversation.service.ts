@@ -229,6 +229,7 @@ export async function sendMessage(conversationId: string, content: string, direc
       // Además, si nadie estaba asignado, el agente que escribió queda asignado.
       ...(direction === "outbound"
         ? {
+            ...(conv.status === "waiting_agent" ? { status: "active" } : {}),
             humanTakeover: true,
             contextVars: { ...cleanVars, humanTakeoverAt: new Date().toISOString() },
             ...(agentId && !conv.assignedAgentId ? { assignedAgentId: agentId } : {}),
@@ -240,7 +241,12 @@ export async function sendMessage(conversationId: string, content: string, direc
   // Si una vendedora respondió desde el CRM, limpiar etiqueta de desatendido, detectar "en camino" y reprogramar follow-ups
   if (direction === "outbound") {
     prisma.contactTags
-      .deleteMany({ where: { contactId: conv.contactId, tag: { name: "Cliente desatendido" } } })
+      .deleteMany({
+        where: {
+          contactId: conv.contactId,
+          tag: { name: { in: ["Atender humano", "Cliente desatendido"] } },
+        },
+      })
       .catch(() => {});
     import("./pipeline.service")
       .then((m) => m.markOpenDealInTransitFromHumanMessage(conv.contactId, content))

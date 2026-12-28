@@ -38,7 +38,13 @@ import userRoutes from "./routes/user.routes";
 import dispatchRoutes from "./routes/dispatch.routes";
 import encomiendaProofRoutes from "./routes/encomienda-proof.routes";
 import { runPendingWebhookEvents } from "./services/webhook-event.service";
-import { checkHumanHandoffTimeouts, checkHumanSlaAlerts, recoverUnansweredConversations } from "./services/whatsapp.service";
+import {
+  checkHumanHandoffTimeouts,
+  checkHumanSlaAlerts,
+  cleanupStaleHumanAttentionTags,
+  recoverUnansweredConversations,
+  reopenUnansweredHumanConversations,
+} from "./services/whatsapp.service";
 import { checkScheduledCancelApologies, checkScheduledDailyDispatches, getParaguayClockNow } from "./services/dispatch.service";
 import { checkScheduledPostSaleMessages } from "./services/post-sale.service";
 import { checkAutoWinConfirmedOrders } from "./services/order-auto-win.service";
@@ -642,7 +648,9 @@ const dispatchInterval = setInterval(() => {
 }, 60 * 1000);
 
 // Alerta SLA si una vendedora demora >15 min en responder un chat en waiting_agent (cada 2 min)
+// + Opción B: reabre "Atender humano" tras 15 min sin respuesta ante un nuevo mensaje real del cliente
 const humanSlaInterval = setInterval(() => {
+  reopenUnansweredHumanConversations().catch(() => {});
   checkHumanSlaAlerts().catch(() => {});
 }, 2 * 60 * 1000);
 
@@ -666,7 +674,7 @@ const autoWinInterval = setInterval(() => {
   checkAutoWinConfirmedOrders().catch((err) => console.error("[AUTO_WIN] Error:", err));
 }, 15 * 60 * 1000);
 
-// Backfill inicial: completa montos Gs. 0 en fichas de revisión con GPS usando el chat/promo
+// Backfill inicial: completa montos Gs. 0 en fichas de revisión con GPS y limpia etiquetas "Atender humano" pegadas
 const initialReviewBackfillTimer = setTimeout(() => {
   backfillZeroValueReviewDeals()
     .then((res) => {
@@ -675,6 +683,13 @@ const initialReviewBackfillTimer = setTimeout(() => {
       }
     })
     .catch((err) => console.error("[PIPELINE_BACKFILL] Error:", err));
+  cleanupStaleHumanAttentionTags()
+    .then((res) => {
+      if (res.cleaned > 0) {
+        console.log(`[HANDOFF_CLEANUP] ${res.cleaned}/${res.checked} etiqueta(s) "Atender humano" limpiadas.`);
+      }
+    })
+    .catch((err) => console.error("[HANDOFF_CLEANUP] Error:", err));
 }, 5000);
 
 function gracefulShutdown(signal: string) {

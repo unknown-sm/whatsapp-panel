@@ -1,6 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { applyAdReferralToContextVars, shouldAutoSendEncomiendaProofsOnReply } from "../src/services/whatsapp.service";
+import {
+  applyAdReferralToContextVars,
+  shouldAutoSendEncomiendaProofsOnReply,
+  shouldReopenHumanAttention,
+} from "../src/services/whatsapp.service";
 import { buildContactSearchWhere } from "../src/services/conversation.service";
 import { inferOrderDetailsFromChat } from "../src/services/pipeline.service";
 import { classifyCity } from "../src/services/sales-tools.service";
@@ -200,6 +204,104 @@ describe("J. Augusto Saldívar, alias override y pruebas de encomienda automáti
         replyText: "Te confirmo tu pedido con delivery gratis en Asunción",
         isInteriorConversation: false,
         isConfirmedEncomiendaOrder: false,
+      }),
+      false,
+    );
+  });
+});
+
+describe("shouldReopenHumanAttention (Opción B: 15 min)", () => {
+  const now = new Date("2026-12-28T14:00:00Z");
+  const tenMinAgo = new Date("2026-12-28T13:50:00Z");
+  const twentyMinAgo = new Date("2026-12-28T13:40:00Z");
+
+  it("no reabre antes de los 15 minutos", () => {
+    assert.equal(
+      shouldReopenHumanAttention({
+        status: "active",
+        humanTakeover: true,
+        lastMessageDirection: "inbound",
+        lastMessageContent: "Me pasás el precio?",
+        lastMessageType: "text",
+        lastMessageAt: tenMinAgo,
+        now,
+      }),
+      false,
+    );
+  });
+
+  it("reabre a los 15+ min si el cliente mandó un mensaje real sin respuesta", () => {
+    assert.equal(
+      shouldReopenHumanAttention({
+        status: "active",
+        humanTakeover: true,
+        lastMessageDirection: "inbound",
+        lastMessageContent: "Disculpe, a qué hora llegan hoy?",
+        lastMessageType: "text",
+        lastMessageAt: twentyMinAgo,
+        now,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldReopenHumanAttention({
+        status: "active",
+        humanTakeover: true,
+        lastMessageDirection: "inbound",
+        lastMessageContent: "[audio]",
+        lastMessageType: "audio",
+        lastMessageAt: twentyMinAgo,
+        now,
+      }),
+      true,
+    );
+  });
+
+  it("no reabre por stickers, reacciones o cierres cortos (gracias/ok)", () => {
+    for (const [content, type] of [
+      ["[reaction]", "reaction"],
+      ["[sticker]", "sticker"],
+      ["Gracias 🙏", "text"],
+      ["Ok", "text"],
+      ["👍", "text"],
+    ] as const) {
+      assert.equal(
+        shouldReopenHumanAttention({
+          status: "active",
+          humanTakeover: true,
+          lastMessageDirection: "inbound",
+          lastMessageContent: content,
+          lastMessageType: type,
+          lastMessageAt: twentyMinAgo,
+          now,
+        }),
+        false,
+      );
+    }
+  });
+
+  it("no reabre si el último mensaje fue saliente o no está en humanTakeover", () => {
+    assert.equal(
+      shouldReopenHumanAttention({
+        status: "active",
+        humanTakeover: true,
+        lastMessageDirection: "outbound",
+        lastMessageContent: "Listo!",
+        lastMessageType: "text",
+        lastMessageAt: twentyMinAgo,
+        now,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldReopenHumanAttention({
+        status: "active",
+        humanTakeover: false,
+        lastMessageDirection: "inbound",
+        lastMessageContent: "Hola",
+        lastMessageType: "text",
+        lastMessageAt: twentyMinAgo,
+        now,
       }),
       false,
     );

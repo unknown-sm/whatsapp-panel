@@ -165,11 +165,20 @@ export async function sendTemplate(req: Request, res: Response) {
       where: { id: conversation.id },
       data: {
         updatedAt,
+        ...(conversation.status === "waiting_agent" ? { status: "active" } : {}),
         humanTakeover: true,
         contextVars: { ...prevVars, humanTakeoverAt: updatedAt.toISOString() },
         ...(agentId && !conversation.assignedAgentId ? { assignedAgentId: agentId } : {}),
       },
     });
+    prisma.contactTags
+      .deleteMany({
+        where: {
+          contactId: conversation.contactId,
+          tag: { name: { in: ["Atender humano", "Cliente desatendido"] } },
+        },
+      })
+      .catch(() => {});
 
     const { trackOutbound } = await import("../services/session.service");
     const { cancelPendingBotReply } = await import("../services/whatsapp.service");
@@ -468,10 +477,19 @@ export async function sendMedia(req: Request, res: Response) {
       // Media enviada por un humano: también frena el bot
       data: {
         updatedAt: new Date(),
+        ...(conversation.status === "waiting_agent" ? { status: "active" } : {}),
         humanTakeover: true,
         contextVars: { ...prevMediaVars, humanTakeoverAt: new Date().toISOString() },
       },
     });
+    prisma.contactTags
+      .deleteMany({
+        where: {
+          contactId: conversation.contactId,
+          tag: { name: { in: ["Atender humano", "Cliente desatendido"] } },
+        },
+      })
+      .catch(() => {});
 
     getIo().to(conversation.id).emit("message:new", {
       ...message,
@@ -596,6 +614,7 @@ export async function sendConversationPromoResource(req: Request, res: Response)
       where: { id: conversation.id },
       data: {
         updatedAt: new Date(),
+        ...(conversation.status === "waiting_agent" ? { status: "active" } : {}),
         humanTakeover: true,
         contextVars: {
           ...prevVars,
@@ -605,6 +624,14 @@ export async function sendConversationPromoResource(req: Request, res: Response)
         },
       },
     });
+    prisma.contactTags
+      .deleteMany({
+        where: {
+          contactId: conversation.contactId,
+          tag: { name: { in: ["Atender humano", "Cliente desatendido"] } },
+        },
+      })
+      .catch(() => {});
 
     getIo().to(conversation.id).emit("message:new", {
       ...message,

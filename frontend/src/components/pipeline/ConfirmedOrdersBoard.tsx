@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -25,13 +25,20 @@ import {
   Clock,
   Copy,
   Edit3,
+  Eye,
+  EyeOff,
   GripVertical,
   MapPin,
+  Maximize2,
   MessageSquare,
+  Minimize2,
+  Package,
   Search,
   Trophy,
   Truck,
   UserCheck,
+  Volume2,
+  VolumeX,
   X,
   XCircle,
 } from "lucide-react";
@@ -358,6 +365,53 @@ function extractProductGroupLabel(dealName: string): string {
   return clean || String(dealName || "").trim();
 }
 
+function computePackingSummary(deals: Deal[]): {
+  totalOrders: number;
+  totalUnits: number;
+  items: Array<{ label: string; qty: number }>;
+} {
+  const counts = new Map<string, number>();
+  let totalUnits = 0;
+  for (const deal of deals) {
+    const rawName = String(deal.name || "").trim();
+    const qtyMatch = rawName.match(/^\s*(\d{1,3})\s*x\s*/i);
+    const qty = qtyMatch ? Math.max(1, Number(qtyMatch[1]) || 1) : 1;
+    const cleanLabel = extractProductGroupLabel(rawName.replace(/\s*\(revisar pedido\)\s*$/i, ""));
+    if (!cleanLabel) continue;
+    counts.set(cleanLabel, (counts.get(cleanLabel) || 0) + qty);
+    totalUnits += qty;
+  }
+  const items = [...counts.entries()]
+    .map(([label, qty]) => ({ label, qty }))
+    .sort((a, b) => b.qty - a.qty || a.label.localeCompare(b.label, "es"));
+  return { totalOrders: deals.length, totalUnits, items };
+}
+
+function playNewOrderChime() {
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [660, 880];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, now + idx * 0.13);
+      gain.gain.setValueAtTime(0.08, now + idx * 0.13);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.13 + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.13);
+      osc.stop(now + idx * 0.13 + 0.2);
+    });
+    window.setTimeout(() => {
+      ctx.close().catch(() => {});
+    }, 600);
+  } catch {}
+}
+
 function isReviewOrderDeal(deal: Deal): boolean {
   return (deal.tags || []).some((t) => t.toLowerCase() === "revisar-pedido");
 }
@@ -439,6 +493,30 @@ export default function ConfirmedOrdersBoard({
   const [pageSize, setPageSize] = useState<5 | 10 | 20>(10);
   const [productFilter, setProductFilter] = useState<string>("all");
   const [showCancelled, setShowCancelled] = useState(false);
+  const [hideDelivered, setHideDelivered] = useState(() => {
+    try {
+      return localStorage.getItem("ventas_hide_delivered") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [screenMode, setScreenMode] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    try {
+      return localStorage.getItem("ventas_screen_sound") !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const [clockLabel, setClockLabel] = useState(() =>
+    new Intl.DateTimeFormat("es-PY", {
+      timeZone: PY_TZ,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(new Date()),
+  );
+  const prevReadyIdsRef = useRef<Set<string> | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
   const [busyDealId, setBusyDealId] = useState<string | null>(null);
@@ -700,6 +778,103 @@ export default function ConfirmedOrdersBoard({
 
   const activeDeal = activeDealId ? deals.find((d) => d.id === activeDealId) || null : null;
 
+  const visibleColumns = useMemo(
+    () => (hideDelivered ? COLUMNS.filter((c) => c.id !== "delivered") : COLUMNS),
+    [hideDelivered],
+  );
+
+  const packingSummary = useMemo(
+    () => computePackingSummary(dealsByColumn.human_reconfirmed),
+    [dealsByColumn.human_reconfirmed],
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("ventas_hide_delivered", hideDelivered ? "true" : "false");
+    } catch {}
+  }, [hideDelivered]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("ventas_screen_sound", soundEnabled ? "true" : "false");
+    } catch {}
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    const updateClock = () => {
+      setClockLabel(
+        new Intl.DateTimeFormat("es-PY", {
+          timeZone: PY_TZ,
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }).format(new Date()),
+      );
+    };
+    const timer = window.setInterval(updateClock, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!screenMode) return;
+    let wakeLockSentinel: any = null;
+    const requestWakeLock = async () => {
+      try {
+        if ("wakeLock" in navigator) {
+          wakeLockSentinel = await (navigator as any).wakeLock.request("screen");
+        }
+      } catch {}
+    };
+    requestWakeLock();
+    document.documentElement.requestFullscreen?.().catch(() => {});
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        requestWakeLock();
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setScreenMode(false);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("keydown", onKeyDown);
+
+    const refreshTimer = window.setInterval(() => {
+      onRefreshDeals?.();
+    }, 30_000);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("keydown", onKeyDown);
+      window.clearInterval(refreshTimer);
+      try {
+        wakeLockSentinel?.release?.();
+      } catch {}
+      if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    };
+  }, [screenMode, onRefreshDeals]);
+
+  useEffect(() => {
+    const currentIds = new Set(dealsByColumn.human_reconfirmed.map((d) => d.id));
+    if (prevReadyIdsRef.current === null) {
+      prevReadyIdsRef.current = currentIds;
+      return;
+    }
+    let hasNew = false;
+    for (const id of currentIds) {
+      if (!prevReadyIdsRef.current.has(id)) {
+        hasNew = true;
+        break;
+      }
+    }
+    prevReadyIdsRef.current = currentIds;
+    if (hasNew && screenMode && soundEnabled) {
+      playNewOrderChime();
+    }
+  }, [dealsByColumn.human_reconfirmed, screenMode, soundEnabled]);
+
   async function handleStageMove(deal: Deal, targetStage: ConfirmedOrderStage) {
     const current = deriveConfirmedOrderStage(deal);
     if (current === targetStage) return;
@@ -729,7 +904,68 @@ export default function ConfirmedOrdersBoard({
   }
 
   return (
-    <div className="space-y-4">
+    <div
+      className={
+        screenMode
+          ? "fixed inset-0 z-50 bg-background overflow-y-auto p-3 sm:p-4 space-y-3"
+          : "space-y-4"
+      }
+    >
+      {screenMode && (
+        <div className="rounded-xl border border-violet-500/35 bg-violet-500/8 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-ink">
+              <Maximize2 size={13} className="text-violet-500" />
+              Modo Pantalla · Despacho 24/7
+            </span>
+            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-border text-ink tabular-nums">
+              {clockLabel} hs
+            </span>
+            <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+              Auto 30s
+            </span>
+            <span className="hidden sm:inline text-[11px] text-ink-2">
+              Por coordinar ({dealsByColumn.bot_confirmed.length}) · Listo ({dealsByColumn.human_reconfirmed.length}) · En camino ({dealsByColumn.in_transit.length})
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setHideDelivered((v) => !v)}
+              className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
+                hideDelivered
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  : "border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink"
+              }`}
+              title="Mostrar u ocultar columna Entregado / Cobrado"
+            >
+              {hideDelivered ? <Eye size={12} /> : <EyeOff size={12} />}
+              Entregados ({dealsByColumn.delivered.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSoundEnabled((v) => !v)}
+              className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
+                soundEnabled
+                  ? "border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300"
+                  : "border-border bg-[var(--bg-surface)] text-ink-3"
+              }`}
+              title="Alerta sonora suave cuando entra un pedido a Listo para Despacho"
+            >
+              {soundEnabled ? <Volume2 size={12} /> : <VolumeX size={12} />}
+              {soundEnabled ? "Sonido" : "Silencio"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setScreenMode(false)}
+              className="h-7 px-2.5 rounded-lg text-[11.5px] font-semibold border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-300 hover:bg-rose-500/20 inline-flex items-center gap-1"
+            >
+              <Minimize2 size={12} />
+              Salir
+            </button>
+          </div>
+        </div>
+      )}
       {error && (
         <div
           role="alert"
@@ -861,6 +1097,7 @@ export default function ConfirmedOrdersBoard({
       )}
 
       {/* ── Tarjetas de urgencia clicables ── */}
+      {!screenMode && (
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <button
           type="button"
@@ -936,8 +1173,10 @@ export default function ConfirmedOrdersBoard({
           <p className="text-[11px] text-ink-3 mt-0.5">Pendientes de ubicación</p>
         </button>
       </div>
+      )}
 
       {/* ── Barra de ventana de tiempo, filtros, orden y buscador ── */}
+      {!screenMode && (
       <div className="card p-3 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1014,6 +1253,28 @@ export default function ConfirmedOrdersBoard({
             >
               {showCancelled ? "Ocultar cancelados" : "Ver cancelados"}
             </button>
+            <button
+              type="button"
+              onClick={() => setHideDelivered((v) => !v)}
+              className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium border inline-flex items-center gap-1 transition-colors ${
+                hideDelivered
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                  : "border-border text-ink-2 hover:text-ink hover:bg-[var(--bg-hover)]"
+              }`}
+              title="Ocultar la columna Entregado / Cobrado para ampliar las 3 columnas operativas"
+            >
+              {hideDelivered ? <Eye size={12} /> : <EyeOff size={12} />}
+              {hideDelivered ? `Entregados (${dealsByColumn.delivered.length})` : "Ocultar entregados"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setScreenMode(true)}
+              className="h-7 px-2.5 rounded-full text-[11.5px] font-semibold border border-violet-500/45 bg-violet-500/10 text-violet-700 dark:text-violet-300 hover:bg-violet-500/20 inline-flex items-center gap-1 transition-colors"
+              title="Abrir en pantalla completa para tablet 24/7 con auto-refresco cada 30s"
+            >
+              <Maximize2 size={12} />
+              Modo Pantalla
+            </button>
             {(urgencyFilter !== "all" || typeFilter !== "all" || productFilter !== "all") && (
               <button
                 type="button"
@@ -1075,16 +1336,42 @@ export default function ConfirmedOrdersBoard({
           </div>
         </div>
       </div>
+      )}
 
-      {/* ── Tablero Kanban Amplio de 4 columnas ── */}
+      {/* ── Resumen automático "Para armar ahora" (Listo para Despacho) ── */}
+      {packingSummary.totalOrders > 0 && (
+        <div className="rounded-xl border border-blue-500/35 bg-blue-500/8 px-3.5 py-2.5 flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 dark:text-blue-300 flex-shrink-0">
+            <Package size={14} />
+            Para armar ahora ({packingSummary.totalOrders} pedidos · {packingSummary.totalUnits} u.):
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {packingSummary.items.map((item) => (
+              <span
+                key={item.label}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--bg-surface)] border border-blue-500/30 text-[11.5px] font-semibold text-ink"
+              >
+                <span className="text-blue-600 dark:text-blue-400 tabular-nums">{item.qty}×</span>
+                <span>{item.label}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* ── Tablero Kanban Amplio (3 o 4 columnas) ── */}
       <DndContext
         sensors={sensors}
         collisionDetection={pointerFirstCollision}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
       >
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
-          {COLUMNS.map((col) => (
+        <div
+          className={`grid grid-cols-1 md:grid-cols-2 ${
+            visibleColumns.length === 3 ? "lg:grid-cols-3" : "xl:grid-cols-4"
+          } gap-4 items-start`}
+        >
+          {visibleColumns.map((col) => (
             <ConfirmedColumn
               key={col.id}
               column={col}

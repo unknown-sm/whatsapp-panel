@@ -6,7 +6,7 @@ import {
   shouldReopenHumanAttention,
 } from "../src/services/whatsapp.service";
 import { buildContactSearchWhere } from "../src/services/conversation.service";
-import { inferOrderDetailsFromChat } from "../src/services/pipeline.service";
+import { computeGpsReviewDealTags, inferOrderDetailsFromChat } from "../src/services/pipeline.service";
 import { classifyCity } from "../src/services/sales-tools.service";
 import { detectStageAndZone } from "../src/services/prompt-context.service";
 import { stripLegacyBankLinesWhenOverrideSet } from "../src/services/ai.service";
@@ -305,5 +305,49 @@ describe("shouldReopenHumanAttention (Opción B: 15 min)", () => {
       }),
       false,
     );
+  });
+});
+
+describe("computeGpsReviewDealTags (auto Listo para Despacho)", () => {
+  it("pasa directo a Listo para Despacho cuando hay GPS + monto de resumen/chat en zona diaria", () => {
+    const tags = computeGpsReviewDealTags({
+      existingTags: ["pedido-bot", "revision-manual", "revisar-pedido", "falta-gps"],
+      value: 100_000,
+      inferredSource: "summary",
+      hasGps: true,
+      isEncomienda: false,
+      isGroupedZone: false,
+      isRescheduled: false,
+    });
+    assert.ok(tags.includes("reconfirmado-humano"));
+    assert.ok(!tags.includes("revision-manual"));
+    assert.ok(!tags.includes("revisar-pedido"));
+    assert.ok(!tags.includes("falta-gps"));
+  });
+
+  it("pasa a Listo para Despacho pero conserva revisar-pedido si el monto es solo default 1x", () => {
+    const tags = computeGpsReviewDealTags({
+      existingTags: ["pedido-bot", "revision-manual", "revisar-pedido"],
+      value: 100_000,
+      inferredSource: "promo_default_1x",
+      hasGps: true,
+    });
+    assert.ok(tags.includes("reconfirmado-humano"));
+    assert.ok(!tags.includes("revision-manual"));
+    assert.ok(tags.includes("revisar-pedido"));
+  });
+
+  it("mantiene en Por coordinar si monto es 0, es encomienda o está reprogramado", () => {
+    for (const opts of [
+      { value: 0, hasGps: true },
+      { value: 100_000, hasGps: true, isEncomienda: true },
+      { value: 100_000, hasGps: true, isRescheduled: true },
+      { value: 100_000, hasGps: false },
+    ]) {
+      const tags = computeGpsReviewDealTags(opts);
+      assert.ok(tags.includes("revision-manual"));
+      assert.ok(tags.includes("revisar-pedido"));
+      assert.ok(!tags.includes("reconfirmado-humano"));
+    }
   });
 });

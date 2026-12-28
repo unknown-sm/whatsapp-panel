@@ -14,6 +14,11 @@ import {
 } from "./meta-conversions.service";
 import { getDispatchConfig, getDispatchWindowStatus, getParaguayClockNow, isEncomiendaText, type DispatchWindowStatus } from "./dispatch.service";
 import { extractPromoPricingOverrides, formatActivePromoPrompt } from "./promo.service";
+import {
+  DEFAULT_DELIVERY_ZONES_CONFIG,
+  getDeliveryZonesConfig,
+  matchDeliveryZone,
+} from "./delivery-zones.service";
 
 export function inferStageKind(stage: { name?: string | null; kind?: string | null }): "won" | "lost" | "open" {
   if (stage.kind === "won" || stage.kind === "lost" || stage.kind === "open") {
@@ -1579,6 +1584,46 @@ async function resolveInferredOrderForContact(
   }
 }
 
+export function computeGpsReviewDealTags(params: {
+  existingTags?: string[] | null;
+  value: number;
+  inferredSource?: InferredChatOrder["source"];
+  hasGps: boolean;
+  isEncomienda?: boolean;
+  isGroupedZone?: boolean;
+  isRescheduled?: boolean;
+}): string[] {
+  const tags = Array.from(new Set(["pedido-bot", ...(params.existingTags || [])]));
+  const readyForDispatch =
+    params.value > 0 &&
+    params.hasGps &&
+    !params.isEncomienda &&
+    !params.isGroupedZone &&
+    !params.isRescheduled;
+
+  if (readyForDispatch) {
+    let next = tags.filter((t) => {
+      const l = t.toLowerCase();
+      if (l === TAG_MANUAL_REVIEW) return false;
+      if (/falta[- ]?gps/i.test(l)) return false;
+      if (l === TAG_REVIEW_ORDER && params.inferredSource !== "promo_default_1x") return false;
+      return true;
+    });
+    if (!next.some((t) => t.toLowerCase() === TAG_HUMAN_RECONFIRMED)) {
+      next.push(TAG_HUMAN_RECONFIRMED);
+    }
+    return next;
+  }
+
+  if (!tags.some((t) => t.toLowerCase() === TAG_MANUAL_REVIEW)) {
+    tags.push(TAG_MANUAL_REVIEW);
+  }
+  if (!tags.some((t) => t.toLowerCase() === TAG_REVIEW_ORDER)) {
+    tags.push(TAG_REVIEW_ORDER);
+  }
+  return tags;
+}
+
 export async function createReviewDealForUnlinkedGps(params: {
   contactId: string;
   contactName?: string | null;
@@ -1611,19 +1656,45 @@ export async function createReviewDealForUnlinkedGps(params: {
     openStages[0] ||
     pipeline.stages[0];
 
-  const inferred = await resolveInferredOrderForContact(params.contactId, params.productHint);
+  const [inferred, contactRow, deliveryZones] = await Promise.all([
+    resolveInferredOrderForContact(params.contactId, params.productHint),
+    prisma.contact
+      .findUnique({
+        where: { id: params.contactId },
+        select: { latitude: true, address: true, locationName: true },
+      })
+      .catch(() => null),
+    getDeliveryZonesConfig(params.orgId || "").catch(() => DEFAULT_DELIVERY_ZONES_CONFIG),
+  ]);
   const dealTitle =
     inferred.value > 0 && inferred.productName
       ? inferred.productName
       : params.productHint?.trim()
         ? `${params.productHint.trim()} (revisar pedido)`
         : "Pedido con GPS — revisar chat";
-  const baseNote =
-    params.reason?.trim() ||
-    "Cliente envió ubicación GPS sin ficha de pedido registrada. Revisar chat para confirmar producto y monto.";
+  const hasGps = contactRow?.latitude !== null && contactRow?.latitude !== undefined;
+  const haystack = [dealTitle, params.locationLabel, contactRow?.address, contactRow?.locationName]
+    .filter(Boolean)
+    .join(" ");
+  const isEnc = isEncomiendaText(haystack);
+  const isGrouped = matchDeliveryZone(haystack, deliveryZones).zone === "grouped";
+  const dealTags = computeGpsReviewDealTags({
+    value: inferred.value,
+    inferredSource: inferred.source,
+    hasGps,
+    isEncomienda: isEnc,
+    isGroupedZone: isGrouped,
+  });
+  const isAutoReady = dealTags.includes(TAG_HUMAN_RECONFIRMED);
+  const baseNote = isAutoReady
+    ? inferred.source === "summary"
+      ? "Pedido confirmado con GPS (resumen previo + ubicación)."
+      : params.reason?.trim() || "Pedido con GPS detectado desde el chat."
+    : params.reason?.trim() ||
+      "Cliente envió ubicación GPS sin ficha de pedido registrada. Revisar chat para confirmar producto y monto.";
   const inferredNote =
-    inferred.value > 0
-      ? ` Monto estimado automáticamente desde el chat (Gs. ${Math.round(inferred.value).toLocaleString("es-PY")}) — verificar antes de despachar.`
+    inferred.value > 0 && inferred.source !== "summary"
+      ? ` Monto detectado desde el chat (Gs. ${Math.round(inferred.value).toLocaleString("es-PY")}) — verificar antes de despachar.`
       : "";
   const noteText = params.locationLabel?.trim()
     ? `${baseNote} Ubicación: ${params.locationLabel.trim()}.${inferredNote}`
@@ -1641,7 +1712,7 @@ export async function createReviewDealForUnlinkedGps(params: {
       status: "OPEN",
       priority: "HIGH",
       source: "gps_review",
-      tags: ["pedido-bot", TAG_MANUAL_REVIEW, TAG_REVIEW_ORDER],
+      tags: dealTags,
       notes: noteText,
       ...(params.createdAt ? { createdAt: params.createdAt } : {}),
     },
@@ -1726,54 +1797,120 @@ export async function findUnlinkedGpsContacts(orgId: string, days = 3) {
 export async function backfillZeroValueReviewDeals(
   orgId?: string,
 ): Promise<{ checked: number; updated: number }> {
-  const zeroDeals = await prisma.deal.findMany({
+  const candidates = await prisma.deal.findMany({
     where: {
       ...(orgId ? { orgId } : {}),
       status: "OPEN",
-      value: 0,
       contactId: { not: null },
-      OR: [{ source: "gps_review" }, { tags: { has: TAG_REVIEW_ORDER } }],
+      OR: [
+        { value: 0, source: "gps_review" },
+        { value: 0, tags: { has: TAG_REVIEW_ORDER } },
+        { source: "gps_review", tags: { has: TAG_MANUAL_REVIEW } },
+      ],
+    },
+    include: {
+      contact: {
+        select: { latitude: true, address: true, locationName: true },
+      },
     },
     orderBy: { createdAt: "desc" },
-    take: 50,
+    take: 60,
   });
 
+  const zonesCache = new Map<string, Awaited<ReturnType<typeof getDeliveryZonesConfig>>>();
+  const todayKey = getParaguayDateKey(new Date());
   let updated = 0;
-  for (const deal of zeroDeals) {
+
+  for (const deal of candidates) {
     if (!deal.contactId) continue;
+    const currentTags = deal.tags || [];
+    const lowerTags = currentTags.map((t) => t.toLowerCase());
+    if (lowerTags.includes(TAG_IN_TRANSIT)) continue;
+
     const cleanBase = String(deal.name || "").replace(/\s*\(revisar pedido\)\s*$/i, "").trim();
     const inferred = await resolveInferredOrderForContact(
       deal.contactId,
       cleanBase && !/pedido con gps/i.test(cleanBase) ? cleanBase : null,
     );
-    if (!(inferred.value > 0)) continue;
 
+    const finalValue = deal.value > 0 ? deal.value : inferred.value;
     const nextName =
-      inferred.productName && inferred.productName.trim()
+      deal.value === 0 && inferred.value > 0 && inferred.productName?.trim()
         ? inferred.productName.trim()
-        : cleanBase || deal.name;
-    const estNote = `Monto estimado automáticamente desde el chat (Gs. ${Math.round(inferred.value).toLocaleString("es-PY")}) — verificar antes de despachar.`;
-    const nextNotes = deal.notes
-      ? deal.notes.includes("Monto estimado automáticamente")
-        ? deal.notes
-        : `${deal.notes} ${estNote}`
-      : estNote;
+        : deal.value > 0 && /\(revisar pedido\)/i.test(deal.name || "")
+          ? cleanBase || deal.name
+          : deal.name;
+
+    const orgKey = deal.orgId || orgId || "";
+    let deliveryZones = zonesCache.get(orgKey);
+    if (!deliveryZones) {
+      deliveryZones = await getDeliveryZonesConfig(orgKey).catch(() => DEFAULT_DELIVERY_ZONES_CONFIG);
+      zonesCache.set(orgKey, deliveryZones);
+    }
+
+    const haystack = [nextName, deal.notes, deal.contact?.address, deal.contact?.locationName]
+      .filter(Boolean)
+      .join(" ");
+    const isEnc = isEncomiendaText(haystack);
+    const isGrouped = matchDeliveryZone(haystack, deliveryZones).zone === "grouped";
+    const isRescheduled =
+      lowerTags.includes(TAG_RESCHEDULED) ||
+      lowerTags.includes(TAG_UNDATED_DEFER) ||
+      Boolean(deal.expectedCloseDate && getParaguayDateKey(deal.expectedCloseDate) > todayKey);
+
+    const nextTags = computeGpsReviewDealTags({
+      existingTags: currentTags,
+      value: finalValue,
+      inferredSource: deal.value > 0 && inferred.source === "none" ? undefined : inferred.source,
+      hasGps: deal.contact?.latitude !== null && deal.contact?.latitude !== undefined,
+      isEncomienda: isEnc,
+      isGroupedZone: isGrouped,
+      isRescheduled,
+    });
+
+    const tagsChanged =
+      nextTags.length !== currentTags.length ||
+      nextTags.some((t, idx) => t !== currentTags[idx]);
+    const valueChanged = finalValue !== deal.value;
+    const nameChanged = nextName !== deal.name;
+
+    if (!tagsChanged && !valueChanged && !nameChanged) continue;
+
+    const estNote =
+      valueChanged && finalValue > 0
+        ? `Monto estimado automáticamente desde el chat (Gs. ${Math.round(finalValue).toLocaleString("es-PY")}) — verificar antes de despachar.`
+        : "";
+    const nextNotes = estNote
+      ? deal.notes
+        ? deal.notes.includes("Monto estimado automáticamente")
+          ? deal.notes
+          : `${deal.notes} ${estNote}`
+        : estNote
+      : deal.notes;
 
     await prisma.deal.update({
       where: { id: deal.id },
       data: {
-        value: inferred.value,
+        value: finalValue,
         name: nextName,
         notes: nextNotes,
+        tags: nextTags,
       },
     });
+    if (lowerTags.includes(TAG_REVIEW_ORDER) && !nextTags.some((t) => t.toLowerCase() === TAG_REVIEW_ORDER)) {
+      prisma.contactTags
+        .deleteMany({
+          where: { contactId: deal.contactId, tag: { name: "Revisar pedido" } },
+        })
+        .catch(() => {});
+    }
     updated += 1;
     try {
       getIo().emit("deal:updated", { contactId: deal.contactId, dealId: deal.id });
     } catch {}
   }
 
-  return { checked: zeroDeals.length, updated };
+  return { checked: candidates.length, updated };
 }
 
 export async function recoverUnlinkedGpsDeals(orgId: string, days = 3) {

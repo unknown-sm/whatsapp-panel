@@ -340,7 +340,7 @@ export function extractCustomerNameFromOrderSummary(text: string): string | null
 
 const NAME_STOPWORDS = new Set([
   "de", "del", "la", "el", "los", "las", "en", "para", "por", "con", "sin",
-  "cliente", "asuncion", "luque", "capiata", "san", "lorenzo", "lambare",
+  "cliente", "asuncion", "luque", "capiata", "augusto", "saldivar", "san", "lorenzo", "lambare",
   "fernando", "mora", "mariano", "roque", "alonso", "nemby", "villa", "elisa",
   "limpio", "itagua", "itaugua", "ypane", "aregua", "encarnacion", "concepcion",
   "ciudad", "este", "oviedo", "villarrica", "caaguazu", "quiero", "necesito",

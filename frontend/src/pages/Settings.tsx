@@ -1382,6 +1382,7 @@ function AISettings() {
     humanOpenHour: 8,
     humanCloseHour: 19,
     botReplyDelaySeconds: 30,
+    transferPaymentInfo: "",
   });
   const [handoffLoading, setHandoffLoading] = useState(true);
   const [handoffSaving, setHandoffSaving] = useState(false);
@@ -1513,7 +1514,7 @@ function AISettings() {
     setHandoffLoading(true);
     try {
       const { data }: any = await api.get("/api/ai/handoff-settings");
-      if (data?.settings) setHandoffSettings({ botReplyDelaySeconds: 30, ...data.settings });
+      if (data?.settings) setHandoffSettings({ botReplyDelaySeconds: 30, transferPaymentInfo: "", ...data.settings });
     } catch {}
     finally { setHandoffLoading(false); }
   }
@@ -1523,7 +1524,7 @@ function AISettings() {
     setHandoffNotice(null);
     try {
       const { data }: any = await api.put("/api/ai/handoff-settings", handoffSettings);
-      if (data?.settings) setHandoffSettings({ botReplyDelaySeconds: 30, ...data.settings });
+      if (data?.settings) setHandoffSettings({ botReplyDelaySeconds: 30, transferPaymentInfo: "", ...data.settings });
       setHandoffNotice({ ok: true, text: "Ajustes guardados: se aplican al instante sin reiniciar el servidor." });
     } catch (e: any) {
       setHandoffNotice({ ok: false, text: "Error: " + (e.response?.data?.error || e.message) });
@@ -2216,6 +2217,23 @@ function AISettings() {
           </div>
           <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
             Espera este tiempo agrupando mensajes seguidos del cliente (nombre, ciudad, GPS, dudas) antes de responder, para cargar mejor los datos en las fichas. Se aplica al instante al guardar.
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
+          <p className="text-xs font-semibold flex items-center gap-1.5" style={{ color: "var(--text-secondary)" }}>
+            Datos para transferencia / Alias
+          </p>
+          <textarea
+            rows={3}
+            value={handoffSettings.transferPaymentInfo}
+            onChange={(e) => setHandoffSettings({ ...handoffSettings, transferPaymentInfo: e.target.value })}
+            disabled={!isAdmin}
+            placeholder="Ej: Banco Itaú — Alias: ... · Cuenta: ... · Titular: ... · CI: ..."
+            className="input w-full rounded-xl text-sm font-mono"
+          />
+          <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+            Fuente de verdad #1: al guardar tus cuentas vigentes acá, el bot ignora cualquier banco viejo (como Ueno Bank) que haya quedado en documentos anteriores. En encomiendas al interior los pasa automáticamente al confirmar junto con fotos de respaldo; en delivery solo si el cliente los pide.
           </p>
         </div>
 

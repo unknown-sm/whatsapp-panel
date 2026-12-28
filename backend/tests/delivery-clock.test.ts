@@ -231,6 +231,7 @@ describe("getParaguayHumanAttentionStatus & horario comercial", () => {
       humanOpenHour: 8,
       humanCloseHour: 19,
       botReplyDelaySeconds: 30,
+      transferPaymentInfo: "",
     });
 
     assert.deepEqual(
@@ -248,7 +249,13 @@ describe("getParaguayHumanAttentionStatus & horario comercial", () => {
         humanOpenHour: 10,
         humanCloseHour: 11,
         botReplyDelaySeconds: 30,
+        transferPaymentInfo: "",
       },
+    );
+
+    assert.equal(
+      normalizeHandoffPolicyConfig({ transferPaymentInfo: "  Banco Itaú — Alias: 12345  " }).transferPaymentInfo,
+      "Banco Itaú — Alias: 12345",
     );
 
     assert.equal(

@@ -19,7 +19,8 @@ export const PAID_DELIVERY_GS = 15_000;
 
 const DAILY_CITIES = [
   "asuncion", "san lorenzo", "luque", "fernando de la mora", "lambare",
-  "capiata", "mariano roque alonso", "villa elisa", "nemby", "san antonio",
+  "capiata", "j augusto saldivar", "julian augusto saldivar", "augusto saldivar", "j a saldivar", "ja saldivar",
+  "mariano roque alonso", "villa elisa", "nemby", "san antonio",
 ];
 
 export type DeliveryType =
@@ -78,7 +79,8 @@ export function classifyCity(
   const z = matchDeliveryZone(c, zones);
   if (z.zone === "grouped") return { type: "grouped", city: z.matchedCity };
   if (z.zone === "confirm") return { type: "confirm", city: z.matchedCity };
-  if (DAILY_CITIES.some((d) => new RegExp(`\\b${d}\\b`).test(c))) return { type: "daily", city };
+  const cClean = c.replace(/\./g, " ").replace(/\s+/g, " ").trim();
+  if (DAILY_CITIES.some((d) => new RegExp(`\\b${d}\\b`).test(cClean))) return { type: "daily", city };
   return { type: "interior", city };
 }
 

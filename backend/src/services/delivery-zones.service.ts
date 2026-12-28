@@ -22,7 +22,7 @@ const CITY_ALIASES: Record<string, string[]> = {
 };
 
 const DAILY_ZONE_CITY_RE =
-  /\b(?:asuncion|luque|san\s+lorenzo|fernando\s+de\s+la\s+mora|lambare|mariano\s+roque\s+alonso|villa\s+elisa|nemby|capiata|san\s+antonio)\b/i;
+  /\b(?:asuncion|luque|san\s+lorenzo|fernando\s+de\s+la\s+mora|lambare|mariano\s+roque\s+alonso|villa\s+elisa|nemby|capiata|j\.?\s*augusto\s+saldivar|julian\s+augusto\s+saldivar|augusto\s+saldivar|j\.?\s*a\.?\s*saldivar|san\s+antonio)\b/i;
 
 export function normalizeCityText(text: string): string {
   return String(text || "")

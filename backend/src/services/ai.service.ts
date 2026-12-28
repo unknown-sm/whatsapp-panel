@@ -271,6 +271,7 @@ export interface HandoffPolicyConfig {
   humanOpenHour: number;
   humanCloseHour: number;
   botReplyDelaySeconds: number;
+  transferPaymentInfo: string;
 }
 
 export const DEFAULT_HANDOFF_POLICY: HandoffPolicyConfig = {
@@ -280,6 +281,7 @@ export const DEFAULT_HANDOFF_POLICY: HandoffPolicyConfig = {
   humanOpenHour: 8,
   humanCloseHour: 19,
   botReplyDelaySeconds: 30,
+  transferPaymentInfo: "",
 };
 
 const HANDOFF_POLICY_CACHE_TTL_MS = 30_000;
@@ -328,6 +330,9 @@ export function normalizeHandoffPolicyConfig(raw: any): HandoffPolicyConfig {
       : DEFAULT_HANDOFF_POLICY.botReplyDelaySeconds;
   const botReplyDelaySeconds = Math.min(120, Math.max(3, Math.round(delayBase)));
 
+  const transferPaymentInfo =
+    typeof raw?.transferPaymentInfo === "string" ? raw.transferPaymentInfo.trim().slice(0, 600) : "";
+
   return {
     autoResumeEnabled,
     inactivityHours,
@@ -335,7 +340,28 @@ export function normalizeHandoffPolicyConfig(raw: any): HandoffPolicyConfig {
     humanOpenHour,
     humanCloseHour,
     botReplyDelaySeconds,
+    transferPaymentInfo,
   };
+}
+
+const LEGACY_BANK_LINE_RE =
+  /\b(?:ueno\s*bank|ueno\b|banco\s+familiar|banco\s+ita[uú]|eko\b|cbu|cvu)\b|(?:^|[\s•*🏦🐢👤-])(?:alias|cuenta(?:\s+corriente|\s+de\s+ahorro)?|titular|ci\s*\/?\s*ruc)\s*[:\-]/i;
+
+/**
+ * Cuando hay datos bancarios vigentes configurados en Ajustes, quita líneas viejas
+ * de bancos/alias/cuentas del prompt o conocimiento para evitar filtrar bancos dados de baja (ej. Ueno Bank).
+ */
+export function stripLegacyBankLinesWhenOverrideSet(
+  text: string,
+  transferPaymentInfo?: string | null,
+): string {
+  if (!text || !transferPaymentInfo?.trim()) return text;
+  return text
+    .split(/\r?\n/)
+    .filter((line) => !LEGACY_BANK_LINE_RE.test(line))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 function handoffPolicyKey(orgId?: string | null): string {
@@ -605,6 +631,7 @@ export function buildConversationStateGuard(
     humanCloseHour?: number;
     hasEncomiendaProofs?: boolean;
     encomiendaProofsAlreadySent?: boolean;
+    transferPaymentInfo?: string;
     deliveryZones?: DeliveryZonesConfig;
     disableTools?: boolean;
   },
@@ -930,6 +957,7 @@ export async function generateResponse(
     dispatchClosedAtLabel?: string | null;
     hasEncomiendaProofs?: boolean;
     encomiendaProofsAlreadySent?: boolean;
+    transferPaymentInfo?: string;
     deliveryZones?: DeliveryZonesConfig;
     disableTools?: boolean;
     disableFallback?: boolean;
@@ -942,7 +970,11 @@ export async function generateResponse(
   const messageSystemPrompts = messages
     .filter((m) => m.role === "system" && m.content?.trim())
     .map((m) => m.content.trim());
+  const paymentOverride = options?.transferPaymentInfo?.trim() || "";
   let systemPrompt = [options?.systemPrompt?.trim(), ...messageSystemPrompts].filter(Boolean).join("\n\n");
+  if (paymentOverride && systemPrompt) {
+    systemPrompt = stripLegacyBankLinesWhenOverrideSet(systemPrompt, paymentOverride);
+  }
   const maxTokens = options?.maxTokens || 1024;
 
   if (options?.botId) {
@@ -950,8 +982,11 @@ export async function generateResponse(
       options.knowledge !== undefined ? Promise.resolve(options.knowledge) : getKnowledgeContent(options.botId),
       options.liveInventory !== undefined ? Promise.resolve(options.liveInventory) : getLiveInventoryContext(messages),
     ]);
-    if (knowledge) {
-      systemPrompt += `\n\n## Conocimiento del negocio\n${knowledge}`;
+    const effectiveKnowledge = paymentOverride
+      ? stripLegacyBankLinesWhenOverrideSet(knowledge, paymentOverride)
+      : knowledge;
+    if (effectiveKnowledge) {
+      systemPrompt += `\n\n## Conocimiento del negocio\n${effectiveKnowledge}`;
       systemPrompt += `\n\n## Reglas para productos e imágenes
 - Cuando el cliente consulte o elija UN producto concreto disponible (o cuando solo haya UNA opción disponible del producto consultado), usa SIEMPRE su IMAGEN_PRODUCTO y añade al final UNA línea: [[IMAGEN:url_exacta]]. En conocimiento antiguo también puedes usar una URL exacta de IMAGENES_PRODUCTO.
 - Cuando el cliente consulte por DOS productos concretos juntos (ej. "vitamina b12 y citrato de potasio" o "omega 3 y espirulina"), incluye hasta **2** líneas [[IMAGEN:url_exacta]] al final (una por cada producto DISPONIBLE consultado; NUNCA incluyas imagen de un producto AGOTADO).
@@ -980,6 +1015,9 @@ export async function generateResponse(
     }
     if (options.customerContextPrompt) {
       systemPrompt += `\n\n${options.customerContextPrompt}`;
+    }
+    if (paymentOverride) {
+      systemPrompt += `\n\n## Datos bancarios / Alias VIGENTES para transferencias (FUENTE DE VERDAD #1)\n${paymentOverride}\nREGLA ABSOLUTA: Usá ÚNICAMENTE estos datos bancarios vigentes. IGNORÁ cualquier banco, alias o número de cuenta distinto que figure en documentos viejos. En delivery (Asunción y alrededores) pásalos SOLO si el cliente pide pagar antes o pide el alias; en encomiendas al interior pásalos SIEMPRE en el mensaje de cierre (o apenas el cliente pida el alias).`;
     }
     const deliveryZonesBlock = formatDeliveryZonesPrompt(options?.deliveryZones);
     systemPrompt += `\n\n${formatParaguayDeliveryClock(new Date(), {
@@ -1073,9 +1111,9 @@ export async function generateResponse(
   • *Interior del país (encomienda):* se abona previamente por transferencia o QR antes del despacho.
   Y preguntale: ¿Desde qué ciudad nos escribís?
 - PAGOS EN DELIVERY (Asunción y alrededores): el 99% paga al recibir, por lo que **la forma de pago NO es prioritaria ni amerita un mensaje aparte ni insistencia**. Prioriza siempre confirmar **producto, cantidad, ciudad y nombre y apellido** para poder mostrar el resumen; basta mencionar de paso que *"pagás al recibir (efectivo o transferencia)"* sin frenar el cierre con una pregunta exclusiva sobre el método de pago. NUNCA ofrezcas ni envíes cuentas bancarias, alias ni pidas comprobante por adelantado a menos que el cliente los pida expresamente (hacerlo sin que lo pidan genera nerviosismo y fricción). NO menciones QR ni tarjeta/POS por iniciativa propia; ofrécelos (QR o tarjeta con POS del delivery) ÚNICAMENTE si el cliente pregunta o solicita pagar con otro medio. NO manejamos link de pago ni giros. Solo si el cliente pide pagar antes o pide los datos bancarios, pásaselos.
-- PAGOS EN ENCOMIENDA (Interior del país): en encomiendas al interior NO existe pago al recibir ni pago en casa, y tampoco aceptamos giros ni link de pago ni tarjeta (el POS es solo para el delivery). Antes de dar por cerrado el pedido al interior, aclara que se abona previamente por *transferencia bancaria o QR* antes de despachar (y si está de acuerdo, pásale los datos de pago). Si el cliente pide "pagar al recibir", "giro", "tarjeta" o "link de pago" para el interior, aclárale con amabilidad que no está disponible y que para encomiendas al interior se abona previo al despacho.
+- PAGOS EN ENCOMIENDA (Interior del país): en encomiendas al interior NO existe pago al recibir ni pago en casa, y tampoco aceptamos giros ni link de pago ni tarjeta (el POS es solo para el delivery). Antes de dar por cerrado el pedido al interior, aclara que se abona previamente por *transferencia bancaria o QR* antes de despachar. Al confirmar el pedido por encomienda (o si el cliente elige transferencia o pide el alias), incluí SIEMPRE el *alias / datos bancarios vigentes* en el MISMO mensaje de confirmación ANTES de pedir el comprobante. **PROHIBIDO** decir "cuando hagas la transferencia pasame el comprobante" sin haber pasado antes el alias o los datos bancarios en ese mismo mensaje o en uno previo. Si los datos bancarios no estuvieran configurados, aclarale que una vendedora le pasará el alias en el horario de atención (sin pedirle comprobante todavía). Si el cliente pide "pagar al recibir", "giro", "tarjeta" o "link de pago" para el interior, aclárale con amabilidad que no está disponible y que para encomiendas al interior se abona previo al despacho.
 - **BARRIOS SIN CIUDAD (Paraguay):** si el cliente menciona únicamente un *barrio* o zona sin indicar la ciudad y no es inequívocamente de Asunción (ej. *Barrio Obrero*, *Sajonia*, *Villa Morra*, *Carmelitas*) o si el nombre puede existir en varias ciudades (ej. *San Miguel*, *Fátima*, *San Isidro*, *Santa Rosa*, *Centro*, *Las Mercedes*), **NO adivines ni asumas la ciudad**: preguntale en una sola línea amable *"¿De qué ciudad sería ese barrio así te confirmo el envío?"* antes de ofrecer delivery gratis o encomienda.
-- **DELIVERY GRATIS OBLIGATORIO ≥ 150.000 Gs. (Asunción y alrededores):** En Asunción, San Lorenzo, Luque, Fernando de la Mora, Lambaré, Capiatá, Mariano Roque Alonso, Villa Elisa, Ñemby y San Antonio, SIEMPRE que el total del pedido sea **150.000 Gs. o más** (o incluya un producto/combo con delivery gratis), el delivery es **100% GRATIS**. PROHIBIDO escribir "delivery 15.000 Gs." ni cobrar costo de delivery en pedidos desde 150.000 Gs.
+- **DELIVERY GRATIS OBLIGATORIO ≥ 150.000 Gs. (Asunción y alrededores):** En Asunción, San Lorenzo, Luque, Fernando de la Mora, Lambaré, Capiatá, J. Augusto Saldívar, Mariano Roque Alonso, Villa Elisa, Ñemby y San Antonio, SIEMPRE que el total del pedido sea **150.000 Gs. o más** (o incluya un producto/combo con delivery gratis), el delivery es **100% GRATIS**. PROHIBIDO escribir "delivery 15.000 Gs." ni cobrar costo de delivery en pedidos desde 150.000 Gs.
 - UBICACIÓN EN DELIVERY (Asunción y alrededores): respeta la Secuencia obligatoria de cierre arriba (nunca pidas la ubicación antes de que el cliente confirme el resumen del pedido).
   * Si el cliente hace preguntas intermedias (sobre instalación, producto, precio u horario) después de haberle pedido la ubicación, responde solo su consulta: NO repitas el pedido de ubicación ni vuelvas a pedir datos que ya dio (como el nombre).
   * Si el cliente SÍ envía el pin de ubicación GPS (verás '[Ubicación GPS de WhatsApp recibida: ...]' en sus mensajes): cierra y confirma el pedido normalmente indicando el día/tarde de entrega.
@@ -1086,6 +1124,8 @@ export async function generateResponse(
 ## Cumplimiento de políticas de WhatsApp (Suplementos y bienestar)
 - NUNCA hagas afirmaciones médicas ni terapéuticas: PROHIBIDO decir que un suplemento "cura", "sana", "trata", "elimina" o "previene" enfermedades (diabetes, cáncer, artritis, depresión, hipertensión, colesterol, triglicéridos, infecciones, parásitos, etc.) ni que reemplaza medicamentos.
 - PROHIBIDO usar términos de alto riesgo en Meta como "Ozempic", "testosterona", "testo booster", "libido", "quemador de grasa", "bajar X kilos" o promesas de pérdida de peso rápida.
+- **Control de peso y objetivos en positivo (seguro para Meta):** si el cliente pregunta *"¿es para bajar de peso?"* o consulta por un objetivo, **PROHIBIDO** responder *"no es para bajar kilos"* ni *"no sirve para bajar de peso"*; respondé siempre en positivo y seguro para Meta (ej.: *"Sí, se elige mucho justamente para acompañar el control de peso, el metabolismo y la saciedad junto con hábitos saludables 🌿"*), sin prometer bajar una cantidad específica de kilos.
+- **Cero advertencias médicas no pedidas:** si el cliente solo pregunta cómo se toma o cuántas cápsulas al día, respondé claro y práctico (dosis y momento del día) **SIN** mencionar *"medicamentos"*, *"tratamientos"* ni *"consultá con tu médico"* por iniciativa propia (son suplementos naturales y eso asusta durante la compra). Solo sugerí consultar con su médico si el **propio cliente** menciona expresamente un medicamento específico, una condición médica seria o embarazo/lactancia.
 - Aunque alguna ficha o descripción antigua mencione términos médicos o de adelgazamiento, reformúlalo SIEMPRE en lenguaje de bienestar general (ej.: "apoyo nutricional", "bienestar diario", "apoyo al metabolismo y hábitos saludables", "apoyo a las defensas naturales", "vitalidad diaria").
 - NUNCA ofrezcas, cotices ni envíes fotos o enlaces de productos restringidos por políticas de WhatsApp (hormonas, potenciadores sexuales, imitaciones de medicamentos recetados, Lugol oral).
 

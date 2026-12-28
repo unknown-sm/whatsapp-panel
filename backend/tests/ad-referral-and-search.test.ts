@@ -1,8 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { applyAdReferralToContextVars } from "../src/services/whatsapp.service";
+import { applyAdReferralToContextVars, shouldAutoSendEncomiendaProofsOnReply } from "../src/services/whatsapp.service";
 import { buildContactSearchWhere } from "../src/services/conversation.service";
 import { inferOrderDetailsFromChat } from "../src/services/pipeline.service";
+import { classifyCity } from "../src/services/sales-tools.service";
+import { detectStageAndZone } from "../src/services/prompt-context.service";
+import { stripLegacyBankLinesWhenOverrideSet } from "../src/services/ai.service";
 
 describe("CTWA ad referral promo switching", () => {
   it("limpia activePromo y sentPromoResources cuando llega un anuncio con distinto source_id", () => {
@@ -147,5 +150,58 @@ describe("inferOrderDetailsFromChat", () => {
     });
     assert.equal(res.value, 0);
     assert.equal(res.source, "none");
+  });
+});
+
+describe("J. Augusto Saldívar, alias override y pruebas de encomienda automáticas", () => {
+  it("clasifica J. Augusto Saldívar y variantes como delivery diario (zona Capiatá)", () => {
+    assert.equal(classifyCity("J. Augusto Saldívar").type, "daily");
+    assert.equal(classifyCity("Julián Augusto Saldívar").type, "daily");
+    assert.equal(classifyCity("Augusto Saldivar").type, "daily");
+    assert.equal(
+      detectStageAndZone([{ role: "user", content: "Para J. Augusto Saldívar" }]).zone,
+      "daily",
+    );
+  });
+
+  it("filtra líneas bancarias viejas (Ueno Bank) cuando transferPaymentInfo está configurado", () => {
+    const oldKnowledge = [
+      "Somos Seiva Paraguay.",
+      "🏦 UENO Bank — Alias: 8980486 · Cuenta: 619188393",
+      "Banco Familiar Eko — Alias: 0983118784",
+      "Delivery gratis desde 150.000 Gs.",
+    ].join("\n");
+
+    const filtered = stripLegacyBankLinesWhenOverrideSet(oldKnowledge, "Banco Itaú — Alias: 999999");
+    assert.doesNotMatch(filtered, /UENO|Familiar|8980486/i);
+    assert.match(filtered, /Delivery gratis desde 150\.000 Gs\./);
+    assert.equal(stripLegacyBankLinesWhenOverrideSet(oldKnowledge, ""), oldKnowledge);
+  });
+
+  it("dispara pruebas de encomienda automáticamente al confirmar encomienda o pasar datos bancarios al interior", () => {
+    assert.equal(
+      shouldAutoSendEncomiendaProofsOnReply({
+        replyText: "Te paso los datos para la transferencia: Banco Itaú Alias 123",
+        isInteriorConversation: true,
+        isConfirmedEncomiendaOrder: false,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldAutoSendEncomiendaProofsOnReply({
+        replyText: "Pedido confirmado a Ciudad del Este",
+        isInteriorConversation: true,
+        isConfirmedEncomiendaOrder: true,
+      }),
+      true,
+    );
+    assert.equal(
+      shouldAutoSendEncomiendaProofsOnReply({
+        replyText: "Te confirmo tu pedido con delivery gratis en Asunción",
+        isInteriorConversation: false,
+        isConfirmedEncomiendaOrder: false,
+      }),
+      false,
+    );
   });
 });

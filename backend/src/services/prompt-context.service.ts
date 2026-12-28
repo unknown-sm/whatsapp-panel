@@ -4,7 +4,7 @@ export type ConversationStage = "discovery" | "quoting" | "closing" | "support";
 export type ConversationZone = "unknown" | "daily" | "interior";
 
 const DAILY_RE =
-  /\b(asuncion|luque|san lorenzo|fernando de la mora|lambare|capiata|mariano roque alonso|villa elisa|nemby|san antonio|ypane|aregua|itaugua|itagua|limpio)\b/;
+  /\b(asuncion|luque|san lorenzo|fernando de la mora|lambare|capiata|j\.?\s*augusto\s+saldivar|julian\s+augusto\s+saldivar|augusto\s+saldivar|j\.?\s*a\.?\s*saldivar|mariano roque alonso|villa elisa|nemby|san antonio|ypane|aregua|itaugua|itagua|limpio)\b/;
 const INTERIOR_RE = /\b(encomienda|interior|agencia|transportadora|giro|concepcion|encarnacion|ciudad del este|pedro juan|coronel oviedo|caaguazu|villarrica|pilar|caacupe|paraguari)\b/;
 
 export function detectStageAndZone(messages: { role: string; content: string }[]): {
@@ -103,10 +103,10 @@ export function pruneSystemPromptForDiscovery(prompt: string): string {
 }
 
 const BUYING_INTENT_RE =
-  /\b(?:quiero\s*\d+|llevo\s*\d+|dame\s*\d+|\d+\s*(?:quiero|llevo|unidad|unidades|frasco|frascos)|el\s+de\s+\d+|pack\s+de\s+\d+|voy\s+a\s+llevar|me\s+(?:llevo|interesa\s+llevar)|quiero\s+(?:comprar|pedir|el\s+combo|uno|una)|hacer\s+(?:un|el)\s+pedido|c[oó]mo\s+(?:hago\s+para\s+pedir|pido|hacemos|se\s+pide|compro)|mandame|enviame|agendame|pasame\s+(?:uno|una|tu)|confirm[oa]|resumen|dale\s+me\s+sirve|hacen\s+(?:env[ií]o|delivery)|cu[aá]nto\s+(?:cuesta|sale|vale|es)|(?:qu[eé]\s+)?precio|se\s+paga\s+al\s+recibir|formas?\s+de\s+pago|para\s+(?:asuncion|san\s+lorenzo|luque|lambare|fernando|capiata|ypane|itaugua|itagua|aregua|limpio|encarnacion|ciudad\s+del\s+este|concepcion|pedro\s+juan|villarrica|coronel\s+oviedo|caaguazu|pilar|caacupe|paraguari))\b/i;
+  /\b(?:quiero\s*\d+|llevo\s*\d+|dame\s*\d+|\d+\s*(?:quiero|llevo|unidad|unidades|frasco|frascos)|el\s+de\s+\d+|pack\s+de\s+\d+|voy\s+a\s+llevar|me\s+(?:llevo|interesa\s+llevar)|quiero\s+(?:comprar|pedir|el\s+combo|uno|una)|hacer\s+(?:un|el)\s+pedido|c[oó]mo\s+(?:hago\s+para\s+pedir|pido|hacemos|se\s+pide|compro)|mandame|enviame|agendame|pasame\s+(?:uno|una|tu)|confirm[oa]|resumen|dale\s+me\s+sirve|hacen\s+(?:env[ií]o|delivery)|cu[aá]nto\s+(?:cuesta|sale|vale|es)|(?:qu[eé]\s+)?precio|se\s+paga\s+al\s+recibir|formas?\s+de\s+pago|para\s+(?:asuncion|san\s+lorenzo|luque|lambare|fernando|capiata|saldivar|ypane|itaugua|itagua|aregua|limpio|encarnacion|ciudad\s+del\s+este|concepcion|pedro\s+juan|villarrica|coronel\s+oviedo|caaguazu|pilar|caacupe|paraguari))\b/i;
 
 const EXPLICIT_ORDER_DATA_RE =
-  /\b(?:quiero\s*\d+|llevo\s*\d+|dame\s*\d+|\d+\s*(?:quiero|llevo|unidad|unidades)|para\s+(?:asuncion|san\s+lorenzo|luque|lambare|fernando|capiata|ypane|itaugua|itagua|aregua|limpio|encarnacion|ciudad\s+del\s+este|concepcion|pedro\s+juan|villarrica|coronel\s+oviedo|caaguazu|pilar|caacupe|paraguari)|hacen\s+(?:env[ií]o|delivery)|cu[aá]nto\s+sale\s+el\s+(?:env[ií]o|delivery)|se\s+paga\s+al\s+recibir)\b/i;
+  /\b(?:quiero\s*\d+|llevo\s*\d+|dame\s*\d+|\d+\s*(?:quiero|llevo|unidad|unidades)|para\s+(?:asuncion|san\s+lorenzo|luque|lambare|fernando|capiata|saldivar|ypane|itaugua|itagua|aregua|limpio|encarnacion|ciudad\s+del\s+este|concepcion|pedro\s+juan|villarrica|coronel\s+oviedo|caaguazu|pilar|caacupe|paraguari)|hacen\s+(?:env[ií]o|delivery)|cu[aá]nto\s+sale\s+el\s+(?:env[ií]o|delivery)|se\s+paga\s+al\s+recibir)\b/i;
 
 const SHORT_QTY_OR_CONFIRM_RE = /^\s*(?:\d{1,2}|uno|una|dos|tres|si|sí|dale|ok|confirmo|listo)\b/i;
 

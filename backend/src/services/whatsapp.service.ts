@@ -841,6 +841,18 @@ export async function processIncomingMessage(data: any, organizationId?: string)
   }
 }
 
+export function shouldAutoSendEncomiendaProofsOnReply(params: {
+  replyText: string;
+  isInteriorConversation: boolean;
+  isConfirmedEncomiendaOrder: boolean;
+}): boolean {
+  if (params.isConfirmedEncomiendaOrder) return true;
+  if (!params.isInteriorConversation) return false;
+  return /\b(?:alias|cuenta|titular|banco|ita[uú]|familiar|eko|transferencia|comprobante)\b/i.test(
+    params.replyText || "",
+  );
+}
+
 export function applyAdReferralToContextVars(
   prevVars: Record<string, any> | null | undefined,
   referral: any,
@@ -1315,6 +1327,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
                 "- Si el cliente ya hizo una pregunta puntual en su primer mensaje (ej. instalación, cómo funciona, repuestos), respondé esa duda primero con claridad.",
                 "- Si solo saludó o vino desde el anuncio sin preguntar algo puntual: hablá brevemente de 1 beneficio real y preguntale cómo podés ayudarlo o qué necesita saber.",
                 "- **PROHIBIDO** mencionar precios, montos en Gs., packs de 1 o 2 unidades, delivery gratis, ni preguntar '¿cuántos te llevás?' o '¿de qué ciudad sos?'. Todavía no está comprando.",
+                `- **PROHIBIDO** preguntar '¿qué producto te interesa?' ni '¿cuál buscás?': el cliente YA eligió *${activePromo.name}*.`,
                 "- Formato WhatsApp: *negrita* con 1 asterisco, 1 a 2 emojis variados (prohibido 😊).",
               ]
                 .filter(Boolean)
@@ -1634,6 +1647,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
         deliveryZones,
         hasEncomiendaProofs: hasActiveProofs,
         encomiendaProofsAlreadySent: proofsAlreadySent,
+        transferPaymentInfo: handoffPolicy.transferPaymentInfo,
       });
       if (response) {
         const preSendCheck = await prisma.conversation.findUnique({
@@ -1810,9 +1824,22 @@ async function processBotFlow(conversation: any, userMessage: string) {
 
           if (!proofsAlreadySent && hasActiveProofs) {
             const trustCheck = detectInteriorTrustNeed(aiMessages);
-            if (prepared.sendEncomiendaProofs || trustCheck.needsTrust) {
+            const isConfirmedEncomienda = Boolean(
+              prepared.confirmedOrder &&
+                isEncomiendaText(`${prepared.confirmedOrder.city || ""} ${prepared.confirmedOrder.summary || ""}`),
+            );
+            const isInteriorConv =
+              isConfirmedEncomienda ||
+              Boolean(trustCheck.cityHint) ||
+              isEncomiendaText(aiMessages.map((m) => m.content || "").join(" "));
+            const autoProofOnPayment = shouldAutoSendEncomiendaProofsOnReply({
+              replyText: prepared.text,
+              isInteriorConversation: isInteriorConv,
+              isConfirmedEncomiendaOrder: isConfirmedEncomienda,
+            });
+            if (prepared.sendEncomiendaProofs || trustCheck.needsTrust || autoProofOnPayment) {
               const selectedProofs = selectEncomiendaProofPhotos(encomiendaProofConfig!, {
-                cityHint: trustCheck.cityHint,
+                cityHint: prepared.confirmedOrder?.city || trustCheck.cityHint,
               });
               if (selectedProofs.length > 0) {
                 contextVars.encomiendaProofsSentAt = new Date().toISOString();

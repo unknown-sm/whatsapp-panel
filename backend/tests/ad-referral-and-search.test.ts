@@ -325,15 +325,15 @@ describe("computeGpsReviewDealTags (auto Listo para Despacho)", () => {
     assert.ok(!tags.includes("falta-gps"));
   });
 
-  it("pasa a Listo para Despacho pero conserva revisar-pedido si el monto es solo default 1x", () => {
+  it("mantiene en Por coordinar si el monto es solo default 1x sin confirmación", () => {
     const tags = computeGpsReviewDealTags({
       existingTags: ["pedido-bot", "revision-manual", "revisar-pedido"],
       value: 100_000,
       inferredSource: "promo_default_1x",
       hasGps: true,
     });
-    assert.ok(tags.includes("reconfirmado-humano"));
-    assert.ok(!tags.includes("revision-manual"));
+    assert.ok(!tags.includes("reconfirmado-humano"));
+    assert.ok(tags.includes("revision-manual"));
     assert.ok(tags.includes("revisar-pedido"));
   });
 

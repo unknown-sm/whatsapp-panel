@@ -650,3 +650,10 @@ test("no guarda 'Ubicación Compartida' como nombre y permite reemplazarlo por e
   assert.equal(isGenericOrEmojiContactName("Ubicación Compartida"), true);
   assert.equal(shouldUpgradeContactName("Ubicación Compartida", "Carlos Benítez"), true);
 });
+
+test("reemplaza frases bio/negocio/emojis de WhatsApp por el nombre real sin pisar nombres completos", () => {
+  assert.equal(shouldUpgradeContactName("Solo Dios Y Nada Más.", "Angel Reyes"), true);
+  assert.equal(shouldUpgradeContactName("Sady Eventos", "Rumilda Ramirez"), true);
+  assert.equal(shouldUpgradeContactName("Nathy B 💋", "Natalia Benítez"), true);
+  assert.equal(shouldUpgradeContactName("Paola Ríos", "Otro Nombre"), false);
+});

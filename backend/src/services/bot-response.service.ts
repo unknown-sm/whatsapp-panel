@@ -418,11 +418,29 @@ export function extractCustomerNameFromMessage(
   return formatted;
 }
 
+const BIO_OR_BUSINESS_NAME_RE =
+  /\b(?:dios|jesus|cristo|bendecid[oa]|fe|amor|corazon|nada\s+mas|solo\s+dios|familia|hogar|eventos|decoracion\w*|tienda|store|shop|novedades|comercial|importadora|distribuidora|ferreteria|farmacia|peluqueria|estetica|consultorio|clinica|estudio|servicios|construccion|repuestos|taller|barberia|salon|spa|bazar|mercado|minimarket|despensa|bodega|restaurant\w*|pizzeria|hamburgueseria|boutique|moda|calzados|joyeria|celulares|electronica|import|s\.?a\.?|s\.?r\.?l\.?|oficial|py|paraguay|asuncion|luque|capiata|san\s+lorenzo)\b/i;
+
+const BIO_PHRASE_CONNECTOR_RE = /\b(?:y|e|sin|con|mas|nada|solo|todo|para|por|mi|tu|su)\b/;
+
+export function isWhatsAppBioOrBusinessName(name?: string | null): boolean {
+  const clean = (name || "").trim();
+  if (!clean) return false;
+  if (/\p{Extended_Pictographic}/u.test(clean)) return true;
+  const norm = normalize(clean).replace(/\s+/g, " ").trim();
+  if (BIO_OR_BUSINESS_NAME_RE.test(norm)) return true;
+  const words = norm.split(/\s+/).filter(Boolean);
+  if (words.length >= 4 && BIO_PHRASE_CONNECTOR_RE.test(norm)) return true;
+  return false;
+}
+
 /**
  * Decide si actualizar el nombre guardado del contacto en el CRM:
- * - Siempre si el nombre actual es genérico, vacío, solo números o emojis (ej. ".", "🤍").
- * - También si el nombre actual es una sola palabra / apodo de WhatsApp (ej. "Selva", "franky")
- *   y el nuevo es un nombre completo de 2+ palabras (ej. "Selva Benítez", "Francisco Franco Gauto").
+ * - Siempre si el nombre actual es genérico, vacío, solo números o emojis (ej. ".", "🤍", "Ubicación Compartida").
+ * - Si el nombre actual es una sola palabra / apodo de WhatsApp (ej. "Selva", "franky")
+ *   y el nuevo es un nombre completo de 2+ palabras.
+ * - Si el perfil de WhatsApp es una frase/bio, negocio o trae emojis (ej. "Solo Dios Y Nada Más.", "Sady Eventos", "Nathy B 💋")
+ *   y el nuevo es un nombre completo de 2+ palabras.
  * - Nunca sobreescribe un nombre completo ya guardado (ej. "Paola Ríos").
  */
 export function shouldUpgradeContactName(
@@ -438,6 +456,9 @@ export function shouldUpgradeContactName(
   const curWords = normalize(cur).split(/\s+/).filter(Boolean);
   const nextWords = normalize(next).split(/\s+/).filter(Boolean);
   if (curWords.length === 1 && nextWords.length >= 2) {
+    return true;
+  }
+  if (nextWords.length >= 2 && isWhatsAppBioOrBusinessName(cur)) {
     return true;
   }
 

@@ -1597,6 +1597,7 @@ export function computeGpsReviewDealTags(params: {
   const readyForDispatch =
     params.value > 0 &&
     params.hasGps &&
+    params.inferredSource !== "promo_default_1x" &&
     !params.isEncomienda &&
     !params.isGroupedZone &&
     !params.isRescheduled;
@@ -1606,7 +1607,7 @@ export function computeGpsReviewDealTags(params: {
       const l = t.toLowerCase();
       if (l === TAG_MANUAL_REVIEW) return false;
       if (/falta[- ]?gps/i.test(l)) return false;
-      if (l === TAG_REVIEW_ORDER && params.inferredSource !== "promo_default_1x") return false;
+      if (l === TAG_REVIEW_ORDER) return false;
       return true;
     });
     if (!next.some((t) => t.toLowerCase() === TAG_HUMAN_RECONFIRMED)) {

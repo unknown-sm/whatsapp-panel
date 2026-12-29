@@ -180,13 +180,15 @@ describe("dispatch.service & post-sale", () => {
     assert.match(out.telegramParts[0], /ZONA ALEJADA — AGRUPAR RUTA \(3\)/);
   });
 
-  it("construye avisos de salida, disculpa sin prometer prioridad y reprogramación (14:30 a 18:30 hs)", () => {
+  it("construye avisos de salida, disculpa sin prometer prioridad y reprogramación (solo por la tarde, sin rangos de hora)", () => {
     const outMsg = buildDispatchOutForDeliveryMessage({
       contactName: "Mirian Caballero",
       productName: "2x Filtro Purificador",
     });
     assert.match(outMsg, /¡Hola Mirian!/);
-    assert.match(outMsg, /14:30 y 18:30 hs/);
+    assert.doesNotMatch(outMsg, /14:30|18:30/);
+    assert.match(outMsg, /por la tarde/i);
+    assert.match(outMsg, /se (va a )?comunica/i);
     assert.match(outMsg, /2x Filtro Purificador/);
 
     const apology = buildCancelApologyMessage({
@@ -195,7 +197,9 @@ describe("dispatch.service & post-sale", () => {
     });
     assert.match(apology, /¡Hola Graciela!/);
     assert.doesNotMatch(apology, /descuento|10%/i);
-    assert.match(apology, /14:30 a 18:30 hs/);
+    assert.doesNotMatch(apology, /14:30|18:30/);
+    assert.match(apology, /por la tarde/i);
+    assert.match(apology, /se (va a )?comunica/i);
     assert.doesNotMatch(apology, /prioridad/i);
 
     const noName = buildCancelApologyMessage({ contactName: "🤍", productName: "1x Purificador (revisar pedido)" });
@@ -210,7 +214,9 @@ describe("dispatch.service & post-sale", () => {
       now,
     });
     assert.match(tomorrowMsg, /\*mañana\*/);
-    assert.match(tomorrowMsg, /14:30 a 18:30 hs/);
+    assert.doesNotMatch(tomorrowMsg, /14:30|18:30/);
+    assert.match(tomorrowMsg, /por la tarde/i);
+    assert.match(tomorrowMsg, /se (va a )?comunica/i);
 
     const laterMsg = buildRescheduleNoticeMessage({
       contactName: "Ignacio",
@@ -219,7 +225,9 @@ describe("dispatch.service & post-sale", () => {
       now,
     });
     assert.match(laterMsg, /26\/12/);
-    assert.match(laterMsg, /14:30 a 18:30 hs/);
+    assert.doesNotMatch(laterMsg, /14:30|18:30/);
+    assert.match(laterMsg, /por la tarde/i);
+    assert.match(laterMsg, /se (va a )?comunica/i);
   });
 
   it("programa disculpas con 3h de espera respetando horario diurno PY (09:00 a 20:00)", async () => {

@@ -602,7 +602,7 @@ export async function promoteDueRescheduledDeals(orgId: string, now = new Date()
  * para que el auto-ganado de 24h cuente desde la salida real a reparto.
  */
 export const DEFAULT_DISPATCH_OUT_TEMPLATE =
-  "¡Hola {nombre}! 🚚 Te avisamos que tu pedido de *{producto}* ya salió en la ruta de hoy. El repartidor entrega por zonas entre las *14:30 y 18:30 hs* y te avisa unos minutos antes de llegar. ¡Gracias por tu paciencia!";
+  "¡Hola {nombre}! 🚚 Te avisamos que tu pedido de *{producto}* ya salió en la ruta de hoy por la tarde. El repartidor hace recorrido por zonas y se va a comunicar contigo antes de llegar. ¡Gracias por tu paciencia!";
 
 function extractCleanFirstName(name?: string | null): string {
   const clean = String(name || "").trim();
@@ -649,7 +649,7 @@ export function buildCancelApologyMessage(params: {
   const firstName = extractCleanFirstName(params.contactName);
   const productLabel = cleanProductLabelForMessage(params.productName);
   const tpl =
-    "¡Hola {nombre}! Te pedimos mil disculpas por la demora de hoy con el delivery 🙏 Hoy tuvimos una ruta muy cargada y sabemos que tu tiempo vale mucho.\n\nSi más adelante querés volver a coordinar tu *{producto}* para otro día (en nuestra franja habitual de reparto de *14:30 a 18:30 hs*), escribinos nomás y lo agendamos con gusto. ¡Disculpá las molestias!";
+    "¡Hola {nombre}! Te pedimos mil disculpas por la demora de hoy con el delivery 🙏 Hoy tuvimos una ruta muy cargada y sabemos que tu tiempo vale mucho.\n\nSi más adelante querés volver a coordinar tu *{producto}* para otro día (por la tarde, el repartidor se comunica antes de llegar), escribinos nomás y lo agendamos con gusto. ¡Disculpá las molestias!";
   return applyMessageTemplate(tpl, firstName, productLabel);
 }
 
@@ -685,7 +685,7 @@ export function buildRescheduleNoticeMessage(params: {
     }
   }
   const tpl =
-    "¡Hola {nombre}! 📅 Te confirmamos que reagendamos tu pedido de *{producto}* para *{fecha}* en nuestra franja de reparto de *14:30 a 18:30 hs* (el repartidor te avisa unos minutos antes de llegar). ¡Gracias!";
+    "¡Hola {nombre}! 📅 Te confirmamos que reagendamos tu pedido de *{producto}* para *{fecha}* por la tarde (el repartidor se va a comunicar contigo antes de llegar). ¡Gracias!";
   return applyMessageTemplate(tpl.replace(/\{fecha\}/gi, dateLabel), firstName, productLabel);
 }
 

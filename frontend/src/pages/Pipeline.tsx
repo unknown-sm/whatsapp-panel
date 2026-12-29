@@ -100,7 +100,7 @@ export default function Pipeline() {
   const [showDispatchModal, setShowDispatchModal] = useState(false);
   const [notifyOnDispatch, setNotifyOnDispatch] = useState(true);
   const [dispatchOutMessage, setDispatchOutMessage] = useState(
-    "¡Hola {nombre}! 🚚 Te avisamos que tu pedido de *{producto}* ya salió en la ruta de hoy. El repartidor entrega por zonas entre las *14:30 y 18:30 hs* y te avisa unos minutos antes de llegar. ¡Gracias por tu paciencia!",
+    "¡Hola {nombre}! 🚚 Te avisamos que tu pedido de *{producto}* ya salió en la ruta de hoy por la tarde. El repartidor hace recorrido por zonas y se va a comunicar contigo antes de llegar. ¡Gracias por tu paciencia!",
   );
 
   const sensors = useSensors(

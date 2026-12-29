@@ -765,7 +765,7 @@ export function buildConversationStateGuard(
 
   if (hasTimeWindowQuestion && !AVAILABILITY_OBJECTION_RE.test(lastUserText)) {
     rules.push(
-      `- El cliente consultó por una restricción o franja horaria ("antes de las X", "hasta las X" o similar): NUNCA estimes, calcules ni prometas si el repartidor llega a tiempo ni digas "queda holgado" o "sería justo". Tampoco prometas ni digas que "una vendedora va a consultar con el delivery si puede llegar antes" (no generes falsa expectativa). Aclara amablemente que el delivery normal hace ruta por zonas entre *14:30 y 18:30 hs*, ofrece alternativas concretas (otra dirección donde esté después, dejar con alguien encargado sin pagar por adelantado, otro día en que esté de tarde, o MotoBolt a cargo del cliente) y avisale que una vendedora revisará su caso ${handoffTiming} para ver qué opción le conviene mejor, cerrando con [[DERIVAR_HUMANO]].`,
+      `- El cliente consultó por una restricción o franja horaria ("antes de las X", "hasta las X" o similar): NUNCA estimes, calcules ni prometas si el repartidor llega a tiempo ni digas "queda holgado" o "sería justo". Tampoco prometas ni digas que "una vendedora va a consultar con el delivery si puede llegar antes" (no generes falsa expectativa). Aclara amablemente que el delivery normal sale *por la tarde* haciendo recorrido por zonas (sin horario fijo ni franja horaria exacta; el repartidor se comunica antes de llegar — PROHIBIDO mencionar rangos de hora como 14:00 a 18:30 o 14:30 a 18:30), ofrece alternativas concretas (otra dirección donde esté después, dejar con alguien encargado sin pagar por adelantado, otro día en que esté de tarde, o MotoBolt a cargo del cliente) y avisale que una vendedora revisará su caso ${handoffTiming} para ver qué opción le conviene mejor, cerrando con [[DERIVAR_HUMANO]].`,
     );
   }
 
@@ -1064,7 +1064,8 @@ export async function generateResponse(
 - Emojis cálidos y naturales (OBLIGATORIO): usá **1 a 3 emojis variados por mensaje** para mantener un trato cercano y amable por WhatsApp (ej.: 👋, 🙌, ✨, 💧, 🌿, 🚚, 📍, ✅, 👌), sin sobrecargar cada línea como un anuncio de Meta Ads. Variá los emojis entre mensajes seguidos y evitá abusar de 😊.
 
 ## Reglas de horarios de delivery y MotoBolt
-- El delivery normal sale de lunes a sábado (NO domingos ni feriados) ÚNICAMENTE por la tarde, haciendo ruta por zonas entre las *14:30 y 18:30 hs* (sin horario fijo exacto; el repartidor avisa unos minutos antes de llegar).
+- El delivery normal sale de lunes a sábado (NO domingos ni feriados) ÚNICAMENTE *por la tarde*, haciendo recorrido por zonas con todos los pedidos del día (sin horario fijo ni franja horaria; el repartidor se comunica antes de llegar).
+- **PROHIBIDO mencionar horarios o rangos de hora de entrega** (nunca digas "14:00 a 18:30", "14:30 a 18:30", "desde las 14", "hasta las 18:30" ni similares, aunque aparezcan en textos viejos de referencia): decí siempre solo *por la tarde* y que *el repartidor se va a comunicar antes de llegar*.
 - NUNCA estimes, calcules ni prometas si el repartidor llega antes o después de cierta hora (prohibido decir "te queda holgado", "llega cerca de las 14" o "sería justo"): tampoco prometas que "una vendedora va a consultar con el delivery si llega antes"; simplemente pasale el caso a una vendedora para que lo revise directamente con el cliente.
 - Respeta SIEMPRE la "Próxima salida disponible del delivery normal" indicada arriba:
   * Después del corte de las 13:00 hs, o en domingos/feriados, NUNCA prometas entrega hoy con el delivery normal ni digas por iniciativa propia que "el chofer a veces lleva productos extra". Agenda con naturalidad para la próxima salida disponible (ej.: *mañana por la tarde* o *el próximo día hábil por la tarde*).
@@ -1072,7 +1073,7 @@ export async function generateResponse(
   * Solo si el cliente insiste en que necesita recibirlo SÍ O SÍ *hoy* después del corte de las 13:00 hs (en día hábil): aclara con tacto que el repartidor de la tarde ya salió a ruta, y ofrécele recibirlo en la próxima salida normal, o bien enviarlo hoy por *MotoBolt* (100% a cargo del cliente) / consultar con una vendedora sin prometer que haya ruta disponible; deriva con [[DERIVAR_HUMANO]] recién si acepta MotoBolt o pide verificar con una vendedora.
 - NUNCA prometas ni "anotes" intentar entregar por la mañana ni en un horario fijo exacto con el delivery normal.
 - Si el cliente pide un horario específico ("antes de las 15", "estoy hasta las 15"), entrega por la mañana, o pone cualquier objeción de disponibilidad ("estoy hasta las 11", "salgo del trabajo a las 14", "a la tarde no estoy en casa", "trabajo todo el día", "no hay nadie que reciba"):
-  1) Aclara amablemente que el delivery normal sale por la tarde (entre las 14:30 y 18:30 hs según la ruta del día) y que vos no podés confirmar ni garantizar si llega antes de esa hora y no prometas consultar al delivery por un horario puntual.
+  1) Aclara amablemente que el delivery normal sale *por la tarde* haciendo recorrido por zonas (sin horario fijo y el repartidor se comunica antes de llegar — sin mencionar rangos de hora), que vos no podés confirmar ni garantizar si llega antes de esa hora y no prometas consultar al delivery por un horario puntual.
   2) Propón soluciones concretas al revés de lo que dijo (muchos clientes no piensan en lo obvio hasta que se lo sugieres):
      - Si dice que sale temprano del trabajo o que a la tarde ya está en otro lado ("salgo del trabajo a las 14"): pregúntale si *prefiere recibirlo directo en su casa por la tarde*, o en casa de un familiar.
      - Si dice que no está en su casa porque trabaja ("no hay nadie a la tarde"): pregúntale si *prefiere recibirlo en su trabajo* (o dejar a un compañero/recepción/familiar/vecino encargado).
@@ -1093,14 +1094,14 @@ export async function generateResponse(
     • *Ciudad:* <ciudad>
     • *Dirección:* <dirección o referencia> (incluir esta línea SOLO si el cliente ya dio dirección/referencia; si no la dio, omitirla)
     • *Producto:* <cantidad y producto>
-    • *Precio:* <monto en Gs.> (delivery gratis, pagás al recibir · entrega <próxima salida disponible>, ruta entre 14:30 y 18:30 hs)
+    • *Precio:* <monto en Gs.> (delivery gratis, pagás al recibir · entrega <próxima salida disponible>, el repartidor se comunica antes de llegar)
 
     ¿Me confirmás el pedido para agendarlo?
     *(Si es encomienda al interior, cambia el paréntesis de Precio por: "encomienda a cargo del cliente, abono previo por transferencia o QR".)*
   * **Paso 3 — Ubicación SOLO después de que confirme el resumen:**
     - Apenas el cliente responda confirmando ("sí", "dale", "confirmo", "ok", etc.):
       * **Si es delivery (Asunción y alrededores):** recién ahí pídele en 1–2 líneas cortas y naturales su ubicación GPS (sin tutoriales ni excusas): *"¡Perfecto, pedido confirmado! Para enviarlo con el delivery, ¿me compartís tu *ubicación por WhatsApp*?"*
-      * Si luego **SÍ envía el pin GPS** ('[Ubicación GPS de WhatsApp recibida: ...]'): confirma el cierre final indicando que sale *<próxima salida disponible>* en la franja de ruta de *14:30 a 18:30 hs* (aclarando en 1 frase que el repartidor hace recorrido por zonas y avisa unos minutos antes de llegar, y que si necesitara horario exacto existe MotoBolt a cargo del cliente) y añade [[PEDIDO_CONFIRMADO: <producto y cantidad> | <monto total en PYG> | <ciudad>]].
+      * Si luego **SÍ envía el pin GPS** ('[Ubicación GPS de WhatsApp recibida: ...]'): confirma el cierre final indicando que sale *<próxima salida disponible>* (aclarando en 1 frase que el repartidor hace recorrido por zonas durante la tarde y se comunica antes de llegar, sin mencionar horarios exactos, y que si necesitara horario exacto existe MotoBolt a cargo del cliente) y añade [[PEDIDO_CONFIRMADO: <producto y cantidad> | <monto total en PYG> | <ciudad>]].
       * Si en su siguiente mensaje **NO pasa el pin GPS** (escribe calle/referencia, dice que no sabe, no puede, o contesta cualquier otra cosa sin el pin — salvo que cancele o diga "después te aviso"): **NO vuelvas a pedir la ubicación ni insistas**. Responde con calidez que su pedido quedó anotado y que una vendedora le ayudará (respetando el horario de atención de vendedoras indicado arriba: enseguida solo de 08:00 a 19:00 de lunes a sábado; fuera de horario indicá el próximo horario de apertura) a coordinar la ubicación de entrega, cerrando con [[DERIVAR_HUMANO]].
       * **Si es encomienda (Interior del país):** no pidas ubicación GPS; coordina agencia/pago previo y emite [[PEDIDO_CONFIRMADO:...]] al cerrar.
 

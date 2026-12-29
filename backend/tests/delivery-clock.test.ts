@@ -101,7 +101,9 @@ describe("buildConversationStateGuard", () => {
       { role: "user", content: "Y en Asunción antes de las 15 puede ser ?" },
     ]);
     assert.match(out, /NUNCA estimes, calcules ni prometas/);
-    assert.match(out, /14:30 y 18:30 hs/);
+    assert.match(out, /por la tarde/i);
+    assert.match(out, /se comunica antes de llegar/i);
+    assert.match(out, /PROHIBIDO mencionar rangos de hora/i);
     assert.match(out, /Tampoco prometas ni digas que "una vendedora va a consultar con el delivery/i);
     assert.match(out, /\[\[DERIVAR_HUMANO\]\]/);
   });

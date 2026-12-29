@@ -1,4 +1,8 @@
-import { normalizeCityText } from "./delivery-zones.service";
+import {
+  matchesDailyDeliveryBarrio,
+  matchesInteriorParaguayCity,
+  normalizeCityText,
+} from "./delivery-zones.service";
 
 export type ConversationStage = "discovery" | "quoting" | "closing" | "support";
 export type ConversationZone = "unknown" | "daily" | "interior";
@@ -16,8 +20,8 @@ export function detectStageAndZone(messages: { role: string; content: string }[]
     .map((m) => normalizeCityText(m.content || ""))
     .join(" \n ");
   const all = normalizeCityText(messages.map((m) => m.content || "").join(" \n "));
-  const interior = INTERIOR_RE.test(user);
-  const daily = DAILY_RE.test(user);
+  const interior = INTERIOR_RE.test(user) || Boolean(matchesInteriorParaguayCity(user));
+  const daily = DAILY_RE.test(user) || Boolean(matchesDailyDeliveryBarrio(user));
   const zone: ConversationZone = interior && !daily ? "interior" : daily && !interior ? "daily" : "unknown";
 
   let stage: ConversationStage = "discovery";
@@ -114,7 +118,13 @@ const SHORT_QTY_OR_CONFIRM_RE = /^\s*(?:\d{1,2}|uno|una|dos|tres|si|sí|dale|ok|
 export function hasExplicitOrderOrDeliverySignal(text: string): boolean {
   const norm = normalizeCityText(text || "");
   if (!norm) return false;
-  return EXPLICIT_ORDER_DATA_RE.test(norm) || DAILY_RE.test(norm) || INTERIOR_RE.test(norm);
+  return (
+    EXPLICIT_ORDER_DATA_RE.test(norm) ||
+    DAILY_RE.test(norm) ||
+    INTERIOR_RE.test(norm) ||
+    Boolean(matchesDailyDeliveryBarrio(norm)) ||
+    Boolean(matchesInteriorParaguayCity(norm))
+  );
 }
 
 /**

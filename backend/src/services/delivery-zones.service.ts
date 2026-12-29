@@ -24,6 +24,80 @@ const CITY_ALIASES: Record<string, string[]> = {
 const DAILY_ZONE_CITY_RE =
   /\b(?:asuncion|luque|san\s+lorenzo|fernando\s+de\s+la\s+mora|lambare|mariano\s+roque\s+alonso|villa\s+elisa|nemby|capiata|j\.?\s*augusto\s+saldivar|julian\s+augusto\s+saldivar|augusto\s+saldivar|j\.?\s*a\.?\s*saldivar|san\s+antonio)\b/i;
 
+/** Barrios inequívocos de Asunción y Gran Asunción (zona de delivery diario). No incluir nombres ambiguos que existen en varias ciudades (ej. Villa Alegre, San Miguel, Fátima, Centro). */
+export const DAILY_ZONE_BARRIOS: string[] = [
+  "sajonia", "villa morra", "carmelitas", "recoleta", "barrio obrero", "barrio jara",
+  "zeballos cue", "loma pyta", "botanico", "trinidad", "mburucuya", "mburicao",
+  "tacumbu", "pettirossi", "ciudad nueva", "pinoza", "las lomas", "manora",
+  "villa aurelia", "san pablo", "hipodromo", "vista alegre", "reducto", "barcequillo",
+  "tayazuape", "callei", "calle i", "laurelty", "mora cue", "isla bogado",
+  "makai", "maka i", "tres bocas", "villa bonita", "valle apua", "valle ybate",
+  "arroyo seco", "rojas canada", "posta ybycua", "aldana canada", "piquete cue",
+  "surubii", "surubi i",
+];
+
+/** Catálogo de ciudades, distritos y departamentos del interior de Paraguay (encomienda). */
+export const PARAGUAY_INTERIOR_CITIES: string[] = [
+  "ciudad del este", "cde", "hernandarias", "presidente franco", "minga guazu",
+  "santa rita", "juan leon mallorquin", "juan emilio o leary", "oleary", "san alberto",
+  "santa fe del parana", "minga pora", "itakyry", "los cedrales", "naranjal", "tavapy",
+  "nacunday", "san cristobal", "encarnacion", "cambyreta", "capitan miranda", "hohenau",
+  "obligado", "bella vista", "fram", "coronel bogado", "carmen del parana", "natalio",
+  "edelira", "maria auxiliadora", "tomas romero pereira", "san pedro del parana",
+  "mayor otano", "yatytay", "general artigas", "itapua", "coronel oviedo", "caaguazu",
+  "juan eulogio estigarribia", "eulogio estigarribia", "campo 9", "repatriacion",
+  "san jose de los arroyos", "carayao", "cecilio baez", "juan manuel frutos", "pastoreo",
+  "yhu", "vaqueria", "villarrica", "guaira", "independencia", "colonia independencia",
+  "paso yobai", "mauricio jose troche", "coronel martinez", "iturbe", "borja", "caazapa",
+  "san juan nepomuceno", "yuty", "abai", "buena vista", "maciel", "concepcion", "horqueta",
+  "loreto", "yby yau", "san pedro", "san estanislao", "santani", "santa rosa del aguaray",
+  "liberacion", "guayaibi", "capiibary", "chore", "general aquino", "itacurubi del rosario",
+  "cordillera", "caacupe", "piribebuy", "eusebio ayala", "tobati", "altos", "san bernardino",
+  "atyra", "emboscada", "arroyos y esteros", "caraguatay", "isla pucu",
+  "itacurubi de la cordillera", "santa elena", "valenzuela", "misiones", "san juan bautista",
+  "san ignacio", "ayolas", "santa rosa misiones", "santa maria", "santiago", "villa florida",
+  "paraguari", "carapegua", "quiindy", "yaguaron", "pirayu", "acahay", "caapucu", "escobar",
+  "la colmena", "mbuyapey", "quyquyho", "sapucai", "tebicuarymi", "ybycui", "ybytymi",
+  "guarambare", "villeta", "ita", "ypacarai", "nueva italia", "neembucu", "pilar", "alberdi",
+  "humaita", "paso de patria", "general diaz", "amambay", "pedro juan caballero",
+  "pedro juan", "pjc", "bella vista norte", "capitan bado", "zanja pyta", "canindeyu",
+  "salto del guaira", "curuguaty", "katuete", "la paloma", "puente kyjha", "corpus christi",
+  "ypejhu", "villa ygatimi", "presidente hayes", "villa hayes", "benjamin aceval", "nanawa",
+  "jose falcon", "pozo colorado", "boqueron", "filadelfia", "loma plata", "neuland",
+  "mariscal estigarribia", "alto paraguay", "fuerte olimpo", "bahia negra", "puerto casado",
+  "carmelo peralta", "alto parana", "chaco",
+];
+
+const INTERIOR_HINT_RE =
+  /\b(?:encomienda|interior|agencia|transportadora|tsi|nsa|la\s+santaniana|multienvio|multi\s+envio|rysa)\b/i;
+
+function normalizeForBoundaryMatch(text: string): string {
+  return normalizeCityText(text).replace(/[.'’]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function matchExactWordTerm(normalized: string, terms: string[]): string | null {
+  if (!normalized) return null;
+  for (const term of terms) {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i");
+    if (re.test(normalized)) return term;
+  }
+  return null;
+}
+
+export function matchesDailyDeliveryBarrio(text: string): string | null {
+  return matchExactWordTerm(normalizeForBoundaryMatch(text), DAILY_ZONE_BARRIOS);
+}
+
+export function matchesInteriorParaguayCity(text: string): string | null {
+  const norm = normalizeForBoundaryMatch(text);
+  if (!norm) return null;
+  const cityHit = matchExactWordTerm(norm, PARAGUAY_INTERIOR_CITIES);
+  if (cityHit) return cityHit;
+  const kwMatch = norm.match(INTERIOR_HINT_RE);
+  return kwMatch ? kwMatch[0] : null;
+}
+
 export function normalizeCityText(text: string): string {
   return String(text || "")
     .normalize("NFD")

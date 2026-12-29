@@ -9,6 +9,8 @@ import {
 import {
   DEFAULT_DELIVERY_ZONES_CONFIG,
   matchDeliveryZone,
+  matchesDailyDeliveryBarrio,
+  matchesInteriorParaguayCity,
   normalizeCityText,
   type DeliveryZonesConfig,
 } from "./delivery-zones.service";
@@ -29,7 +31,8 @@ export type DeliveryType =
   | "grouped_far_zone"
   | "confirm_coverage"
   | "encomienda"
-  | "city_required";
+  | "city_required"
+  | "city_clarification_needed";
 
 export interface QuoteItemInput {
   producto: string;
@@ -73,7 +76,7 @@ function norm(s: string) {
 export function classifyCity(
   city: string | undefined,
   zones: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
-): { type: "unknown" | "daily" | "grouped" | "confirm" | "interior"; city?: string } {
+): { type: "unknown" | "daily" | "grouped" | "confirm" | "interior" | "ambiguous_place"; city?: string } {
   const c = norm(city || "");
   if (!c) return { type: "unknown" };
   const z = matchDeliveryZone(c, zones);
@@ -81,7 +84,9 @@ export function classifyCity(
   if (z.zone === "confirm") return { type: "confirm", city: z.matchedCity };
   const cClean = c.replace(/\./g, " ").replace(/\s+/g, " ").trim();
   if (DAILY_CITIES.some((d) => new RegExp(`\\b${d}\\b`).test(cClean))) return { type: "daily", city };
-  return { type: "interior", city };
+  if (matchesDailyDeliveryBarrio(cClean)) return { type: "daily", city };
+  if (matchesInteriorParaguayCity(cClean)) return { type: "interior", city };
+  return { type: "ambiguous_place", city };
 }
 
 function tierUnitPrice(p: StoreProduct, qty: number): number | null {
@@ -319,6 +324,13 @@ export function quoteOrder(
       entrega = `Cobertura variable (${zone.city}): hay que consultar disponibilidad`;
       instr = "NO prometas delivery gratis ni fecha. Ofrecé alternativa de dirección cercana o derivá a una vendedora.";
       break;
+    case "ambiguous_place":
+      deliveryType = "city_clarification_needed";
+      entrega = `Falta confirmar la ciudad de "${zone.city}"`;
+      pago = "Depende de la ciudad confirmada (al recibir en Asunción y alrededores, o previo por transferencia/QR si es encomienda al interior).";
+      instr = `PROHIBIDO asumir que "${zone.city}" es encomienda al interior, hablar de transferencia previa o prometer "delivery gratis" todavía. Preguntá con calidez en 1 sola frase neutra: "¡Gracias! 🙌 Disculpá la pregunta para no confundirme: *${zone.city}* sería el barrio, ¿verdad? ¿De qué *ciudad* nos escribís así te confirmo la forma de entrega?" (o "así te confirmo bien cómo te lo hacemos llegar?"). Si el cliente responde con otra referencia y le cuesta precisar la ciudad, ofrecé amablemente que comparta su ubicación o derivá a una vendedora con [[DERIVAR_HUMANO]].`;
+      break;
+    case "interior":
     default:
       deliveryType = "encomienda";
       entrega = "Encomienda al interior (costo del envío por cuenta del cliente, tarifa de la transportadora)";

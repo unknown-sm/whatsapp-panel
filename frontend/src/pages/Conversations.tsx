@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
 import api from "../services/api";
@@ -250,6 +250,20 @@ export default function Conversations() {
   const filtersRef = useRef({ statusFilter: "", tagFilter: "", search: "", showBlacklist: false });
   const didMountFiltersRef = useRef(false);
   const [waitingCount, setWaitingCount] = useState(0);
+  const [unansweredInfo, setUnansweredInfo] = useState<{
+    count: number;
+    hoursBack: number;
+    status: {
+      running: boolean;
+      total: number;
+      processed: number;
+      replied: number;
+      failed: number;
+      skipped: number;
+    };
+  } | null>(null);
+  const [recoveringUnanswered, setRecoveringUnanswered] = useState(false);
+  const prevRecoveryRunningRef = useRef(false);
   const [searchParams, setSearchParams] = useSearchParams();
   const chatQueryId = searchParams.get("chat");
   const [showContacts, setShowContacts] = useState(false);
@@ -513,6 +527,59 @@ export default function Conversations() {
     } catch (err: any) {
       setActionError(apiError(err, "No se pudieron cargar las conversaciones."));
     } finally { setLoading(false); }
+  }
+
+  const fetchUnansweredSummary = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const { data } = await api.get("/api/whatsapp/unanswered?hours=18");
+      setUnansweredInfo(data || null);
+    } catch {}
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    fetchUnansweredSummary();
+  }, [isAdmin, fetchUnansweredSummary]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    const isRunning = Boolean(unansweredInfo?.status?.running);
+    if (prevRecoveryRunningRef.current && !isRunning) {
+      fetchUnansweredSummary();
+      fetchData(true);
+    }
+    prevRecoveryRunningRef.current = isRunning;
+    if (!isRunning) return;
+    const timer = window.setInterval(() => {
+      fetchUnansweredSummary();
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [isAdmin, unansweredInfo?.status?.running, fetchUnansweredSummary]);
+
+  async function handleRecoverUnansweredFromInbox() {
+    const count = unansweredInfo?.count || 0;
+    if (count === 0) return;
+    if (
+      !window.confirm(
+        `¿Hacer que el bot responda ahora a ${count} chat(s) pendiente(s) de las últimas 18h? Se enviarán de a uno con pausa entre mensajes.`,
+      )
+    ) {
+      return;
+    }
+    setRecoveringUnanswered(true);
+    try {
+      const { data } = await api.post("/api/whatsapp/recover-unanswered", { hours: 18 });
+      if (data?.status) {
+        setUnansweredInfo((prev) =>
+          prev ? { ...prev, status: data.status } : { count: data.total || 0, hoursBack: 18, status: data.status },
+        );
+      }
+    } catch (err: any) {
+      setActionError(apiError(err, "No se pudo iniciar la recuperación de chats."));
+    } finally {
+      setRecoveringUnanswered(false);
+    }
   }
 
   async function toggleHeaderTag(tagId: string) {
@@ -848,6 +915,23 @@ export default function Conversations() {
               )}
             </div>
           </div>
+          {isAdmin && ((unansweredInfo?.count || 0) > 0 || unansweredInfo?.status?.running) && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] text-amber-700 dark:text-amber-300">
+              <span className="truncate font-medium">
+                {unansweredInfo?.status?.running
+                  ? `Respondiendo ${unansweredInfo.status.processed}/${unansweredInfo.status.total}...`
+                  : `${unansweredInfo?.count} chats sin respuesta del bot (18h)`}
+              </span>
+              <button
+                type="button"
+                onClick={handleRecoverUnansweredFromInbox}
+                disabled={recoveringUnanswered || Boolean(unansweredInfo?.status?.running)}
+                className="flex-shrink-0 rounded-md bg-amber-500 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-amber-600 disabled:opacity-50"
+              >
+                {unansweredInfo?.status?.running ? "En curso" : recoveringUnanswered ? "..." : "Responder con IA"}
+              </button>
+            </div>
+          )}
           <div className="relative mb-2">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2" size={14} style={{ color: "var(--text-3)" }} />
             <Input value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9 h-9 text-[13px]" placeholder="Buscar..." />

@@ -2664,3 +2664,255 @@ export async function cleanupStaleHumanAttentionTags(
 
   return { checked: tagged.length, cleaned };
 }
+
+export interface MissedRecoveryProgress {
+  running: boolean;
+  hoursBack: number;
+  total: number;
+  processed: number;
+  replied: number;
+  failed: number;
+  skipped: number;
+  startedAt: string | null;
+  finishedAt: string | null;
+  lastError: string | null;
+}
+
+const missedRecoveryByOrg = new Map<string, MissedRecoveryProgress>();
+
+function defaultRecoveryProgress(hoursBack = 18): MissedRecoveryProgress {
+  return {
+    running: false,
+    hoursBack,
+    total: 0,
+    processed: 0,
+    replied: 0,
+    failed: 0,
+    skipped: 0,
+    startedAt: null,
+    finishedAt: null,
+    lastError: null,
+  };
+}
+
+export function getMissedRecoveryStatus(orgId?: string): MissedRecoveryProgress {
+  const key = orgId || "default";
+  return { ...(missedRecoveryByOrg.get(key) || defaultRecoveryProgress()) };
+}
+
+export function extractTrailingMissedInboundText(
+  messagesDesc: Array<{
+    direction: string;
+    content?: string | null;
+    transcription?: string | null;
+    type?: string | null;
+  }>,
+): { combinedText: string; skipReason?: "no_inbound" | "command" | "trivial_or_farewell" } {
+  if (!messagesDesc || messagesDesc.length === 0 || messagesDesc[0].direction !== "inbound") {
+    return { combinedText: "", skipReason: "no_inbound" };
+  }
+
+  const trailingInbound: typeof messagesDesc = [];
+  for (const msg of messagesDesc) {
+    if (msg.direction !== "inbound") break;
+    trailingInbound.push(msg);
+  }
+  trailingInbound.reverse();
+
+  const parts: string[] = [];
+  for (const msg of trailingInbound) {
+    const lowerType = String(msg.type || "").toLowerCase();
+    if (lowerType === "reaction" || lowerType === "sticker") continue;
+    const formatted = formatInboundContentForAI(msg.content || "", msg.transcription || undefined).trim();
+    if (!formatted || /^\[(?:reaction|sticker)\]$/i.test(formatted)) continue;
+    parts.push(formatted);
+  }
+
+  const combinedText = parts.join("\n").trim();
+  if (!combinedText) {
+    return { combinedText: "", skipReason: "trivial_or_farewell" };
+  }
+  if (combinedText.startsWith("/")) {
+    return { combinedText: "", skipReason: "command" };
+  }
+  if (detectConversationFarewell(combinedText)) {
+    return { combinedText: "", skipReason: "trivial_or_farewell" };
+  }
+  return { combinedText };
+}
+
+export async function listMissedUnansweredConversations(orgId?: string, hoursBack = 18) {
+  const clampedHours = Math.min(48, Math.max(1, Math.round(Number(hoursBack) || 18)));
+  const nowMs = Date.now();
+  const candidates = await prisma.conversation.findMany({
+    where: {
+      status: "active",
+      humanTakeover: false,
+      botId: { not: null },
+      ...(orgId ? { orgId } : {}),
+      updatedAt: {
+        gte: new Date(nowMs - clampedHours * 3600_000),
+        lte: new Date(nowMs - 90_000),
+      },
+    },
+    include: {
+      contact: true,
+      messages: { orderBy: { timestamp: "desc" }, take: 10 },
+    },
+    orderBy: { updatedAt: "asc" },
+    take: 80,
+  });
+
+  const results: Array<{
+    conversation: any;
+    conversationId: string;
+    contactName: string;
+    contactPhone: string;
+    lastMessageAt: Date;
+    combinedText: string;
+    preview: string;
+  }> = [];
+
+  for (const conv of candidates) {
+    if (botMessageBatcher.hasPending(conv.id)) continue;
+    const extracted = extractTrailingMissedInboundText(conv.messages);
+    if (extracted.skipReason) continue;
+    if (await isBlacklisted(conv.contactId)) continue;
+    const windowCheck = await sessionService.canSendFreeForm(conv.contactId);
+    if (!windowCheck.allowed) continue;
+
+    results.push({
+      conversation: conv,
+      conversationId: conv.id,
+      contactName: conv.contact?.name || conv.contact?.phone || "Cliente",
+      contactPhone: conv.contact?.phone || "",
+      lastMessageAt: conv.messages[0].timestamp,
+      combinedText: extracted.combinedText,
+      preview: extracted.combinedText.slice(0, 120),
+    });
+    if (results.length >= 60) break;
+  }
+
+  return results;
+}
+
+export async function startMissedConversationsRecovery(orgId?: string, hoursBack = 18) {
+  const clampedHours = Math.min(48, Math.max(1, Math.round(Number(hoursBack) || 18)));
+  const key = orgId || "default";
+
+  const waCfg = await prisma.whatsappConfig.findFirst({ where: orgId ? { orgId } : {} });
+  if (!waCfg || waCfg.status !== "online") {
+    return {
+      ok: false as const,
+      error: "WhatsApp está desconectado. Reconectá primero en Configuración → WhatsApp.",
+      status: getMissedRecoveryStatus(orgId),
+    };
+  }
+
+  const current = missedRecoveryByOrg.get(key);
+  if (current?.running) {
+    return {
+      ok: true as const,
+      alreadyRunning: true,
+      started: false,
+      total: current.total,
+      status: { ...current },
+    };
+  }
+
+  const candidates = await listMissedUnansweredConversations(orgId, clampedHours);
+  if (candidates.length === 0) {
+    const emptyState: MissedRecoveryProgress = {
+      ...defaultRecoveryProgress(clampedHours),
+      finishedAt: new Date().toISOString(),
+    };
+    missedRecoveryByOrg.set(key, emptyState);
+    return {
+      ok: true as const,
+      alreadyRunning: false,
+      started: false,
+      total: 0,
+      status: { ...emptyState },
+    };
+  }
+
+  const state: MissedRecoveryProgress = {
+    running: true,
+    hoursBack: clampedHours,
+    total: candidates.length,
+    processed: 0,
+    replied: 0,
+    failed: 0,
+    skipped: 0,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    lastError: null,
+  };
+  missedRecoveryByOrg.set(key, state);
+
+  (async () => {
+    try {
+      for (const candidate of candidates) {
+        try {
+          const fresh = await prisma.conversation.findUnique({
+            where: { id: candidate.conversationId },
+            select: {
+              status: true,
+              humanTakeover: true,
+              messages: {
+                orderBy: { timestamp: "desc" },
+                take: 1,
+                select: { direction: true, timestamp: true },
+              },
+            },
+          });
+          const latestMsg = fresh?.messages?.[0];
+          if (
+            !fresh ||
+            fresh.status !== "active" ||
+            fresh.humanTakeover ||
+            !latestMsg ||
+            latestMsg.direction !== "inbound"
+          ) {
+            state.skipped += 1;
+            continue;
+          }
+
+          await processBotFlow(candidate.conversation, candidate.combinedText);
+
+          const outboundReply = await prisma.message.findFirst({
+            where: {
+              conversationId: candidate.conversationId,
+              direction: "outbound",
+              timestamp: { gte: candidate.lastMessageAt },
+            },
+            select: { id: true },
+          });
+          if (outboundReply) {
+            state.replied += 1;
+          } else {
+            state.failed += 1;
+          }
+        } catch (err: any) {
+          state.failed += 1;
+          state.lastError = String(err?.message || err || "Error procesando chat");
+          console.error(`[RECOVERY] Error en conversación ${candidate.conversationId}:`, state.lastError);
+        } finally {
+          state.processed += 1;
+        }
+        await sleep(2500);
+      }
+    } finally {
+      state.running = false;
+      state.finishedAt = new Date().toISOString();
+    }
+  })();
+
+  return {
+    ok: true as const,
+    alreadyRunning: false,
+    started: true,
+    total: candidates.length,
+    status: { ...state },
+  };
+}

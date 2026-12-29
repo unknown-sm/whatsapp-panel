@@ -20,14 +20,52 @@ async function getDecryptedConfig(requireOnline = true) {
   };
 }
 
-/** Un token rechazado por Meta debe reflejarse en el panel sin esperar otra prueba manual. */
-async function markOfflineIfAuthFailed(configId: string, error: any) {
+const lastOfflineAlertAtByOrg = new Map<string, number>();
+const OFFLINE_ALERT_COOLDOWN_MS = 30 * 60 * 1000;
+
+/**
+ * Solo un error de token realmente vencido/revocado (code === 190) debe marcar
+ * la conexión como offline. Meta devuelve `type: "OAuthException"` también en
+ * errores comunes de envío/typing (100, 131047, 131026, 131053, 131000) aunque
+ * el token esté sano.
+ */
+export function isMetaTokenAuthError(error: any): boolean {
   const metaError = error?.response?.data?.error;
-  if (metaError?.code !== 190 && metaError?.type !== "OAuthException") return;
+  return Boolean(metaError && Number(metaError.code) === 190);
+}
+
+/** Un token rechazado por Meta (code 190) debe reflejarse en el panel y avisar por Telegram. */
+async function markOfflineIfAuthFailed(configId: string, orgId: string | null | undefined, error: any) {
+  if (!isMetaTokenAuthError(error)) return;
+  const metaError = error?.response?.data?.error;
+  console.error("[META_AUTH] Token inválido/vencido (code 190):", {
+    subcode: metaError?.error_subcode,
+    message: metaError?.message,
+  });
   try {
     await prisma.whatsappConfig.update({ where: { id: configId }, data: { status: "offline" } });
   } catch (dbError: any) {
     console.error("Meta: no se pudo actualizar el estado de conexion:", dbError.message);
+  }
+  if (!orgId) return;
+  const now = Date.now();
+  const lastAlert = lastOfflineAlertAtByOrg.get(orgId) || 0;
+  if (now - lastAlert < OFFLINE_ALERT_COOLDOWN_MS) return;
+  lastOfflineAlertAtByOrg.set(orgId, now);
+  try {
+    const { getRawTelegramConfig, sendTelegramHtml } = await import("./telegram.service");
+    const cfg = await getRawTelegramConfig(orgId);
+    if (!cfg.enabled || !cfg.botToken || cfg.chatIds.length === 0) return;
+    const html = [
+      "⚠️ <b>WhatsApp marcado como OFFLINE (Meta code 190)</b>",
+      `Motivo: ${String(metaError?.message || "Token inválido o vencido").slice(0, 200)}`,
+      "Entrá a Configuración → WhatsApp y verificá o reconectá el token.",
+    ].join("\n");
+    for (const chatId of cfg.chatIds) {
+      await sendTelegramHtml(cfg.botToken, chatId, html).catch(() => {});
+    }
+  } catch (tgErr: any) {
+    console.warn("[META_AUTH] No se pudo enviar alerta Telegram:", tgErr?.message || tgErr);
   }
 }
 
@@ -82,7 +120,7 @@ class MetaEngine implements IWhatsAppEngine {
       return { ok: true, ...(typeof wamid === "string" ? { wamid } : {}) };
     } catch (error: any) {
       console.error("Meta send error:", error.response?.data || error.message);
-      await markOfflineIfAuthFailed(config.id, error);
+      await markOfflineIfAuthFailed(config.id, config.orgId, error);
       return { ok: false };
     }
   }
@@ -103,7 +141,6 @@ class MetaEngine implements IWhatsAppEngine {
       return true;
     } catch (error: any) {
       console.error("Meta typing error:", error.response?.data || error.message);
-      await markOfflineIfAuthFailed(config.id, error);
       return false;
     }
   }
@@ -131,7 +168,7 @@ class MetaEngine implements IWhatsAppEngine {
       return res.data?.id || null;
     } catch (err: any) {
       console.error("Meta uploadMedia error:", err.response?.data || err.message);
-      await markOfflineIfAuthFailed(config.id, err);
+      await markOfflineIfAuthFailed(config.id, config.orgId, err);
       return null;
     }
   }
@@ -177,7 +214,7 @@ class MetaEngine implements IWhatsAppEngine {
       return { ok: true, ...(typeof wamid === "string" ? { wamid } : {}) };
     } catch (err: any) {
       console.error("Meta sendImageByUrl error:", err.response?.data || err.message);
-      await markOfflineIfAuthFailed(config.id, err);
+      await markOfflineIfAuthFailed(config.id, config.orgId, err);
       return { ok: false };
     }
   }
@@ -208,7 +245,7 @@ class MetaEngine implements IWhatsAppEngine {
       return { ok: true, ...(typeof wamid === "string" ? { wamid } : {}) };
     } catch (err: any) {
       console.error("Meta sendMediaById error:", err.response?.data || err.message);
-      await markOfflineIfAuthFailed(config.id, err);
+      await markOfflineIfAuthFailed(config.id, config.orgId, err);
       return { ok: false };
     }
   }

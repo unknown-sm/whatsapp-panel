@@ -2,6 +2,11 @@ import { Request, Response } from "express";
 import crypto from "crypto";
 import * as mediaService from "../services/media.service";
 import * as metaOAuth from "../services/meta-oauth.service";
+import {
+  getMissedRecoveryStatus,
+  listMissedUnansweredConversations,
+  startMissedConversationsRecovery,
+} from "../services/whatsapp.service";
 import { encrypt, decrypt, isEncrypted } from "../services/crypto.service";
 import prisma from "../lib/prisma";
 
@@ -216,4 +221,37 @@ export async function updateConfig(req: Request, res: Response) {
     },
   });
   res.status(201).json({ config: { id: config.id, phoneNumberId: config.phoneNumberId, status: config.status, configured: true } });
+}
+
+export async function getUnansweredChats(req: Request, res: Response) {
+  const orgId = (req as any).user?.orgId as string | undefined;
+  const hoursBack = Math.min(48, Math.max(1, Math.round(Number(req.query.hours) || 18)));
+  try {
+    const items = await listMissedUnansweredConversations(orgId, hoursBack);
+    const status = getMissedRecoveryStatus(orgId);
+    res.json({
+      count: items.length,
+      hoursBack,
+      status,
+      items: items.slice(0, 20).map(({ conversation: _c, combinedText: _t, ...rest }) => rest),
+    });
+  } catch (err: any) {
+    console.error("getUnansweredChats error:", err?.message || err);
+    res.status(500).json({ error: "No se pudieron listar los chats pendientes" });
+  }
+}
+
+export async function recoverUnansweredChats(req: Request, res: Response) {
+  const orgId = (req as any).user?.orgId as string | undefined;
+  const hoursBack = Math.min(48, Math.max(1, Math.round(Number(req.body?.hours) || 18)));
+  try {
+    const result = await startMissedConversationsRecovery(orgId, hoursBack);
+    if (!result.ok) {
+      return res.status(400).json({ error: result.error, status: result.status });
+    }
+    res.json(result);
+  } catch (err: any) {
+    console.error("recoverUnansweredChats error:", err?.message || err);
+    res.status(500).json({ error: "No se pudo iniciar la recuperación de chats" });
+  }
 }

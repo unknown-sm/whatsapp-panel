@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import api from "../services/api";
 import { useAuthStore } from "../store/authStore";
@@ -260,7 +260,106 @@ function WhatsappSettings() {
   const [discoverCustomToken, setDiscoverCustomToken] = useState("");
   const [discoverUsedToken, setDiscoverUsedToken] = useState("");
 
+  const [unansweredHours, setUnansweredHours] = useState(18);
+  const [unansweredInfo, setUnansweredInfo] = useState<{
+    count: number;
+    hoursBack: number;
+    status: {
+      running: boolean;
+      total: number;
+      processed: number;
+      replied: number;
+      failed: number;
+      skipped: number;
+      finishedAt: string | null;
+      lastError: string | null;
+    };
+    items: Array<{
+      conversationId: string;
+      contactName: string;
+      contactPhone: string;
+      lastMessageAt: string;
+      preview: string;
+    }>;
+  } | null>(null);
+  const [loadingUnanswered, setLoadingUnanswered] = useState(false);
+  const [recoveringUnanswered, setRecoveringUnanswered] = useState(false);
+  const [recoveryNotice, setRecoveryNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const prevRecoveryRunningRef = useRef(false);
+
+  async function fetchUnanswered(hours = unansweredHours, silent = false) {
+    if (!silent) setLoadingUnanswered(true);
+    try {
+      const { data } = await api.get(`/api/whatsapp/unanswered?hours=${hours}`);
+      setUnansweredInfo(data || null);
+    } catch {
+      if (!silent) setUnansweredInfo(null);
+    } finally {
+      if (!silent) setLoadingUnanswered(false);
+    }
+  }
+
+  async function handleRecoverUnanswered() {
+    const count = unansweredInfo?.count || 0;
+    if (count === 0) return;
+    if (
+      !window.confirm(
+        `¿Hacer que el bot responda ahora a ${count} chat(s) pendiente(s) de las últimas ${unansweredHours}h? Se enviarán de a uno con pausa entre mensajes.`,
+      )
+    ) {
+      return;
+    }
+    setRecoveringUnanswered(true);
+    setRecoveryNotice(null);
+    try {
+      const { data } = await api.post("/api/whatsapp/recover-unanswered", { hours: unansweredHours });
+      if (data?.status) {
+        setUnansweredInfo((prev) =>
+          prev
+            ? { ...prev, status: data.status }
+            : { count: data.total || 0, hoursBack: unansweredHours, status: data.status, items: [] },
+        );
+      }
+      if (data?.alreadyRunning) {
+        setRecoveryNotice({ ok: true, text: "Ya hay una recuperación en curso." });
+      } else if (data?.started) {
+        setRecoveryNotice({ ok: true, text: `Iniciada recuperación de ${data.total} chat(s)...` });
+      } else {
+        setRecoveryNotice({ ok: true, text: "No hay chats pendientes para responder." });
+      }
+    } catch (e: any) {
+      setRecoveryNotice({
+        ok: false,
+        text: e?.response?.data?.error || "No se pudo iniciar la recuperación de chats.",
+      });
+    } finally {
+      setRecoveringUnanswered(false);
+    }
+  }
+
   useEffect(() => { fetchStatus(); fetchMetaCapi(); fetchProfiles(); }, []);
+
+  useEffect(() => {
+    fetchUnanswered(unansweredHours);
+  }, [unansweredHours]);
+
+  useEffect(() => {
+    const isRunning = Boolean(unansweredInfo?.status?.running);
+    if (prevRecoveryRunningRef.current && !isRunning && unansweredInfo?.status) {
+      const s = unansweredInfo.status;
+      setRecoveryNotice({
+        ok: s.failed === 0,
+        text: `Recuperación finalizada: ${s.replied} respondido(s), ${s.skipped} omitido(s), ${s.failed} fallido(s).`,
+      });
+      fetchUnanswered(unansweredHours, true);
+    }
+    prevRecoveryRunningRef.current = isRunning;
+    if (!isRunning) return;
+    const timer = window.setInterval(() => {
+      fetchUnanswered(unansweredHours, true);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [unansweredInfo?.status?.running, unansweredHours]);
 
   async function fetchProfiles() {
     try {
@@ -983,6 +1082,114 @@ function WhatsappSettings() {
             >
               {showConnectAnother ? "Ocultar conexion nueva" : "+ Conectar otro numero"}
             </button>
+          </div>
+        )}
+      </div>
+
+      {/* ── Recuperación manual de chats sin respuesta del bot ───────── */}
+      <div className="card mb-6">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold" style={{ color: "var(--text-primary)" }}>
+              Chats sin respuesta del bot
+            </h3>
+            <p className="text-xs mt-0.5" style={{ color: "var(--text-tertiary)" }}>
+              Responde de a uno los chats con bot activo que quedaron sin contestar (no toca lista negra ni atención humana).
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={unansweredHours}
+              onChange={(e) => setUnansweredHours(Number(e.target.value))}
+              disabled={Boolean(unansweredInfo?.status?.running)}
+              className="input text-xs py-1.5 px-2.5 w-auto"
+            >
+              <option value={6}>Últimas 6h</option>
+              <option value={12}>Últimas 12h</option>
+              <option value={18}>Últimas 18h</option>
+              <option value={24}>Últimas 24h</option>
+            </select>
+            <button
+              type="button"
+              onClick={() => fetchUnanswered(unansweredHours)}
+              disabled={loadingUnanswered || Boolean(unansweredInfo?.status?.running)}
+              className="btn-secondary text-xs rounded-xl px-2.5 py-1.5"
+              title="Actualizar lista"
+            >
+              <RefreshCw size={13} className={loadingUnanswered ? "animate-spin" : ""} />
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs" style={{ color: "var(--text-secondary)" }}>
+            {unansweredInfo?.status?.running ? (
+              <span className="font-medium text-amber-500">
+                Respondiendo {unansweredInfo.status.processed}/{unansweredInfo.status.total} ({unansweredInfo.status.replied} enviados)...
+              </span>
+            ) : loadingUnanswered ? (
+              <span>Buscando chats pendientes...</span>
+            ) : (unansweredInfo?.count || 0) > 0 ? (
+              <span className="font-semibold text-amber-500">
+                {unansweredInfo?.count} chats pendientes
+              </span>
+            ) : (
+              <span>Sin chats pendientes</span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleRecoverUnanswered}
+            disabled={
+              recoveringUnanswered ||
+              loadingUnanswered ||
+              (unansweredInfo?.count || 0) === 0 ||
+              status.status !== "online" ||
+              Boolean(unansweredInfo?.status?.running)
+            }
+            className="btn-primary text-xs rounded-xl disabled:opacity-50"
+          >
+            {unansweredInfo?.status?.running
+              ? "Respondiendo..."
+              : recoveringUnanswered
+                ? "Iniciando..."
+                : "Responder pendientes con IA"}
+          </button>
+        </div>
+
+        {status.status !== "online" && (unansweredInfo?.count || 0) > 0 && (
+          <p className="mt-2 text-[11px] text-amber-500">
+            Reconectá WhatsApp arriba antes de responder los chats pendientes.
+          </p>
+        )}
+
+        {recoveryNotice && (
+          <div
+            className={`mt-3 p-2.5 rounded-md text-xs ${
+              recoveryNotice.ok
+                ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                : "bg-rose-500/15 text-rose-700 dark:text-rose-300"
+            }`}
+          >
+            {recoveryNotice.text}
+          </div>
+        )}
+
+        {unansweredInfo && unansweredInfo.items.length > 0 && (
+          <div className="mt-3 border-t border-border/60 pt-2.5 space-y-1.5">
+            {unansweredInfo.items.slice(0, 5).map((item) => (
+              <div key={item.conversationId} className="flex items-center justify-between gap-2 text-[11.5px]">
+                <div className="truncate" style={{ color: "var(--text-primary)" }}>
+                  <span className="font-medium">{item.contactName}</span>
+                  <span className="ml-1.5" style={{ color: "var(--text-tertiary)" }}>
+                    {item.preview}
+                  </span>
+                </div>
+                <span className="flex-shrink-0 text-[10.5px]" style={{ color: "var(--text-tertiary)" }}>
+                  {new Date(item.lastMessageAt).toLocaleTimeString("es-PY", { hour: "2-digit", minute: "2-digit" })}
+                </span>
+              </div>
+            ))}
           </div>
         )}
       </div>

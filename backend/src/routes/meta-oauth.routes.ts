@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { authenticate, requireAdmin } from "../middleware/auth";
 import * as metaOAuthController from "../controllers/meta-oauth.controller";
+import * as whatsappController from "../controllers/whatsapp.controller";
 
 const router = Router();
 router.use(authenticate);
@@ -26,5 +27,9 @@ router.post("/profiles/connect-discovered", requireAdmin, metaOAuthController.co
 router.post("/profiles/save-current", requireAdmin, metaOAuthController.saveCurrentWhatsappProfile);
 router.post("/profiles/:profileId/activate", requireAdmin, metaOAuthController.activateWhatsappProfile);
 router.delete("/profiles/:profileId", requireAdmin, metaOAuthController.deleteWhatsappProfile);
+
+// Recuperacion manual de chats sin respuesta del bot
+router.get("/unanswered", requireAdmin, whatsappController.getUnansweredChats);
+router.post("/recover-unanswered", requireAdmin, whatsappController.recoverUnansweredChats);
 
 export default router;

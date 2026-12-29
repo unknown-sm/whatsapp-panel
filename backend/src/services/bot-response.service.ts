@@ -412,10 +412,22 @@ export function extractCustomerNameFromMessage(
     .replace(/^(?:es|a\s+nombre\s+de|soy)\s+/i, "")
     .replace(/[.,!]+$/g, "")
     .trim();
-  if (!isCleanPersonNamePhrase(stripped)) return null;
-  const formatted = formatPersonNameCase(stripped);
-  if (isGenericOrEmojiContactName(formatted)) return null;
-  return formatted;
+  if (isCleanPersonNamePhrase(stripped)) {
+    const formatted = formatPersonNameCase(stripped);
+    if (isGenericOrEmojiContactName(formatted)) return null;
+    return formatted;
+  }
+
+  const firstPart = stripped
+    .split(/[,;\-/\n]+/)[0]
+    ?.replace(/^(?:es|a\s+nombre\s+de|soy)\s+/i, "")
+    .trim();
+  if (firstPart && firstPart !== stripped && isCleanPersonNamePhrase(firstPart)) {
+    const formatted = formatPersonNameCase(firstPart);
+    if (isGenericOrEmojiContactName(formatted)) return null;
+    return formatted;
+  }
+  return null;
 }
 
 const BIO_OR_BUSINESS_NAME_RE =

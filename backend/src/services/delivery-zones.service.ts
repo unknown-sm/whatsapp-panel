@@ -98,6 +98,141 @@ export function matchesInteriorParaguayCity(text: string): string | null {
   return kwMatch ? kwMatch[0] : null;
 }
 
+const PARAGUAY_CITY_LABELS: Array<{ label: string; patterns: string[] }> = [
+  { label: "Fernando de la Mora", patterns: ["fernando de la mora"] },
+  { label: "Mariano Roque Alonso", patterns: ["mariano roque alonso"] },
+  {
+    label: "J. Augusto Saldívar",
+    patterns: ["j augusto saldivar", "julian augusto saldivar", "augusto saldivar", "j a saldivar"],
+  },
+  { label: "Pedro Juan Caballero", patterns: ["pedro juan caballero", "pedro juan", "pjc"] },
+  { label: "Salto del Guairá", patterns: ["salto del guaira"] },
+  { label: "Ciudad del Este", patterns: ["ciudad del este", "cde"] },
+  { label: "Coronel Oviedo", patterns: ["coronel oviedo"] },
+  { label: "Presidente Franco", patterns: ["presidente franco"] },
+  { label: "San Juan Bautista", patterns: ["san juan bautista"] },
+  { label: "María Auxiliadora", patterns: ["maria auxiliadora"] },
+  { label: "Benjamín Aceval", patterns: ["benjamin aceval"] },
+  { label: "San Bernardino", patterns: ["san bernardino"] },
+  { label: "Minga Guazú", patterns: ["minga guazu"] },
+  { label: "Eusebio Ayala", patterns: ["eusebio ayala"] },
+  { label: "San Antonio", patterns: ["san antonio"] },
+  { label: "San Lorenzo", patterns: ["san lorenzo"] },
+  { label: "Villa Elisa", patterns: ["villa elisa"] },
+  { label: "Villa Hayes", patterns: ["villa hayes"] },
+  { label: "Nueva Italia", patterns: ["nueva italia"] },
+  { label: "San Ignacio", patterns: ["san ignacio"] },
+  { label: "Santa Rita", patterns: ["santa rita"] },
+  { label: "Loma Plata", patterns: ["loma plata"] },
+  { label: "San Pedro", patterns: ["san pedro"] },
+  { label: "Asunción", patterns: ["asuncion"] },
+  { label: "Hernandarias", patterns: ["hernandarias"] },
+  { label: "Encarnación", patterns: ["encarnacion"] },
+  { label: "Concepción", patterns: ["concepcion"] },
+  { label: "Guarambaré", patterns: ["guarambare"] },
+  { label: "Villarrica", patterns: ["villarrica"] },
+  { label: "Carapeguá", patterns: ["carapegua"] },
+  { label: "Emboscada", patterns: ["emboscada"] },
+  { label: "Filadelfia", patterns: ["filadelfia"] },
+  { label: "Piribebuy", patterns: ["piribebuy"] },
+  { label: "Paraguarí", patterns: ["paraguari"] },
+  { label: "Curuguaty", patterns: ["curuguaty"] },
+  { label: "Ypacaraí", patterns: ["ypacarai"] },
+  { label: "Caaguazú", patterns: ["caaguazu"] },
+  { label: "Campo 9", patterns: ["campo 9"] },
+  { label: "Horqueta", patterns: ["horqueta"] },
+  { label: "Itauguá", patterns: ["itaugua", "itagua"] },
+  { label: "Lambaré", patterns: ["lambare"] },
+  { label: "Capiatá", patterns: ["capiata"] },
+  { label: "Caacupé", patterns: ["caacupe"] },
+  { label: "Caazapá", patterns: ["caazapa"] },
+  { label: "Villeta", patterns: ["villeta"] },
+  { label: "Santaní", patterns: ["santani", "san estanislao"] },
+  { label: "Tobatí", patterns: ["tobati"] },
+  { label: "Limpio", patterns: ["limpio"] },
+  { label: "Areguá", patterns: ["aregua"] },
+  { label: "Ayolas", patterns: ["ayolas"] },
+  { label: "Luque", patterns: ["luque"] },
+  { label: "Ñemby", patterns: ["nemby"] },
+  { label: "Ypané", patterns: ["ypane"] },
+  { label: "Pilar", patterns: ["pilar"] },
+  { label: "Altos", patterns: ["altos"] },
+  { label: "Yaguarón", patterns: ["yaguaron"] },
+  { label: "Quiindy", patterns: ["quiindy"] },
+  { label: "Hohenau", patterns: ["hohenau"] },
+  { label: "Obligado", patterns: ["obligado"] },
+  { label: "Fram", patterns: ["fram"] },
+  { label: "Coronel Bogado", patterns: ["coronel bogado"] },
+  { label: "Itá", patterns: ["ita"] },
+];
+
+export function detectParaguayCityLabel(text: string): string | null {
+  const norm = normalizeForBoundaryMatch(text);
+  if (!norm) return null;
+  for (const entry of PARAGUAY_CITY_LABELS) {
+    for (const pat of entry.patterns) {
+      const escaped = pat.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i");
+      if (re.test(norm)) return entry.label;
+    }
+  }
+  return null;
+}
+
+const reverseGeocodeCityCache = new Map<string, string | null>();
+
+export async function reverseGeocodeParaguayCity(
+  latitude: number,
+  longitude: number,
+): Promise<string | null> {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  const key = `${latitude.toFixed(3)},${longitude.toFixed(3)}`;
+  if (reverseGeocodeCityCache.has(key)) {
+    return reverseGeocodeCityCache.get(key) ?? null;
+  }
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+      String(latitude),
+    )}&lon=${encodeURIComponent(String(longitude))}&zoom=12&accept-language=es`;
+    const res = await fetch(url, {
+      headers: { "User-Agent": "SeivaCRM/1.0" },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) {
+      reverseGeocodeCityCache.set(key, null);
+      return null;
+    }
+    const data: any = await res.json();
+    const addr = data?.address || {};
+    const candidates = [
+      addr.city,
+      addr.town,
+      addr.municipality,
+      addr.village,
+      addr.county,
+      data?.display_name,
+    ].filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+    for (const c of candidates) {
+      const hit = detectParaguayCityLabel(c);
+      if (hit) {
+        reverseGeocodeCityCache.set(key, hit);
+        return hit;
+      }
+    }
+    const countryCode = String(addr.country_code || "").toLowerCase();
+    const fallback =
+      countryCode === "py"
+        ? (addr.city || addr.town || addr.municipality || "").trim()
+        : "";
+    const resolved = fallback ? fallback.slice(0, 40) : null;
+    reverseGeocodeCityCache.set(key, resolved);
+    return resolved;
+  } catch {
+    reverseGeocodeCityCache.set(key, null);
+    return null;
+  }
+}
+
 export function normalizeCityText(text: string): string {
   return String(text || "")
     .normalize("NFD")

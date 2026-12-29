@@ -16,9 +16,16 @@ import { getDispatchConfig, getDispatchWindowStatus, getParaguayClockNow, isEnco
 import { extractPromoPricingOverrides, formatActivePromoPrompt } from "./promo.service";
 import {
   DEFAULT_DELIVERY_ZONES_CONFIG,
+  detectParaguayCityLabel,
   getDeliveryZonesConfig,
   matchDeliveryZone,
+  reverseGeocodeParaguayCity,
 } from "./delivery-zones.service";
+import {
+  extractCustomerNameFromMessage,
+  isGenericOrEmojiContactName,
+  shouldUpgradeContactName,
+} from "./bot-response.service";
 
 export function inferStageKind(stage: { name?: string | null; kind?: string | null }): "won" | "lost" | "open" {
   if (stage.kind === "won" || stage.kind === "lost" || stage.kind === "open") {
@@ -1340,7 +1347,85 @@ export interface InferredChatOrder {
   value: number;
   qty?: number;
   productName?: string;
+  city?: string;
+  customerName?: string;
   source: "summary" | "chat_price" | "promo_qty" | "promo_default_1x" | "none";
+}
+
+export function extractCityFromChat(
+  messages: Array<{ direction: string; content: string }>,
+): string | undefined {
+  const reversed = [...messages].reverse();
+
+  // 1) Línea estructurada "• Ciudad: ..." en resúmenes del bot/vendedora
+  for (const msg of reversed) {
+    const content = String(msg.content || "");
+    if (!content) continue;
+    const m = content.match(/^[•*\-\s]*\*?\s*Ciudad\s*:?\s*\*?\s*(.+)$/im);
+    if (!m?.[1]) continue;
+    const cleaned = m[1]
+      .replace(/\*/g, "")
+      .replace(/\([^)]*\)/g, "")
+      .replace(/[.,;]+$/g, "")
+      .trim();
+    if (!cleaned) continue;
+    const known = detectParaguayCityLabel(cleaned);
+    if (known) return known;
+    if (cleaned.length >= 3 && cleaned.length <= 40 && !/^(?:a\s+confirmar|sin\s+definir|pendiente)$/i.test(cleaned)) {
+      return cleaned;
+    }
+  }
+
+  // 2) Ciudad mencionada en mensajes entrantes del cliente (ignora boilerplate de promos)
+  for (const msg of reversed) {
+    if (msg.direction !== "inbound") continue;
+    const content = String(msg.content || "").trim();
+    if (!content) continue;
+    if (/delivery\s+gratis\s+en\s+asunci[oó]n/i.test(content)) continue;
+    const hit = detectParaguayCityLabel(content);
+    if (hit) return hit;
+  }
+
+  return undefined;
+}
+
+export function extractCustomerNameFromChat(
+  messages: Array<{ direction: string; content: string }>,
+): string | undefined {
+  const reversed = [...messages].reverse();
+
+  // 1) Línea estructurada "• Nombre: ..." en resúmenes del bot/vendedora
+  for (const msg of reversed) {
+    const content = String(msg.content || "");
+    if (!content) continue;
+    const m = content.match(/^[•*\-\s]*\*?\s*Nombre(?:\s+y\s+apellido)?\s*:?\s*\*?\s*(.+)$/im);
+    if (!m?.[1]) continue;
+    const cleaned = m[1]
+      .replace(/\*/g, "")
+      .replace(/[.,;]+$/g, "")
+      .trim();
+    if (cleaned && cleaned.length <= 60 && !isGenericOrEmojiContactName(cleaned)) {
+      return cleaned;
+    }
+  }
+
+  // 2) Respuesta entrante del cliente tras pregunta de nombre o presentación explícita
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg.direction !== "inbound") continue;
+    const content = String(msg.content || "").trim();
+    if (!content) continue;
+    const prevOutbound =
+      i > 0 && messages[i - 1].direction !== "inbound"
+        ? [{ role: "assistant" as const, content: String(messages[i - 1].content || "") }]
+        : [];
+    const extracted = extractCustomerNameFromMessage(content, prevOutbound);
+    if (extracted && !isGenericOrEmojiContactName(extracted)) {
+      return extracted;
+    }
+  }
+
+  return undefined;
 }
 
 function parseGsAmountLoose(raw: string): number | null {
@@ -1406,6 +1491,12 @@ export function inferOrderDetailsFromChat(params: {
   const messages = Array.isArray(params.messages) ? params.messages : [];
   const reversed = [...messages].reverse();
   const baseProduct = (params.activePromo?.name || params.fallbackProductName || "").trim() || undefined;
+  const city = extractCityFromChat(messages);
+  const customerName = extractCustomerNameFromChat(messages);
+  const meta: Pick<InferredChatOrder, "city" | "customerName"> = {
+    ...(city ? { city } : {}),
+    ...(customerName ? { customerName } : {}),
+  };
 
   // Capa 1: Resumen estructurado del bot ("Producto:" + "Precio:" / "Total:")
   for (const msg of reversed) {
@@ -1418,7 +1509,7 @@ export function inferOrderDetailsFromChat(params: {
     const numMatch = priceMatch[1].match(/(\d{1,3}(?:[.,]\d{3})+|\d{2,3}[.,]00\b|\d{2,3}\s*(?:mil|k)\b|\d{5,7})/i);
     const value = numMatch?.[1] ? parseGsAmountLoose(numMatch[1]) : null;
     if (value && value >= 15_000) {
-      return { value, productName: productName || baseProduct, source: "summary" };
+      return { value, productName: productName || baseProduct, source: "summary", ...meta };
     }
   }
 
@@ -1437,7 +1528,7 @@ export function inferOrderDetailsFromChat(params: {
       const before = content.slice(Math.max(0, totalMatch.index - 25), totalMatch.index);
       const val = parseGsAmountLoose(totalMatch[1]);
       if (val && val >= 20_000 && !/\b(?:delivery|env[ií]o)\b/i.test(before)) {
-        return { value: val, productName: baseProduct, source: "chat_price" };
+        return { value: val, productName: baseProduct, source: "chat_price", ...meta };
       }
     }
 
@@ -1451,6 +1542,7 @@ export function inferOrderDetailsFromChat(params: {
           qty,
           productName: formatProductWithQty(qty, baseProduct),
           source: "chat_price",
+          ...meta,
         };
       }
     }
@@ -1506,6 +1598,7 @@ export function inferOrderDetailsFromChat(params: {
             qty: detectedQty,
             productName: formatProductWithQty(detectedQty, baseProduct),
             source: "promo_qty",
+            ...meta,
           };
         }
         if (detectedQty >= 3) {
@@ -1517,6 +1610,7 @@ export function inferOrderDetailsFromChat(params: {
               qty: detectedQty,
               productName: formatProductWithQty(detectedQty, baseProduct),
               source: "promo_qty",
+              ...meta,
             };
           }
         }
@@ -1526,6 +1620,7 @@ export function inferOrderDetailsFromChat(params: {
             qty: detectedQty,
             productName: formatProductWithQty(detectedQty, baseProduct),
             source: "promo_qty",
+            ...meta,
           };
         }
       }
@@ -1536,12 +1631,68 @@ export function inferOrderDetailsFromChat(params: {
           qty: 1,
           productName: formatProductWithQty(1, baseProduct),
           source: "promo_default_1x",
+          ...meta,
         };
       }
     }
   }
 
-  return { value: 0, source: "none" };
+  return { value: 0, source: "none", ...meta };
+}
+
+async function enrichContactAndCityForDeal(params: {
+  contactId: string;
+  currentName?: string | null;
+  address?: string | null;
+  locationName?: string | null;
+  notes?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  inferredCity?: string;
+  inferredCustomerName?: string;
+  allowReverseGeocode?: boolean;
+}): Promise<{ city: string | null; upgradedName: string | null; didReverseGeocode: boolean }> {
+  const existingCity = detectParaguayCityLabel(
+    [params.notes, params.address, params.locationName].filter(Boolean).join(" "),
+  );
+  let resolvedCity: string | null = existingCity || params.inferredCity || null;
+  let didReverseGeocode = false;
+
+  if (
+    !resolvedCity &&
+    params.allowReverseGeocode !== false &&
+    params.latitude !== null &&
+    params.latitude !== undefined &&
+    params.longitude !== null &&
+    params.longitude !== undefined
+  ) {
+    didReverseGeocode = true;
+    resolvedCity = await reverseGeocodeParaguayCity(params.latitude, params.longitude);
+  }
+
+  const updateData: { name?: string; address?: string } = {};
+  let upgradedName: string | null = null;
+  if (
+    params.inferredCustomerName &&
+    shouldUpgradeContactName(params.currentName, params.inferredCustomerName)
+  ) {
+    updateData.name = params.inferredCustomerName;
+    upgradedName = params.inferredCustomerName;
+  }
+  if (resolvedCity && !params.address?.trim()) {
+    updateData.address = resolvedCity;
+  }
+
+  if (Object.keys(updateData).length > 0) {
+    await prisma.contact
+      .update({
+        where: { id: params.contactId },
+        data: updateData,
+      })
+      .catch(() => {});
+  }
+
+  return { city: resolvedCity, upgradedName, didReverseGeocode };
 }
 
 async function resolveInferredOrderForContact(
@@ -1662,11 +1813,22 @@ export async function createReviewDealForUnlinkedGps(params: {
     prisma.contact
       .findUnique({
         where: { id: params.contactId },
-        select: { latitude: true, address: true, locationName: true },
+        select: { name: true, latitude: true, longitude: true, address: true, locationName: true },
       })
       .catch(() => null),
     getDeliveryZonesConfig(params.orgId || "").catch(() => DEFAULT_DELIVERY_ZONES_CONFIG),
   ]);
+  const enriched = await enrichContactAndCityForDeal({
+    contactId: params.contactId,
+    currentName: contactRow?.name || params.contactName,
+    address: contactRow?.address,
+    locationName: contactRow?.locationName || params.locationLabel,
+    latitude: contactRow?.latitude,
+    longitude: contactRow?.longitude,
+    inferredCity: inferred.city,
+    inferredCustomerName: inferred.customerName,
+    allowReverseGeocode: true,
+  });
   const dealTitle =
     inferred.value > 0 && inferred.productName
       ? inferred.productName
@@ -1674,7 +1836,7 @@ export async function createReviewDealForUnlinkedGps(params: {
         ? `${params.productHint.trim()} (revisar pedido)`
         : "Pedido con GPS — revisar chat";
   const hasGps = contactRow?.latitude !== null && contactRow?.latitude !== undefined;
-  const haystack = [dealTitle, params.locationLabel, contactRow?.address, contactRow?.locationName]
+  const haystack = [dealTitle, enriched.city, params.locationLabel, contactRow?.address, contactRow?.locationName]
     .filter(Boolean)
     .join(" ");
   const isEnc = isEncomiendaText(haystack);
@@ -1697,9 +1859,12 @@ export async function createReviewDealForUnlinkedGps(params: {
     inferred.value > 0 && inferred.source !== "summary"
       ? ` Monto detectado desde el chat (Gs. ${Math.round(inferred.value).toLocaleString("es-PY")}) — verificar antes de despachar.`
       : "";
-  const noteText = params.locationLabel?.trim()
+  let noteText = params.locationLabel?.trim()
     ? `${baseNote} Ubicación: ${params.locationLabel.trim()}.${inferredNote}`
     : `${baseNote}${inferredNote}`;
+  if (enriched.city && !/\bciudad\s*:/i.test(noteText) && !detectParaguayCityLabel(noteText)) {
+    noteText = `${noteText} Ciudad: ${enriched.city}.`;
+  }
 
   const deal = await prisma.deal.create({
     data: {
@@ -1798,29 +1963,27 @@ export async function findUnlinkedGpsContacts(orgId: string, days = 3) {
 export async function backfillZeroValueReviewDeals(
   orgId?: string,
 ): Promise<{ checked: number; updated: number }> {
+  const fourteenDaysAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
   const candidates = await prisma.deal.findMany({
     where: {
       ...(orgId ? { orgId } : {}),
       status: "OPEN",
       contactId: { not: null },
-      OR: [
-        { value: 0, source: "gps_review" },
-        { value: 0, tags: { has: TAG_REVIEW_ORDER } },
-        { source: "gps_review", tags: { has: TAG_MANUAL_REVIEW } },
-      ],
+      createdAt: { gte: fourteenDaysAgo },
     },
     include: {
       contact: {
-        select: { latitude: true, address: true, locationName: true },
+        select: { name: true, latitude: true, longitude: true, address: true, locationName: true },
       },
     },
     orderBy: { createdAt: "desc" },
-    take: 60,
+    take: 80,
   });
 
   const zonesCache = new Map<string, Awaited<ReturnType<typeof getDeliveryZonesConfig>>>();
   const todayKey = getParaguayDateKey(new Date());
   let updated = 0;
+  let reverseGeocodeCount = 0;
 
   for (const deal of candidates) {
     if (!deal.contactId) continue;
@@ -1828,11 +1991,69 @@ export async function backfillZeroValueReviewDeals(
     const lowerTags = currentTags.map((t) => t.toLowerCase());
     if (lowerTags.includes(TAG_IN_TRANSIT)) continue;
 
+    const isReviewCandidate =
+      (deal.value === 0 && (deal.source === "gps_review" || lowerTags.includes(TAG_REVIEW_ORDER))) ||
+      (deal.source === "gps_review" && lowerTags.includes(TAG_MANUAL_REVIEW));
+
+    const existingCity = detectParaguayCityLabel(
+      [deal.notes, deal.contact?.address, deal.contact?.locationName, deal.name].filter(Boolean).join(" "),
+    );
+    const contactNameWords = String(deal.contact?.name || "").trim().split(/\s+/).filter(Boolean);
+    const needsNameCheck =
+      !deal.contact?.name ||
+      isGenericOrEmojiContactName(deal.contact.name) ||
+      contactNameWords.length === 1 ||
+      /\p{Extended_Pictographic}/u.test(deal.contact.name);
+
+    if (!isReviewCandidate && existingCity && !needsNameCheck) continue;
+
     const cleanBase = String(deal.name || "").replace(/\s*\(revisar pedido\)\s*$/i, "").trim();
     const inferred = await resolveInferredOrderForContact(
       deal.contactId,
       cleanBase && !/pedido con gps/i.test(cleanBase) ? cleanBase : null,
     );
+
+    const allowReverseGeocode = !existingCity && !inferred.city && reverseGeocodeCount < 15;
+    const enriched = await enrichContactAndCityForDeal({
+      contactId: deal.contactId,
+      currentName: deal.contact?.name,
+      address: deal.contact?.address,
+      locationName: deal.contact?.locationName,
+      notes: deal.notes,
+      latitude: deal.contact?.latitude,
+      longitude: deal.contact?.longitude,
+      inferredCity: inferred.city,
+      inferredCustomerName: inferred.customerName,
+      allowReverseGeocode,
+    });
+    if (enriched.didReverseGeocode) {
+      reverseGeocodeCount += 1;
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    }
+
+    let nextNotes = deal.notes || "";
+    const cityMissingInNotes =
+      enriched.city && !/\bciudad\s*:/i.test(nextNotes) && !detectParaguayCityLabel(nextNotes);
+    if (cityMissingInNotes) {
+      nextNotes = nextNotes.trim() ? `${nextNotes.trim()} Ciudad: ${enriched.city}.` : `Ciudad: ${enriched.city}.`;
+    }
+
+    if (!isReviewCandidate) {
+      const notesChanged = nextNotes !== (deal.notes || "");
+      if (notesChanged || enriched.upgradedName) {
+        if (notesChanged) {
+          await prisma.deal.update({
+            where: { id: deal.id },
+            data: { notes: nextNotes },
+          });
+        }
+        updated += 1;
+        try {
+          getIo().emit("deal:updated", { contactId: deal.contactId, dealId: deal.id });
+        } catch {}
+      }
+      continue;
+    }
 
     const finalValue = deal.value > 0 ? deal.value : inferred.value;
     const nextName =
@@ -1849,7 +2070,7 @@ export async function backfillZeroValueReviewDeals(
       zonesCache.set(orgKey, deliveryZones);
     }
 
-    const haystack = [nextName, deal.notes, deal.contact?.address, deal.contact?.locationName]
+    const haystack = [nextName, nextNotes, enriched.city, deal.contact?.address, deal.contact?.locationName]
       .filter(Boolean)
       .join(" ");
     const isEnc = isEncomiendaText(haystack);
@@ -1874,27 +2095,23 @@ export async function backfillZeroValueReviewDeals(
       nextTags.some((t, idx) => t !== currentTags[idx]);
     const valueChanged = finalValue !== deal.value;
     const nameChanged = nextName !== deal.name;
-
-    if (!tagsChanged && !valueChanged && !nameChanged) continue;
-
     const estNote =
       valueChanged && finalValue > 0
         ? `Monto estimado automáticamente desde el chat (Gs. ${Math.round(finalValue).toLocaleString("es-PY")}) — verificar antes de despachar.`
         : "";
-    const nextNotes = estNote
-      ? deal.notes
-        ? deal.notes.includes("Monto estimado automáticamente")
-          ? deal.notes
-          : `${deal.notes} ${estNote}`
-        : estNote
-      : deal.notes;
+    if (estNote && !nextNotes.includes("Monto estimado automáticamente")) {
+      nextNotes = nextNotes.trim() ? `${nextNotes.trim()} ${estNote}` : estNote;
+    }
+    const notesChanged = nextNotes !== (deal.notes || "");
+
+    if (!tagsChanged && !valueChanged && !nameChanged && !notesChanged && !enriched.upgradedName) continue;
 
     await prisma.deal.update({
       where: { id: deal.id },
       data: {
         value: finalValue,
         name: nextName,
-        notes: nextNotes,
+        notes: nextNotes || null,
         tags: nextTags,
       },
     });

@@ -53,7 +53,7 @@ export type ConfirmedOrderStage =
   | "delivered"
   | "cancelled";
 
-type WindowRange = "today" | "yesterday" | "3d" | "7d" | "30d" | "all_pending";
+type WindowRange = "today" | "today_yesterday" | "yesterday" | "3d" | "7d" | "30d" | "all_pending";
 type UrgencyFilter = "all" | "needs_human" | "today_only" | "overdue" | "missing_gps";
 type TypeFilter = "all" | "delivery" | "grouped" | "encomienda" | "rescheduled" | "missing_gps" | "review";
 type SortOption = "newest" | "oldest" | "priority" | "amount_desc" | "amount_asc";
@@ -277,6 +277,16 @@ const PARAGUAY_CITY_MATCHERS: Array<{ label: string; patterns: string[] }> = [
   { label: "Luque", patterns: ["luque"] },
   { label: "Ñemby", patterns: ["nemby"] },
   { label: "Ypané", patterns: ["ypane"] },
+  { label: "Campo 9", patterns: ["campo 9"] },
+  { label: "Caazapá", patterns: ["caazapa"] },
+  { label: "San Juan Bautista", patterns: ["san juan bautista"] },
+  { label: "Hohenau", patterns: ["hohenau"] },
+  { label: "Obligado", patterns: ["obligado"] },
+  { label: "Fram", patterns: ["fram"] },
+  { label: "Coronel Bogado", patterns: ["coronel bogado"] },
+  { label: "Yaguarón", patterns: ["yaguaron"] },
+  { label: "Quiindy", patterns: ["quiindy"] },
+  { label: "María Auxiliadora", patterns: ["maria auxiliadora"] },
   { label: "Pilar", patterns: ["pilar"] },
   { label: "Altos", patterns: ["altos"] },
   { label: "Itá", patterns: ["ita"] },
@@ -293,6 +303,18 @@ function normalizeForCityMatch(text: string): string {
 }
 
 export function extractDealCity(deal: Deal): string | null {
+  const explicitCityMatch = String(deal.notes || "").match(/\bciudad\s*:\s*([^\n.;|]+)/i);
+  if (explicitCityMatch?.[1]) {
+    const rawCity = explicitCityMatch[1].trim();
+    const normCity = normalizeForCityMatch(rawCity);
+    for (const entry of PARAGUAY_CITY_MATCHERS) {
+      for (const pat of entry.patterns) {
+        const re = new RegExp(`(?:^|\\s)${pat}(?:\\s|$)`);
+        if (re.test(normCity)) return entry.label;
+      }
+    }
+    if (rawCity.length >= 2 && rawCity.length <= 40) return rawCity;
+  }
   const fields = [deal.notes, deal.contact?.address, deal.contact?.locationName, deal.name];
   for (const raw of fields) {
     if (!raw) continue;
@@ -435,7 +457,7 @@ const COLUMNS: Array<{
   {
     id: "bot_confirmed",
     title: "Por coordinar",
-    subtitle: "Falta GPS, otro día o encomienda",
+    subtitle: "Falta GPS, otro día o revisar",
     accentColor: "#F59E0B",
     badgeBg: "bg-amber-500/15 text-amber-600 dark:text-amber-300 border-amber-500/30",
     icon: Bot,
@@ -493,6 +515,8 @@ export default function ConfirmedOrdersBoard({
   const [pageSize, setPageSize] = useState<5 | 10 | 20>(10);
   const [productFilter, setProductFilter] = useState<string>("all");
   const [showCancelled, setShowCancelled] = useState(false);
+  const [showEncomiendas, setShowEncomiendas] = useState(false);
+  const [focusedColumn, setFocusedColumn] = useState<ConfirmedOrderStage | "encomiendas" | null>(null);
   const [hideDelivered, setHideDelivered] = useState(() => {
     try {
       return localStorage.getItem("ventas_hide_delivered") === "true";
@@ -599,7 +623,7 @@ export default function ConfirmedOrdersBoard({
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 2000, tolerance: 8 } }),
   );
 
   // Número de orden diario (#01, #02...) calculado sobre TODOS los pedidos del día
@@ -612,6 +636,7 @@ export default function ConfirmedOrdersBoard({
       if (deal.status === "LOST" && !showCancelled) return false;
       const diff = getParaguayDaysDiff(deal.createdAt);
       if (windowRange === "today") return isDealForToday(deal);
+      if (windowRange === "today_yesterday") return isDealForToday(deal) || diff === 1;
       if (windowRange === "yesterday") return diff === 1;
       if (windowRange === "3d") return diff <= 2; // Hoy, ayer y anteayer
       if (windowRange === "7d") return diff <= 6;
@@ -730,7 +755,7 @@ export default function ConfirmedOrdersBoard({
     });
   }, [windowDeals, deals, showCancelled, urgencyFilter, typeFilter, productFilter, searchQuery]);
 
-  const dealsByColumn = useMemo(() => {
+  const { dealsByColumn, encomiendaDeals } = useMemo(() => {
     const map: Record<ConfirmedOrderStage, Deal[]> = {
       bot_confirmed: [],
       human_reconfirmed: [],
@@ -738,8 +763,14 @@ export default function ConfirmedOrdersBoard({
       delivered: [],
       cancelled: [],
     };
+    const encList: Deal[] = [];
     for (const deal of filteredDeals) {
-      map[deriveConfirmedOrderStage(deal)].push(deal);
+      const stage = deriveConfirmedOrderStage(deal);
+      if (isEncomiendaDeal(deal) && (stage === "bot_confirmed" || stage === "human_reconfirmed")) {
+        encList.push(deal);
+      } else {
+        map[stage].push(deal);
+      }
     }
 
     const comparator = (a: Deal, b: Deal) => {
@@ -772,8 +803,9 @@ export default function ConfirmedOrdersBoard({
     map.in_transit.sort(comparator);
     map.delivered.sort(comparator);
     map.cancelled.sort(comparator);
+    encList.sort(comparator);
 
-    return map;
+    return { dealsByColumn: map, encomiendaDeals: encList };
   }, [filteredDeals, sortBy]);
 
   const activeDeal = activeDealId ? deals.find((d) => d.id === activeDealId) || null : null;
@@ -929,6 +961,19 @@ export default function ConfirmedOrdersBoard({
             </span>
           </div>
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowEncomiendas((v) => !v)}
+              className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
+                showEncomiendas
+                  ? "border-indigo-500/50 bg-indigo-500/20 text-indigo-700 dark:text-indigo-200"
+                  : "border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink"
+              }`}
+              title="Mostrar u ocultar sección aparte de Encomiendas"
+            >
+              <Package size={12} />
+              Encomiendas ({encomiendaDeals.length})
+            </button>
             <button
               type="button"
               onClick={() => setHideDelivered((v) => !v)}
@@ -1183,6 +1228,7 @@ export default function ConfirmedOrdersBoard({
             {(
               [
                 ["today", "Solo HOY"],
+                ["today_yesterday", "Hoy y ayer"],
                 ["yesterday", "Ayer"],
                 ["3d", "Últimos 3 días"],
                 ["7d", "Últimos 7 días"],
@@ -1232,7 +1278,10 @@ export default function ConfirmedOrdersBoard({
               <button
                 key={key}
                 type="button"
-                onClick={() => setTypeFilter(key)}
+                onClick={() => {
+                  setTypeFilter(key);
+                  if (key === "encomienda") setShowEncomiendas(true);
+                }}
                 className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium border transition-colors ${
                   typeFilter === key
                     ? "bg-blue-600 text-white border-blue-600"
@@ -1242,6 +1291,19 @@ export default function ConfirmedOrdersBoard({
                 {label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => setShowEncomiendas((v) => !v)}
+              className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium border inline-flex items-center gap-1 transition-colors ${
+                showEncomiendas
+                  ? "bg-indigo-600 text-white border-indigo-600"
+                  : "border-indigo-500/40 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/10"
+              }`}
+              title="Las encomiendas están aparte para no mezclarse con Por coordinar"
+            >
+              <Package size={12} />
+              Encomiendas ({encomiendaDeals.length})
+            </button>
             <button
               type="button"
               onClick={() => setShowCancelled((v) => !v)}
@@ -1359,35 +1421,178 @@ export default function ConfirmedOrdersBoard({
         </div>
       )}
 
-      {/* ── Tablero Kanban Amplio (3 o 4 columnas) ── */}
+      {/* ── Barra de vista enfocada (1 sola columna) ── */}
+      {focusedColumn !== null && (
+        <div className="rounded-xl border border-violet-500/40 bg-violet-500/8 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setFocusedColumn(null)}
+            className="h-7 px-2.5 rounded-lg text-xs font-semibold border border-border bg-[var(--bg-surface)] text-ink hover:border-violet-500 inline-flex items-center gap-1"
+          >
+            <ChevronLeft size={13} />
+            Ver todas las columnas
+          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {COLUMNS.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => setFocusedColumn(c.id)}
+                className={`h-7 px-2.5 rounded-full text-[11.5px] font-semibold border transition-colors ${
+                  focusedColumn === c.id
+                    ? "bg-violet-600 text-white border-violet-600"
+                    : "border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink"
+                }`}
+              >
+                {c.title} ({dealsByColumn[c.id].length})
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => {
+                setShowEncomiendas(true);
+                setFocusedColumn("encomiendas");
+              }}
+              className={`h-7 px-2.5 rounded-full text-[11.5px] font-semibold border transition-colors ${
+                focusedColumn === "encomiendas"
+                  ? "bg-indigo-600 text-white border-indigo-600"
+                  : "border-indigo-500/40 bg-[var(--bg-surface)] text-indigo-600 dark:text-indigo-300"
+              }`}
+            >
+              Encomiendas ({encomiendaDeals.length})
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ── Tablero Kanban Amplio (3 o 4 columnas, o 1 columna enfocada) ── */}
       <DndContext
         sensors={sensors}
         collisionDetection={pointerFirstCollision}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
       >
-        <div
-          className={`grid grid-cols-1 md:grid-cols-2 ${
-            visibleColumns.length === 3 ? "lg:grid-cols-3" : "xl:grid-cols-4"
-          } gap-4 items-start`}
-        >
-          {visibleColumns.map((col) => (
-            <ConfirmedColumn
-              key={col.id}
-              column={col}
-              deals={dealsByColumn[col.id]}
-              orderNumbers={dailyOrderNumbers}
-              busyDealId={busyDealId}
-              pageSize={pageSize}
-              resetKey={`${windowRange}|${urgencyFilter}|${typeFilter}|${productFilter}|${sortBy}|${searchQuery}|${pageSize}`}
-              onMoveStage={handleStageMove}
-              onRescheduleDeal={onRescheduleDeal}
-              onNotifyDealCustomer={handleNotifyDealCustomer}
-              onOpenChat={onOpenChat}
-              onEditDeal={onEditDeal}
-            />
-          ))}
-        </div>
+        {focusedColumn === "encomiendas" ? (
+          <div className="rounded-2xl border border-indigo-500/35 p-3 bg-indigo-500/5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-indigo-500/25">
+              <div className="flex items-center gap-2">
+                <Package size={15} className="text-indigo-500" />
+                <div>
+                  <h3 className="text-[13.5px] font-bold text-indigo-700 dark:text-indigo-200">
+                    Encomiendas ({encomiendaDeals.length})
+                  </h3>
+                  <p className="text-[11px] text-ink-3">Interior del país · pago previo antes del despacho</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFocusedColumn(null)}
+                className="h-7 px-2.5 rounded-lg text-[11px] font-semibold border border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink inline-flex items-center gap-1"
+              >
+                <Minimize2 size={11} /> Ver todas
+              </button>
+            </div>
+            {encomiendaDeals.length === 0 ? (
+              <p className="text-xs text-ink-3 py-8 text-center">Sin encomiendas pendientes en este filtro</p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                {encomiendaDeals.map((deal) => (
+                  <OrderCard
+                    key={deal.id}
+                    deal={deal}
+                    orderNumber={dailyOrderNumbers.get(deal.id)}
+                    columnId={deriveConfirmedOrderStage(deal)}
+                    isBusy={busyDealId === deal.id}
+                    onMoveStage={handleStageMove}
+                    onRescheduleDeal={onRescheduleDeal}
+                    onNotifyDealCustomer={handleNotifyDealCustomer}
+                    onOpenChat={onOpenChat}
+                    onEditDeal={onEditDeal}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div
+            className={`grid grid-cols-1 ${
+              focusedColumn !== null
+                ? ""
+                : `md:grid-cols-2 ${visibleColumns.length === 3 ? "lg:grid-cols-3" : "xl:grid-cols-4"}`
+            } gap-4 items-start`}
+          >
+            {(focusedColumn !== null
+              ? COLUMNS.filter((c) => c.id === focusedColumn)
+              : visibleColumns
+            ).map((col) => (
+              <ConfirmedColumn
+                key={col.id}
+                column={col}
+                deals={dealsByColumn[col.id]}
+                orderNumbers={dailyOrderNumbers}
+                busyDealId={busyDealId}
+                pageSize={focusedColumn !== null ? Math.max(pageSize, 50) : pageSize}
+                isFocused={focusedColumn === col.id}
+                onToggleFocus={() => setFocusedColumn((prev) => (prev === col.id ? null : col.id))}
+                resetKey={`${windowRange}|${urgencyFilter}|${typeFilter}|${productFilter}|${sortBy}|${searchQuery}|${pageSize}|${focusedColumn || "all"}`}
+                onMoveStage={handleStageMove}
+                onRescheduleDeal={onRescheduleDeal}
+                onNotifyDealCustomer={handleNotifyDealCustomer}
+                onOpenChat={onOpenChat}
+                onEditDeal={onEditDeal}
+              />
+            ))}
+          </div>
+        )}
+
+        {focusedColumn === null && showEncomiendas && (
+          <div className="mt-4 rounded-2xl border border-indigo-500/35 p-3 bg-indigo-500/5 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Package size={14} className="text-indigo-500" />
+                <h4 className="text-[12.5px] font-semibold text-indigo-700 dark:text-indigo-200">
+                  Encomiendas — Interior ({encomiendaDeals.length})
+                </h4>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setFocusedColumn("encomiendas")}
+                  className="h-6 px-2 rounded-md text-[10.5px] font-semibold border border-indigo-500/40 bg-[var(--bg-surface)] text-indigo-600 dark:text-indigo-300 inline-flex items-center gap-1"
+                >
+                  <Maximize2 size={10} /> Solo esta
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowEncomiendas(false)}
+                  className="h-6 px-2 rounded-md text-[10.5px] font-medium border border-border bg-[var(--bg-surface)] text-ink-3 hover:text-ink"
+                >
+                  Ocultar
+                </button>
+              </div>
+            </div>
+            {encomiendaDeals.length === 0 ? (
+              <p className="text-xs text-ink-3 py-4 text-center">Sin encomiendas pendientes</p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5">
+                {encomiendaDeals.map((deal) => (
+                  <OrderCard
+                    key={deal.id}
+                    deal={deal}
+                    orderNumber={dailyOrderNumbers.get(deal.id)}
+                    columnId={deriveConfirmedOrderStage(deal)}
+                    isBusy={busyDealId === deal.id}
+                    onMoveStage={handleStageMove}
+                    onRescheduleDeal={onRescheduleDeal}
+                    onNotifyDealCustomer={handleNotifyDealCustomer}
+                    onOpenChat={onOpenChat}
+                    onEditDeal={onEditDeal}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         {showCancelled && dealsByColumn.cancelled.length > 0 && (
           <div className="mt-4 rounded-2xl border border-rose-500/30 p-3 bg-rose-500/5 space-y-2.5">
@@ -1436,6 +1641,8 @@ function ConfirmedColumn({
   orderNumbers,
   busyDealId,
   pageSize,
+  isFocused = false,
+  onToggleFocus,
   resetKey,
   onMoveStage,
   onRescheduleDeal,
@@ -1448,6 +1655,8 @@ function ConfirmedColumn({
   orderNumbers: Map<string, string>;
   busyDealId: string | null;
   pageSize: number;
+  isFocused?: boolean;
+  onToggleFocus?: () => void;
   resetKey: string;
   onMoveStage: (deal: Deal, target: ConfirmedOrderStage) => Promise<void>;
   onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
@@ -1488,11 +1697,28 @@ function ConfirmedColumn({
           </div>
           <p className="text-[11px] text-ink-3 mt-0.5">{column.subtitle}</p>
         </div>
-        <div className="text-right flex-shrink-0">
-          <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full border ${column.badgeBg}`}>
-            {deals.length}
-          </span>
-          <p className="text-[10.5px] font-medium text-ink-3 mt-0.5">{formatMoney(totalGs, "PYG")}</p>
+        <div className="text-right flex-shrink-0 flex flex-col items-end gap-1">
+          <div className="flex items-center gap-1.5">
+            {onToggleFocus && (
+              <button
+                type="button"
+                onClick={onToggleFocus}
+                className={`h-6 px-2 rounded-md text-[10.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
+                  isFocused
+                    ? "border-violet-500/50 bg-violet-500/15 text-violet-700 dark:text-violet-300"
+                    : "border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink hover:border-violet-500/50"
+                }`}
+                title={isFocused ? "Volver a ver todas las columnas" : "Ver únicamente esta columna"}
+              >
+                {isFocused ? <Minimize2 size={10} /> : <Maximize2 size={10} />}
+                <span>{isFocused ? "Ver todas" : "Solo esta"}</span>
+              </button>
+            )}
+            <span className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-full border ${column.badgeBg}`}>
+              {deals.length}
+            </span>
+          </div>
+          <p className="text-[10.5px] font-medium text-ink-3">{formatMoney(totalGs, "PYG")}</p>
         </div>
       </div>
 
@@ -1502,7 +1728,7 @@ function ConfirmedColumn({
         </div>
       ) : (
         <>
-          <div className="space-y-2.5">
+          <div className={isFocused ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3" : "space-y-2.5"}>
             {visibleDeals.map((deal) => (
               <DraggableOrderCard
                 key={deal.id}
@@ -1690,8 +1916,8 @@ function OrderCard({
       {/* Cabecera: arrastrable completa + botones protegidos */}
       <div
         {...(dragHandleProps || {})}
-        className="flex items-center justify-between gap-2 mb-2 cursor-grab active:cursor-grabbing select-none touch-none"
-        title="Arrastrá desde acá para mover de columna"
+        className="flex items-center justify-between gap-2 mb-2 cursor-grab active:cursor-grabbing select-none touch-pan-y"
+        title="Mantené presionado 2 segundos para mover de columna"
       >
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <span
@@ -1803,10 +2029,18 @@ function OrderCard({
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mb-1.5 text-[11.5px] text-ink-3">
         {deal.contact?.phone && <span className="tabular-nums">{deal.contact.phone}</span>}
-        {cityLabel && (
+        {cityLabel ? (
           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300 font-semibold text-[10.5px]">
             <MapPin size={10} className="flex-shrink-0" />
             {cityLabel}
+          </span>
+        ) : (
+          <span
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-700 dark:text-amber-300 font-semibold text-[10.5px]"
+            title="Falta ciudad en la ficha — revisá el chat"
+          >
+            <MapPin size={10} className="flex-shrink-0" />
+            Sin ciudad
           </span>
         )}
       </div>

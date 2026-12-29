@@ -19,7 +19,13 @@ import { getPlaybookPromptForContact } from "./playbook.service";
 import { findMatchingPromoForBot, formatActivePromoPrompt, normalizePromoResources, type PromoResource } from "./promo.service";
 import { detectConversationFarewell, buildFarewellReply } from "./followup.service";
 import { hasExplicitOrderOrDeliverySignal, isConsultativeDiscoveryTurn } from "./prompt-context.service";
-import { prepareBotResponse, sanitizePromoOpenerText, isGenericOrEmojiContactName, shouldUpgradeContactName } from "./bot-response.service";
+import {
+  prepareBotResponse,
+  sanitizePromoOpenerText,
+  isGenericOrEmojiContactName,
+  extractCustomerNameFromMessage,
+  shouldUpgradeContactName,
+} from "./bot-response.service";
 import { normalizeParaguayPhone } from "./contact-import.service";
 import { MessageBatcher } from "./message-batcher.service";
 import {
@@ -755,6 +761,45 @@ export async function processIncomingMessage(data: any, organizationId?: string)
       // Detectar si el cliente pide reprogramar un pedido abierto ("para el jueves", "otro día", etc.)
       if (!location && text.trim()) {
         applyInboundRescheduleToOpenDeals(contact.id, text).catch(() => {});
+        const curName = String(contact.name || "").trim();
+        const curWords = curName.split(/\s+/).filter(Boolean);
+        const canUpgradeName =
+          !curName ||
+          isGenericOrEmojiContactName(curName) ||
+          curWords.length === 1 ||
+          /\p{Extended_Pictographic}/u.test(curName);
+        if (canUpgradeName && text.trim().length <= 100) {
+          const convId = conversation.id;
+          prisma.message
+            .findMany({
+              where: { conversationId: convId },
+              orderBy: { timestamp: "desc" },
+              take: 4,
+              select: { direction: true, content: true },
+            })
+            .then(async (recent) => {
+              const history = recent
+                .slice(1)
+                .reverse()
+                .map((m) => ({
+                  role: (m.direction === "inbound" ? "user" : "assistant") as "user" | "assistant",
+                  content: String(m.content || ""),
+                }));
+              const extracted = extractCustomerNameFromMessage(text, history);
+              if (extracted && shouldUpgradeContactName(contact.name, extracted)) {
+                await prisma.contact.update({
+                  where: { id: contact.id },
+                  data: { name: extracted },
+                });
+                contact.name = extracted;
+                getIo().emit("conversation:updated", {
+                  id: convId,
+                  contactId: contact.id,
+                });
+              }
+            })
+            .catch(() => {});
+        }
       }
       // Detectar comprobante de transferencia para marcar pago-recibido en pedidos abiertos
       const receiptText = `${text || ""} ${transcription || ""}`.trim();

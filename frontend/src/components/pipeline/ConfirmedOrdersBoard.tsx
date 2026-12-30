@@ -526,7 +526,15 @@ export default function ConfirmedOrdersBoard({
       return "board";
     }
   });
-  const [gridTab, setGridTab] = useState<"human_reconfirmed" | "bot_confirmed" | "in_transit" | "encomiendas" | "all_active">("human_reconfirmed");
+  const [gridTab, setGridTab] = useState<
+    | "human_reconfirmed"
+    | "bot_confirmed"
+    | "in_transit"
+    | "encomiendas"
+    | "delivered"
+    | "cancelled"
+    | "all_active"
+  >("human_reconfirmed");
   const [hideDelivered, setHideDelivered] = useState(() => {
     try {
       return localStorage.getItem("ventas_hide_delivered") === "true";
@@ -956,6 +964,39 @@ export default function ConfirmedOrdersBoard({
     }
   }
 
+  const handleToggleDelivered = () => {
+    const nextHide = !hideDelivered;
+    setHideDelivered(nextHide);
+    if (viewMode === "grid") {
+      if (!nextHide) {
+        setGridTab("delivered");
+      } else if (gridTab === "delivered") {
+        setGridTab("human_reconfirmed");
+      }
+    }
+  };
+
+  const handleToggleCancelled = () => {
+    const nextShow = !showCancelled;
+    setShowCancelled(nextShow);
+    if (viewMode === "grid") {
+      if (nextShow) {
+        setGridTab("cancelled");
+      } else if (gridTab === "cancelled") {
+        setGridTab("human_reconfirmed");
+      }
+    }
+  };
+
+  const handleToggleEncomiendas = () => {
+    if (viewMode === "grid") {
+      setShowEncomiendas(true);
+      setGridTab((cur) => (cur === "encomiendas" ? "human_reconfirmed" : "encomiendas"));
+      return;
+    }
+    setShowEncomiendas((v) => !v);
+  };
+
   return (
     <div
       className={
@@ -997,9 +1038,9 @@ export default function ConfirmedOrdersBoard({
             </button>
             <button
               type="button"
-              onClick={() => setShowEncomiendas((v) => !v)}
+              onClick={handleToggleEncomiendas}
               className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
-                showEncomiendas
+                (viewMode === "grid" ? gridTab === "encomiendas" : showEncomiendas)
                   ? "border-indigo-500/50 bg-indigo-500/20 text-indigo-700 dark:text-indigo-200"
                   : "border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink"
               }`}
@@ -1010,7 +1051,7 @@ export default function ConfirmedOrdersBoard({
             </button>
             <button
               type="button"
-              onClick={() => setHideDelivered((v) => !v)}
+              onClick={handleToggleDelivered}
               className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
                 hideDelivered
                   ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
@@ -1340,9 +1381,9 @@ export default function ConfirmedOrdersBoard({
             </button>
             <button
               type="button"
-              onClick={() => setShowEncomiendas((v) => !v)}
+              onClick={handleToggleEncomiendas}
               className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium border inline-flex items-center gap-1 transition-colors ${
-                showEncomiendas
+                (viewMode === "grid" ? gridTab === "encomiendas" : showEncomiendas)
                   ? "bg-indigo-600 text-white border-indigo-600"
                   : "border-indigo-500/40 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/10"
               }`}
@@ -1353,7 +1394,7 @@ export default function ConfirmedOrdersBoard({
             </button>
             <button
               type="button"
-              onClick={() => setShowCancelled((v) => !v)}
+              onClick={handleToggleCancelled}
               className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium border transition-colors ${
                 showCancelled
                   ? "bg-rose-600 text-white border-rose-600"
@@ -1364,7 +1405,7 @@ export default function ConfirmedOrdersBoard({
             </button>
             <button
               type="button"
-              onClick={() => setHideDelivered((v) => !v)}
+              onClick={handleToggleDelivered}
               className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium border inline-flex items-center gap-1 transition-colors ${
                 hideDelivered
                   ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
@@ -1478,6 +1519,12 @@ export default function ConfirmedOrdersBoard({
                 ["bot_confirmed", "Por coordinar", dealsByColumn.bot_confirmed.length, "bg-amber-600 border-amber-600"],
                 ["in_transit", "En Camino", dealsByColumn.in_transit.length, "bg-violet-600 border-violet-600"],
                 ["encomiendas", "Encomiendas", encomiendaDeals.length, "bg-indigo-600 border-indigo-600"],
+                ...(!hideDelivered || gridTab === "delivered"
+                  ? ([["delivered", "Entregados", dealsByColumn.delivered.length, "bg-emerald-600 border-emerald-600"]] as Array<[typeof gridTab, string, number, string]>)
+                  : []),
+                ...(showCancelled || gridTab === "cancelled"
+                  ? ([["cancelled", "Cancelados", dealsByColumn.cancelled.length, "bg-rose-600 border-rose-600"]] as Array<[typeof gridTab, string, number, string]>)
+                  : []),
                 [
                   "all_active",
                   "Todos activos",
@@ -1487,7 +1534,7 @@ export default function ConfirmedOrdersBoard({
                     encomiendaDeals.length,
                   "bg-emerald-600 border-emerald-600",
                 ],
-              ] as const
+              ] as Array<[typeof gridTab, string, number, string]>
             ).map(([key, label, count, activeCls]) => (
               <button
                 key={key}
@@ -1514,12 +1561,16 @@ export default function ConfirmedOrdersBoard({
                     ? dealsByColumn.in_transit
                     : gridTab === "encomiendas"
                       ? encomiendaDeals
-                      : [
-                          ...dealsByColumn.human_reconfirmed,
-                          ...dealsByColumn.bot_confirmed,
-                          ...dealsByColumn.in_transit,
-                          ...encomiendaDeals,
-                        ];
+                      : gridTab === "delivered"
+                        ? dealsByColumn.delivered
+                        : gridTab === "cancelled"
+                          ? dealsByColumn.cancelled
+                          : [
+                              ...dealsByColumn.human_reconfirmed,
+                              ...dealsByColumn.bot_confirmed,
+                              ...dealsByColumn.in_transit,
+                              ...encomiendaDeals,
+                            ];
             if (items.length === 0) {
               return (
                 <div className="card py-12 text-center text-xs text-ink-3">
@@ -1542,7 +1593,11 @@ export default function ConfirmedOrdersBoard({
                       ? "border-t-blue-500"
                       : colId === "in_transit"
                         ? "border-t-violet-500"
-                        : "border-t-amber-500";
+                        : colId === "delivered"
+                          ? "border-t-emerald-500"
+                          : colId === "cancelled"
+                            ? "border-t-rose-500"
+                            : "border-t-amber-500";
                   const nextAction: { label: string; target: ConfirmedOrderStage; cls: string } | null =
                     colId === "bot_confirmed"
                       ? { label: "A despacho", target: "human_reconfirmed", cls: "bg-blue-600 hover:bg-blue-700 text-white" }

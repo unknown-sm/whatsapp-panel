@@ -25,6 +25,7 @@ import {
   Clock,
   Copy,
   Edit3,
+  ExternalLink,
   Eye,
   EyeOff,
   GripVertical,
@@ -35,6 +36,7 @@ import {
   MessageSquare,
   Minimize2,
   Package,
+  Phone,
   Search,
   Trophy,
   Truck,
@@ -561,6 +563,8 @@ export default function ConfirmedOrdersBoard({
   const prevReadyIdsRef = useRef<Set<string> | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
+  const [detailDealId, setDetailDealId] = useState<string | null>(null);
+  const [copiedGridDealId, setCopiedGridDealId] = useState<string | null>(null);
   const [busyDealId, setBusyDealId] = useState<string | null>(null);
   const [unlinkedGps, setUnlinkedGps] = useState<Array<{ contactId: string; name: string | null; phone: string }>>([]);
   const [recoveringGps, setRecoveringGps] = useState(false);
@@ -827,6 +831,7 @@ export default function ConfirmedOrdersBoard({
   }, [filteredDeals, sortBy]);
 
   const activeDeal = activeDealId ? deals.find((d) => d.id === activeDealId) || null : null;
+  const detailDeal = detailDealId ? deals.find((d) => d.id === detailDealId) || null : null;
 
   const visibleColumns = useMemo(
     () => (hideDelivered ? COLUMNS.filter((c) => c.id !== "delivered") : COLUMNS),
@@ -890,7 +895,7 @@ export default function ConfirmedOrdersBoard({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setScreenMode(false);
+      if (e.key === "Escape" && !detailDealId) setScreenMode(false);
     };
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("keydown", onKeyDown);
@@ -910,7 +915,16 @@ export default function ConfirmedOrdersBoard({
         document.exitFullscreen?.().catch(() => {});
       }
     };
-  }, [screenMode, onRefreshDeals]);
+  }, [screenMode, onRefreshDeals, detailDealId]);
+
+  useEffect(() => {
+    if (!detailDealId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDetailDealId(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [detailDealId]);
 
   useEffect(() => {
     const currentIds = new Set(dealsByColumn.human_reconfirmed.map((d) => d.id));
@@ -1579,7 +1593,7 @@ export default function ConfirmedOrdersBoard({
               );
             }
             return (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-2.5">
                 {items.map((deal) => {
                   const colId = deriveConfirmedOrderStage(deal);
                   const isEnc = isEncomiendaDeal(deal) && (colId === "bot_confirmed" || colId === "human_reconfirmed");
@@ -1609,11 +1623,11 @@ export default function ConfirmedOrdersBoard({
                   return (
                     <div
                       key={deal.id}
-                      className={`rounded-xl border border-border border-t-4 ${topBarColor} bg-[var(--bg-surface)] p-2.5 flex flex-col justify-between gap-2 shadow-sm ${
+                      className={`min-w-0 rounded-xl border border-border border-t-4 ${topBarColor} bg-[var(--bg-surface)] p-2.5 flex flex-col justify-between gap-2 shadow-sm ${
                         busyDealId === deal.id ? "opacity-60 pointer-events-none" : ""
                       }`}
                     >
-                      <div className="space-y-1.5">
+                      <div className="space-y-1.5 min-w-0">
                         <div className="flex items-center justify-between gap-1.5 text-[10.5px]">
                           <span className="font-bold text-ink-2 tabular-nums truncate">{ageInfo.label}</span>
                           <span className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums flex-shrink-0">
@@ -1649,7 +1663,7 @@ export default function ConfirmedOrdersBoard({
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1 pt-1.5 border-t border-border/60">
+                      <div className="flex flex-wrap items-center gap-1 pt-1.5 border-t border-border/60">
                         {chatId && (
                           <button
                             type="button"
@@ -1677,13 +1691,31 @@ export default function ConfirmedOrdersBoard({
                               locationName: deal.contact?.locationName,
                               notes: deal.notes,
                             });
-                            navigator.clipboard?.writeText(txt).catch(() => {});
+                            navigator.clipboard?.writeText(txt).then(() => {
+                              setCopiedGridDealId(deal.id);
+                              setTimeout(() => {
+                                setCopiedGridDealId((cur) => (cur === deal.id ? null : cur));
+                              }, 1800);
+                            }).catch(() => {});
                           }}
                           className="h-7 px-2 rounded-lg border border-border text-[10.5px] font-semibold text-ink hover:border-violet-500 inline-flex items-center gap-1"
                           title="Copiar pedido limpio para delivery"
                         >
-                          <Copy size={11} />
-                          Delivery
+                          {copiedGridDealId === deal.id ? (
+                            <Check size={11} className="text-emerald-500" />
+                          ) : (
+                            <Copy size={11} />
+                          )}
+                          {copiedGridDealId === deal.id ? "Copiado" : "Delivery"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDetailDealId(deal.id)}
+                          className="h-7 px-2 rounded-lg border border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300 hover:bg-violet-500/20 text-[10.5px] font-semibold inline-flex items-center gap-1 flex-shrink-0"
+                          title="Abrir pedido completo y ver todos los datos y opciones"
+                        >
+                          <Eye size={11} />
+                          Ver
                         </button>
                         <button
                           type="button"
@@ -1798,6 +1830,7 @@ export default function ConfirmedOrdersBoard({
                     onNotifyDealCustomer={handleNotifyDealCustomer}
                     onOpenChat={onOpenChat}
                     onEditDeal={onEditDeal}
+                    onOpenDetail={(d) => setDetailDealId(d.id)}
                   />
                 ))}
               </div>
@@ -1830,6 +1863,7 @@ export default function ConfirmedOrdersBoard({
                 onNotifyDealCustomer={handleNotifyDealCustomer}
                 onOpenChat={onOpenChat}
                 onEditDeal={onEditDeal}
+                onOpenDetail={(d) => setDetailDealId(d.id)}
               />
             ))}
           </div>
@@ -1877,6 +1911,7 @@ export default function ConfirmedOrdersBoard({
                     onNotifyDealCustomer={handleNotifyDealCustomer}
                     onOpenChat={onOpenChat}
                     onEditDeal={onEditDeal}
+                    onOpenDetail={(d) => setDetailDealId(d.id)}
                   />
                 ))}
               </div>
@@ -1901,6 +1936,7 @@ export default function ConfirmedOrdersBoard({
                   onRescheduleDeal={onRescheduleDeal}
                   onOpenChat={onOpenChat}
                   onEditDeal={onEditDeal}
+                  onOpenDetail={(d) => setDetailDealId(d.id)}
                 />
               ))}
             </div>
@@ -1923,6 +1959,32 @@ export default function ConfirmedOrdersBoard({
       </DndContext>
       </>
       )}
+
+      {detailDeal && (
+        <OrderDetailModal
+          deal={detailDeal}
+          orderNumber={dailyOrderNumbers.get(detailDeal.id)}
+          columnId={deriveConfirmedOrderStage(detailDeal)}
+          isBusy={busyDealId === detailDeal.id}
+          onClose={() => setDetailDealId(null)}
+          onMoveStage={async (deal, target) => {
+            await handleStageMove(deal, target);
+            if (target === "curious") {
+              setDetailDealId(null);
+            }
+          }}
+          onRescheduleDeal={onRescheduleDeal}
+          onNotifyDealCustomer={handleNotifyDealCustomer}
+          onOpenChat={(chatId) => {
+            setDetailDealId(null);
+            onOpenChat(chatId);
+          }}
+          onEditDeal={(deal) => {
+            setDetailDealId(null);
+            onEditDeal(deal);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1941,6 +2003,7 @@ function ConfirmedColumn({
   onNotifyDealCustomer,
   onOpenChat,
   onEditDeal,
+  onOpenDetail,
 }: {
   column: (typeof COLUMNS)[number];
   deals: Deal[];
@@ -1955,6 +2018,7 @@ function ConfirmedColumn({
   onNotifyDealCustomer?: (dealId: string, kind: "apology" | "reschedule", scheduledDate?: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
   onEditDeal: (deal: Deal) => void;
+  onOpenDetail?: (deal: Deal) => void;
   onRefreshDeals?: () => Promise<void> | void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: column.id });
@@ -2033,6 +2097,7 @@ function ConfirmedColumn({
                 onNotifyDealCustomer={onNotifyDealCustomer}
                 onOpenChat={onOpenChat}
                 onEditDeal={onEditDeal}
+                onOpenDetail={onOpenDetail}
               />
             ))}
           </div>
@@ -2082,6 +2147,7 @@ function DraggableOrderCard({
   onNotifyDealCustomer,
   onOpenChat,
   onEditDeal,
+  onOpenDetail,
 }: {
   deal: Deal;
   orderNumber?: string;
@@ -2092,6 +2158,7 @@ function DraggableOrderCard({
   onNotifyDealCustomer?: (dealId: string, kind: "apology" | "reschedule", scheduledDate?: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
   onEditDeal: (deal: Deal) => void;
+  onOpenDetail?: (deal: Deal) => void;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: deal.id });
   return (
@@ -2107,6 +2174,7 @@ function DraggableOrderCard({
         onNotifyDealCustomer={onNotifyDealCustomer}
         onOpenChat={onOpenChat}
         onEditDeal={onEditDeal}
+        onOpenDetail={onOpenDetail}
       />
     </div>
   );
@@ -2124,6 +2192,7 @@ function OrderCard({
   onNotifyDealCustomer,
   onOpenChat,
   onEditDeal,
+  onOpenDetail,
 }: {
   deal: Deal;
   orderNumber?: string;
@@ -2136,6 +2205,7 @@ function OrderCard({
   onNotifyDealCustomer?: (dealId: string, kind: "apology" | "reschedule", scheduledDate?: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
   onEditDeal: (deal: Deal) => void;
+  onOpenDetail?: (deal: Deal) => void;
   onRefreshDeals?: () => Promise<void> | void;
 }) {
   const [copied, setCopied] = useState(false);
@@ -2293,6 +2363,17 @@ function OrderCard({
           )}
         </div>
         <div className="flex items-center gap-1 flex-shrink-0">
+          {onOpenDetail && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => onOpenDetail(deal)}
+              className="p-1 rounded text-violet-600 dark:text-violet-400 hover:bg-violet-500/15"
+              title="Abrir pedido completo y ver todos los datos y opciones"
+            >
+              <Eye size={13} />
+            </button>
+          )}
           <button
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
@@ -2603,6 +2684,579 @@ function OrderCard({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+const STAGE_LABEL_MAP: Record<ConfirmedOrderStage, { label: string; cls: string }> = {
+  bot_confirmed: {
+    label: "Por coordinar",
+    cls: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35",
+  },
+  human_reconfirmed: {
+    label: "Listo para Despacho",
+    cls: "bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/35",
+  },
+  in_transit: {
+    label: "En Camino / Despachado",
+    cls: "bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/35",
+  },
+  delivered: {
+    label: "Entregado / Cobrado",
+    cls: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35",
+  },
+  cancelled: {
+    label: "Cancelado / No recibió",
+    cls: "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35",
+  },
+};
+
+function OrderDetailModal({
+  deal,
+  orderNumber,
+  columnId,
+  isBusy = false,
+  onClose,
+  onMoveStage,
+  onRescheduleDeal,
+  onNotifyDealCustomer,
+  onOpenChat,
+  onEditDeal,
+}: {
+  deal: Deal;
+  orderNumber?: string;
+  columnId: ConfirmedOrderStage;
+  isBusy?: boolean;
+  onClose: () => void;
+  onMoveStage: (deal: Deal, target: ConfirmedOrderStage | "curious") => Promise<void>;
+  onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
+  onNotifyDealCustomer?: (dealId: string, kind: "apology" | "reschedule", scheduledDate?: string) => Promise<void>;
+  onOpenChat: (chatId: string) => void;
+  onEditDeal: (deal: Deal) => void;
+}) {
+  const [copiedDispatch, setCopiedDispatch] = useState(false);
+  const [copiedPhone, setCopiedPhone] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmNotDelivered, setConfirmNotDelivered] = useState(false);
+  const [rescheduleDate, setRescheduleDate] = useState("");
+  const [notifyReschedule, setNotifyReschedule] = useState(true);
+  const [savingReschedule, setSavingReschedule] = useState(false);
+
+  useEffect(() => {
+    setCopiedDispatch(false);
+    setCopiedPhone(false);
+    setConfirmCancel(false);
+    setConfirmNotDelivered(false);
+    setRescheduleDate("");
+    setNotifyReschedule(true);
+    setSavingReschedule(false);
+  }, [deal.id]);
+
+  const isPending = columnId !== "delivered" && columnId !== "cancelled";
+  const age = formatOrderAgeBadge(deal.createdAt, isPending, orderNumber);
+  const isEnc = isEncomiendaDeal(deal);
+  const missingGps = hasMissingGps(deal);
+  const paymentReceived = (deal.tags || []).some((t) => t.toLowerCase() === "pago-recibido");
+  const rescheduled = isRescheduledDeal(deal);
+  const undatedDefer = isUndatedDeferDeal(deal);
+  const tomorrowKey = getTomorrowParaguayKey();
+  const chatId = deal.contact?.conversations?.[0]?.id;
+  const cityLabel = extractDealCity(deal);
+  const hasCoords =
+    deal.contact?.latitude !== null &&
+    deal.contact?.latitude !== undefined &&
+    deal.contact?.longitude !== null &&
+    deal.contact?.longitude !== undefined;
+  const mapsUrl = hasCoords
+    ? `https://www.google.com/maps?q=${deal.contact!.latitude},${deal.contact!.longitude}`
+    : null;
+  const locationText = deal.contact?.locationName || deal.contact?.address || "";
+  const createdFull = new Intl.DateTimeFormat("es-PY", {
+    timeZone: PY_TZ,
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(new Date(deal.createdAt));
+  const stageMeta = STAGE_LABEL_MAP[columnId];
+
+  function handleCopyDispatch() {
+    const text = buildDeliveryDispatchText({
+      orderCode: age.code,
+      clientName: deal.contact?.name,
+      phone: deal.contact?.phone,
+      city: cityLabel,
+      summary: deal.name,
+      value: deal.value,
+      latitude: deal.contact?.latitude,
+      longitude: deal.contact?.longitude,
+      address: deal.contact?.address,
+      locationName: deal.contact?.locationName,
+      notes: deal.notes,
+    });
+    navigator.clipboard
+      ?.writeText(text)
+      .then(() => {
+        setCopiedDispatch(true);
+        setTimeout(() => setCopiedDispatch(false), 1800);
+      })
+      .catch(() => {});
+  }
+
+  function handleCopyPhone() {
+    if (!deal.contact?.phone) return;
+    navigator.clipboard
+      ?.writeText(deal.contact.phone)
+      .then(() => {
+        setCopiedPhone(true);
+        setTimeout(() => setCopiedPhone(false), 1800);
+      })
+      .catch(() => {});
+  }
+
+  async function handleSaveReschedule(dateValue: string) {
+    if (!onRescheduleDeal || !dateValue) return;
+    setSavingReschedule(true);
+    try {
+      await onRescheduleDeal(deal.id, dateValue);
+      if (notifyReschedule && onNotifyDealCustomer) {
+        await onNotifyDealCustomer(deal.id, "reschedule", dateValue);
+      }
+      setRescheduleDate("");
+    } catch {
+      // error mostrado por el store
+    } finally {
+      setSavingReschedule(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] bg-black/55 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-4"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Detalle del pedido"
+    >
+      <div
+        className={`max-w-lg w-full max-h-[90vh] overflow-y-auto rounded-2xl border border-border bg-[var(--bg-surface)] shadow-2xl ${
+          isBusy ? "opacity-75 pointer-events-none" : ""
+        }`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="sticky top-0 z-10 flex items-start justify-between gap-2 px-4 py-3 border-b border-border bg-[var(--bg-surface)]">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span
+              className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                age.isOverdue
+                  ? "bg-rose-500/15 text-rose-600 dark:text-rose-300"
+                  : age.isToday
+                    ? "bg-violet-500/15 text-violet-600 dark:text-violet-300"
+                    : "bg-zinc-500/15 text-ink-2"
+              }`}
+            >
+              {age.label}
+            </span>
+            <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full border ${stageMeta.cls}`}>
+              {stageMeta.label}
+            </span>
+            {isEnc && (
+              <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                Encomienda
+              </span>
+            )}
+            {paymentReceived && (
+              <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-300">
+                Pagado
+              </span>
+            )}
+            {isReviewOrderDeal(deal) && (
+              <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-orange-500/15 text-orange-600 dark:text-orange-300">
+                {Number(deal.value || 0) > 0 ? "Pasó GPS · Verificar monto" : "Pasó GPS · Cargar monto"}
+              </span>
+            )}
+            {rescheduled && !undatedDefer && deal.expectedCloseDate && (
+              <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-600 dark:text-sky-300 inline-flex items-center gap-1">
+                <CalendarClock size={10} /> Para {formatScheduledDateLabel(deal.expectedCloseDate)}
+              </span>
+            )}
+            {!rescheduled && columnId === "human_reconfirmed" && deal.orderTracking?.scheduledForTomorrow && (
+              <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                Despacho mañana
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-7 w-7 rounded-lg border border-border text-ink-3 hover:text-ink inline-flex items-center justify-center flex-shrink-0"
+            aria-label="Cerrar"
+          >
+            <X size={15} />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-4">
+          {/* Resumen del pedido */}
+          <div className="space-y-1">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-[15.5px] font-bold text-ink leading-snug break-words">
+                {deal.name}
+              </h3>
+              <span className="text-[16px] font-bold text-emerald-600 dark:text-emerald-400 tabular-nums flex-shrink-0">
+                {formatMoney(deal.value, deal.currency)}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-ink-3">
+              <span className="inline-flex items-center gap-1">
+                <Clock size={11} /> Creado: {createdFull} hs
+              </span>
+              {deal.expectedCloseDate && (
+                <span className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 font-medium">
+                  <CalendarClock size={11} /> Programado: {formatScheduledDateLabel(deal.expectedCloseDate)}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Datos del cliente y ubicación */}
+          <div className="rounded-xl border border-border bg-background/60 p-3 space-y-2">
+            <p className="text-[10.5px] font-bold uppercase tracking-wide text-ink-3">
+              Cliente y ubicación
+            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[14px] font-bold text-ink">
+                {deal.contact?.name || "Sin nombre"}
+              </span>
+              {cityLabel ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300 font-semibold text-[11px]">
+                  <MapPin size={11} /> {cityLabel}
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/12 text-amber-700 dark:text-amber-300 font-semibold text-[11px]">
+                  <MapPin size={11} /> Sin ciudad
+                </span>
+              )}
+            </div>
+
+            {deal.contact?.phone && (
+              <div className="flex items-center gap-2 text-[12.5px] text-ink-2">
+                <Phone size={12} className="text-ink-3 flex-shrink-0" />
+                <span className="tabular-nums font-medium">{deal.contact.phone}</span>
+                <button
+                  type="button"
+                  onClick={handleCopyPhone}
+                  className="h-6 px-1.5 rounded border border-border text-[10.5px] text-ink-2 hover:text-ink inline-flex items-center gap-1"
+                  title="Copiar teléfono"
+                >
+                  {copiedPhone ? <Check size={10} className="text-emerald-500" /> : <Copy size={10} />}
+                  {copiedPhone ? "Copiado" : "Copiar"}
+                </button>
+              </div>
+            )}
+
+            <div className="pt-1 space-y-1.5">
+              {hasCoords ? (
+                <div className="space-y-1">
+                  {locationText && (
+                    <p className="text-[12px] text-ink-2 break-words">{locationText}</p>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-3">
+                    <span className="tabular-nums">
+                      GPS: {Number(deal.contact!.latitude).toFixed(6)}, {Number(deal.contact!.longitude).toFixed(6)}
+                    </span>
+                    {mapsUrl && (
+                      <a
+                        href={mapsUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-violet-600 dark:text-violet-400 font-semibold hover:underline"
+                      >
+                        <ExternalLink size={11} /> Abrir en Google Maps
+                      </a>
+                    )}
+                  </div>
+                </div>
+              ) : isEnc ? (
+                <p className="text-[12px] text-indigo-600 dark:text-indigo-300 font-medium">
+                  Envío por encomienda al interior{locationText ? ` · ${locationText}` : ""}
+                </p>
+              ) : missingGps ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 text-[11px] font-semibold">
+                  <MapPin size={11} /> Falta GPS
+                </span>
+              ) : locationText ? (
+                <p className="text-[12px] text-ink-2 break-words">{locationText}</p>
+              ) : (
+                <p className="text-[12px] text-ink-3">Sin ubicación registrada</p>
+              )}
+            </div>
+          </div>
+
+          {/* Etiquetas */}
+          {deal.tags && deal.tags.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[10.5px] font-bold uppercase tracking-wide text-ink-3">
+                Etiquetas
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {deal.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-background border border-border text-ink-2"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Notas completas */}
+          {deal.notes && (
+            <div className="space-y-1.5">
+              <p className="text-[10.5px] font-bold uppercase tracking-wide text-ink-3">
+                Notas
+              </p>
+              <div className="rounded-xl border border-border bg-background/60 p-2.5 text-[12px] text-ink-2 whitespace-pre-wrap break-words leading-relaxed">
+                {deal.notes}
+              </div>
+            </div>
+          )}
+
+          {/* Acciones principales */}
+          <div className="space-y-3 pt-2 border-t border-border">
+            <div className="flex flex-wrap items-center gap-2">
+              {chatId && (
+                <button
+                  type="button"
+                  onClick={() => onOpenChat(chatId)}
+                  className="h-8 px-3 rounded-lg border border-border text-xs font-semibold text-ink hover:border-violet-500 inline-flex items-center gap-1.5"
+                >
+                  <MessageSquare size={13} /> Abrir chat
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleCopyDispatch}
+                className="h-8 px-3 rounded-lg border border-border text-xs font-semibold text-ink hover:border-violet-500 inline-flex items-center gap-1.5"
+              >
+                {copiedDispatch ? (
+                  <Check size={13} className="text-emerald-500" />
+                ) : (
+                  <Copy size={13} />
+                )}
+                {copiedDispatch ? "Copiado" : "Copiar para Delivery"}
+              </button>
+              <button
+                type="button"
+                onClick={() => onEditDeal(deal)}
+                className="h-8 px-3 rounded-lg border border-border text-xs font-semibold text-ink hover:border-violet-500 inline-flex items-center gap-1.5"
+              >
+                <Edit3 size={13} /> Editar pedido
+              </button>
+            </div>
+
+            {/* Avanzar etapa rápido */}
+            <div className="flex flex-wrap items-center gap-2">
+              {columnId === "bot_confirmed" && (
+                <button
+                  type="button"
+                  onClick={() => onMoveStage(deal, "human_reconfirmed")}
+                  className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <CheckCircle2 size={13} /> A despacho
+                </button>
+              )}
+              {columnId === "human_reconfirmed" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onMoveStage(deal, "in_transit")}
+                    className="h-8 px-3 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Truck size={13} /> En camino
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onMoveStage(deal, "delivered")}
+                    className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Trophy size={13} /> Entregado
+                  </button>
+                </>
+              )}
+              {columnId === "in_transit" && (
+                <button
+                  type="button"
+                  onClick={() => onMoveStage(deal, "delivered")}
+                  className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Trophy size={13} /> Entregado
+                </button>
+              )}
+            </div>
+
+            {/* Selector completo de etapa */}
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-medium text-ink-3 flex-shrink-0">Etapa:</span>
+              <select
+                value={columnId}
+                onChange={(e) => {
+                  const next = e.target.value as ConfirmedOrderStage | "curious";
+                  if (next !== columnId) onMoveStage(deal, next);
+                }}
+                className="h-8 text-xs px-2.5 rounded-lg border border-border bg-background text-ink flex-1 min-w-0"
+                aria-label="Cambiar etapa del pedido"
+              >
+                <option value="bot_confirmed">Por coordinar</option>
+                <option value="human_reconfirmed">Listo para Despacho</option>
+                <option value="in_transit">En Camino / Despachado</option>
+                <option value="delivered">Entregado / Cobrado</option>
+                <option value="cancelled">Cancelado / No recibió</option>
+                <option value="curious">Curioso (quitar de pedidos)</option>
+              </select>
+            </div>
+
+            {/* Reprogramar fecha */}
+            {isPending && onRescheduleDeal && (
+              <div className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-3 space-y-2">
+                <p className="text-[11.5px] font-semibold text-sky-700 dark:text-sky-300 flex items-center gap-1.5">
+                  <CalendarClock size={13} /> Reprogramar fecha
+                </p>
+                <label className="flex items-center gap-1.5 text-[11px] text-ink-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={notifyReschedule}
+                    onChange={(e) => setNotifyReschedule(e.target.checked)}
+                    className="rounded"
+                  />
+                  Avisar al cliente por WhatsApp (por la tarde)
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={savingReschedule}
+                    onClick={() => handleSaveReschedule(tomorrowKey)}
+                    className="h-8 px-2.5 rounded-lg border border-sky-500/40 bg-background text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/10 disabled:opacity-50"
+                  >
+                    Mañana
+                  </button>
+                  <input
+                    type="date"
+                    min={tomorrowKey}
+                    value={rescheduleDate}
+                    onChange={(e) => setRescheduleDate(e.target.value)}
+                    className="h-8 px-2 rounded-lg border border-border bg-background text-xs text-ink flex-1 min-w-[140px]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!rescheduleDate || savingReschedule}
+                    onClick={() => handleSaveReschedule(rescheduleDate)}
+                    className="h-8 px-3 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold disabled:opacity-40"
+                  >
+                    {savingReschedule ? "Guardando..." : "Guardar fecha"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Cancelar / No entregado */}
+            {isPending && (
+              <div className="pt-1 flex flex-wrap items-center gap-2">
+                {confirmCancel ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setConfirmCancel(false);
+                        await onMoveStage(deal, "cancelled");
+                        await onNotifyDealCustomer?.(deal.id, "apology");
+                      }}
+                      className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+                    >
+                      Cancelar + disculpa (~3 h)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmCancel(false);
+                        onMoveStage(deal, "cancelled");
+                      }}
+                      className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+                    >
+                      Solo cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmCancel(false)}
+                      className="h-8 px-2.5 rounded-lg border border-border text-xs text-ink-3 hover:text-ink"
+                    >
+                      No
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmCancel(true)}
+                    className="h-8 px-3 rounded-lg border border-rose-500/40 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <XCircle size={13} /> Cancelar pedido
+                  </button>
+                )}
+              </div>
+            )}
+
+            {columnId === "delivered" && (
+              <div className="pt-1 flex flex-wrap items-center gap-2">
+                {confirmNotDelivered ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setConfirmNotDelivered(false);
+                        await onMoveStage(deal, "cancelled");
+                        await onNotifyDealCustomer?.(deal.id, "apology");
+                      }}
+                      className="h-8 px-3 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+                    >
+                      + Disculpa (~3 h)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmNotDelivered(false);
+                        onMoveStage(deal, "cancelled");
+                      }}
+                      className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+                    >
+                      Solo cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmNotDelivered(false)}
+                      className="h-8 px-2.5 rounded-lg border border-border text-xs text-ink-3 hover:text-ink"
+                    >
+                      No
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmNotDelivered(true)}
+                    className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <XCircle size={13} /> No entregado
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

@@ -273,6 +273,24 @@ export async function updateStatus(req: Request, res: Response) {
   }
 }
 
+export async function postSaleHandoff(req: Request, res: Response) {
+  try {
+    const orgId = requireOrgId(req, res);
+    if (!orgId) return;
+    const owned = await convService.getOwnedConversation(req.params.id, orgId);
+    if (!owned) return res.status(404).json({ error: "Conversacion no encontrada" });
+    const { triggerPostSaleAiForConversation } = await import("../services/whatsapp.service");
+    const result = await triggerPostSaleAiForConversation(req.params.id);
+    if (!result.ok) {
+      return res.status(400).json({ error: result.error });
+    }
+    res.json({ ok: true, conversation: result.conversation });
+  } catch (error: any) {
+    console.error("postSaleHandoff error:", error?.message || error);
+    res.status(500).json({ error: "Error al activar Modo Posventa" });
+  }
+}
+
 export async function addNote(req: Request, res: Response) {
   try {
     const orgId = requireOrgId(req, res);

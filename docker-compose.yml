@@ -1,6 +1,8 @@
 services:
   whatsapp-db:
     image: postgres:16-alpine
+    restart: unless-stopped
+    shm_size: 256mb
     environment:
       POSTGRES_USER: whatsapp
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definir POSTGRES_PASSWORD en el entorno}

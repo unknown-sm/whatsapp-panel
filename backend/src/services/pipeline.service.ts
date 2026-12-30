@@ -732,7 +732,7 @@ export function applyConfirmedOrderStageTransition(
 
 export async function updateDealOrderStage(
   dealId: string,
-  targetStage: ConfirmedOrderStage,
+  targetStage: ConfirmedOrderStage | "curious",
   orgId?: string,
 ) {
   const existing = await prisma.deal.findFirst({
@@ -744,6 +744,107 @@ export async function updateDealOrderStage(
   if (!existing) throw new Error("Pedido no encontrado");
 
   const stages = existing.pipeline?.stages || [];
+
+  if (targetStage === "curious") {
+    const cleaned = (existing.tags || []).filter((t) => {
+      const l = t.toLowerCase();
+      return (
+        l !== TAG_HUMAN_RECONFIRMED &&
+        l !== TAG_IN_TRANSIT &&
+        l !== TAG_MANUAL_REVIEW &&
+        l !== TAG_REVIEW_ORDER &&
+        !/^falta[- ]?gps$/i.test(l) &&
+        !l.startsWith(DISPATCH_AT_PREFIX)
+      );
+    });
+    const nextTags = cleaned.some((t) => t.toLowerCase() === "curioso")
+      ? cleaned
+      : [...cleaned, "curioso"];
+    const lostStage = stages.find((s) => inferStageKind(s) === "lost");
+    const updated = await prisma.deal.update({
+      where: { id: existing.id },
+      data: {
+        tags: nextTags,
+        stageId: lostStage ? lostStage.id : existing.stageId,
+        status: "LOST",
+      },
+      include: {
+        contact: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            latitude: true,
+            longitude: true,
+            address: true,
+            locationName: true,
+            conversations: {
+              select: { id: true, status: true, humanTakeover: true },
+              orderBy: { updatedAt: "desc" },
+              take: 1,
+            },
+          },
+        },
+        stage: true,
+      },
+    });
+
+    if (existing.contactId) {
+      try {
+        const curiousTag = await prisma.tag.upsert({
+          where: { name: "Curioso" },
+          create: { name: "Curioso", color: "#06B6D4" },
+          update: {},
+        });
+        await prisma.contactTags.upsert({
+          where: { contactId_tagId: { contactId: existing.contactId, tagId: curiousTag.id } },
+          create: { contactId: existing.contactId, tagId: curiousTag.id },
+          update: {},
+        });
+        await prisma.contactTags
+          .deleteMany({
+            where: {
+              contactId: existing.contactId,
+              tag: {
+                name: {
+                  in: [
+                    "Atender humano",
+                    "Cliente desatendido",
+                    "Revisar pedido",
+                    "Pedido confirmado",
+                    "Falta GPS",
+                  ],
+                },
+              },
+            },
+          })
+          .catch(() => {});
+        const latestConv = await prisma.conversation.findFirst({
+          where: { contactId: existing.contactId },
+          orderBy: { updatedAt: "desc" },
+          select: { id: true },
+        });
+        if (latestConv) {
+          await prisma.conversation.update({
+            where: { id: latestConv.id },
+            data: { status: "active", humanTakeover: false },
+          });
+          getIo().emit("conversation:updated", {
+            id: latestConv.id,
+            status: "active",
+            humanTakeover: false,
+            contactId: existing.contactId,
+          });
+        }
+      } catch {}
+    }
+
+    try {
+      getIo().emit("deal:updated", { contactId: existing.contactId, dealId: updated.id });
+    } catch {}
+    return updated;
+  }
+
   let nextTags = applyConfirmedOrderStageTransition(existing.tags, targetStage);
   let nextExpectedCloseDate: Date | null | undefined = undefined;
 
@@ -943,8 +1044,30 @@ export async function createOrUpdateOrderDealForContact(params: {
     pipeline.stages[0];
 
   const dealTitle = params.summary.trim() || `Pedido WhatsApp — ${params.contactName || params.contactPhone || "Cliente"}`;
+  let resolvedCity = params.city?.trim() || "";
+  if (!resolvedCity) {
+    try {
+      const inferredMeta = await resolveInferredOrderForContact(params.contactId, dealTitle);
+      const contactInfo = await prisma.contact.findUnique({
+        where: { id: params.contactId },
+        select: { name: true, address: true, locationName: true, latitude: true, longitude: true },
+      });
+      const enriched = await enrichContactAndCityForDeal({
+        contactId: params.contactId,
+        currentName: contactInfo?.name || params.contactName,
+        address: contactInfo?.address,
+        locationName: contactInfo?.locationName,
+        latitude: contactInfo?.latitude,
+        longitude: contactInfo?.longitude,
+        inferredCity: inferredMeta.city,
+        inferredCustomerName: inferredMeta.customerName,
+        allowReverseGeocode: true,
+      });
+      if (enriched.city) resolvedCity = enriched.city;
+    } catch {}
+  }
   const prefix = params.notePrefix?.trim() || "Pedido detectado por IA";
-  const noteText = `${prefix}${params.city ? ` (${params.city})` : ""}: ${params.summary}`;
+  const noteText = `${prefix}${resolvedCity ? ` (${resolvedCity})` : ""}: ${params.summary}`;
   const incomingTags = params.extraTags || [];
   const isEncomienda = incomingTags.some((t) => /encomienda/i.test(t));
   const isGrouped = incomingTags.some((t) => /zona-alejada/i.test(t));
@@ -970,7 +1093,7 @@ export async function createOrUpdateOrderDealForContact(params: {
   }
 
   const baseTags = Array.from(
-    new Set(["pedido-bot", ...(params.city ? [params.city] : []), ...incomingTags, ...autoTags]),
+    new Set(["pedido-bot", ...(resolvedCity ? [resolvedCity] : []), ...incomingTags, ...autoTags]),
   );
 
   const twelveHoursAgo = new Date(Date.now() - 12 * 60 * 60 * 1000);
@@ -1707,7 +1830,7 @@ async function resolveInferredOrderForContact(
         contextVars: true,
         messages: {
           orderBy: { timestamp: "desc" },
-          take: 25,
+          take: 40,
           select: { direction: true, content: true, timestamp: true },
         },
       },
@@ -1989,11 +2112,12 @@ export async function backfillZeroValueReviewDeals(
     if (!deal.contactId) continue;
     const currentTags = deal.tags || [];
     const lowerTags = currentTags.map((t) => t.toLowerCase());
-    if (lowerTags.includes(TAG_IN_TRANSIT)) continue;
+    const isInTransit = lowerTags.includes(TAG_IN_TRANSIT);
 
     const isReviewCandidate =
-      (deal.value === 0 && (deal.source === "gps_review" || lowerTags.includes(TAG_REVIEW_ORDER))) ||
-      (deal.source === "gps_review" && lowerTags.includes(TAG_MANUAL_REVIEW));
+      !isInTransit &&
+      ((deal.value === 0 && (deal.source === "gps_review" || lowerTags.includes(TAG_REVIEW_ORDER))) ||
+        (deal.source === "gps_review" && lowerTags.includes(TAG_MANUAL_REVIEW)));
 
     const existingCity = detectParaguayCityLabel(
       [deal.notes, deal.contact?.address, deal.contact?.locationName, deal.name].filter(Boolean).join(" "),

@@ -1104,6 +1104,7 @@ function DealCard({ deal, allStages, isDragging, dragHandle, onEdit, onQuickOutc
                   const text = buildDeliveryDispatchText({
                     clientName: deal.contact?.name,
                     phone: deal.contact?.phone,
+                    city: cityLabel,
                     summary: deal.name,
                     value: deal.value,
                     latitude: deal.contact?.latitude,

@@ -11,7 +11,7 @@ import {
   AlertCircle, AlertTriangle, UserCheck, ArrowRight, ArrowLeft, Hash, Plus, Loader2,
   FileText, Mic, Bot, Pause, Play,
   Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info, Copy, Pencil, Upload, Eye, Film, Image as ImageIcon,
-  ExternalLink, ZoomIn, ZoomOut,
+  ExternalLink, ZoomIn, ZoomOut, SlidersHorizontal, Wrench,
 } from "lucide-react";
 import { Avatar } from "../components/ui/Avatar";
 import { Badge } from "../components/ui/Badge";
@@ -241,6 +241,8 @@ export default function Conversations() {
   const [statusFilter, setStatusFilter] = useState("");
   const [tagFilter, setTagFilter] = useState("");
   const [showBlacklist, setShowBlacklist] = useState(false);
+  const [showFiltersPanel, setShowFiltersPanel] = useState(false);
+  const [sendingPostSale, setSendingPostSale] = useState(false);
   const [blacklistCount, setBlacklistCount] = useState(0);
   const [showAllTagsFilter, setShowAllTagsFilter] = useState(false);
   const [availableTags, setAvailableTags] = useState<{ id: string; name: string; color: string }[]>([]);
@@ -678,7 +680,43 @@ export default function Conversations() {
     }
   }
 
+  async function sendToPostSale() {
+    if (!selectedConv || sendingPostSale) return;
+    if (
+      !window.confirm(
+        "¿Activar Modo Posventa para que la IA lea este chat y le responda al cliente ahora?\n\n" +
+          "• No ofrecerá cambios, devoluciones ni garantía\n" +
+          "• Si no puede resolverlo, derivará a una vendedora",
+      )
+    ) {
+      return;
+    }
+    const conversationId = selectedConv.id;
+    setSendingPostSale(true);
+    setActionError(null);
+    try {
+      const { data } = await api.post(`/api/conversations/${conversationId}/post-sale`);
+      const updated = data?.conversation as Partial<Conversation> | undefined;
+      if (updated) {
+        setSelectedConv((current) => (current?.id === conversationId ? { ...current, ...updated } : current));
+        setConversations((current) =>
+          current.map((item) => (item.id === conversationId ? { ...item, ...updated } : item)),
+        );
+      }
+      setOutcomeNotice("Modo Posventa activado: el bot está leyendo el chat para responderle al cliente.");
+      await Promise.all([refreshConversation(conversationId), fetchData(true)]);
+    } catch (error: any) {
+      setActionError(apiError(error, "No se pudo activar Modo Posventa."));
+    } finally {
+      setSendingPostSale(false);
+    }
+  }
+
   async function updateStatus(status: string) {
+    if (status === "post_sale") {
+      await sendToPostSale();
+      return;
+    }
     if (!selectedConv || statusSaving || getDisplayStatus(selectedConv) === status) return;
     const conversationId = selectedConv.id;
     setStatusSaving(true);
@@ -936,8 +974,8 @@ export default function Conversations() {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2" size={14} style={{ color: "var(--text-3)" }} />
             <Input value={search} onChange={(e) => setSearch(e.target.value)} className="pl-9 h-9 text-[13px]" placeholder="Buscar..." />
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {["", "waiting_agent", "human_attended", "active", "silenced"].map((s) => {
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {(["", "waiting_agent"] as const).map((s) => {
               const isSelected = !showBlacklist && statusFilter === s;
               return (
                 <button
@@ -953,12 +991,62 @@ export default function Conversations() {
                       : "border-transparent text-ink-2 hover:bg-atlas-hover hover:text-ink"
                   }`}
                 >
-                  <span>{s === "waiting_agent" ? "Por atender" : s === "human_attended" ? "Atendidos" : s ? statusLabels[s] : "Todos"}</span>
+                  <span>{s === "waiting_agent" ? "Por atender" : "Todos"}</span>
                   {s === "waiting_agent" && waitingCount > 0 && (
                     <span className={`rounded-full px-1.5 text-[10px] font-semibold leading-4 ${isSelected ? "bg-white/20 text-white" : "bg-rose-500 text-white"}`}>
                       {waitingCount}
                     </span>
                   )}
+                </button>
+              );
+            })}
+            {(() => {
+              const extraActiveCount =
+                (tagFilter ? 1 : 0) +
+                (showBlacklist ? 1 : 0) +
+                (["human_attended", "active", "silenced"].includes(statusFilter) ? 1 : 0);
+              return (
+                <button
+                  type="button"
+                  onClick={() => setShowFiltersPanel((v) => !v)}
+                  className={`ml-auto text-[12px] sm:text-[11.5px] px-2.5 py-1 rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 transition-colors border ${
+                    showFiltersPanel || extraActiveCount > 0
+                      ? "border-violet-500/50 bg-violet-500/12 text-violet-600 dark:text-violet-300 font-semibold"
+                      : "border-border text-ink-2 hover:bg-atlas-hover hover:text-ink"
+                  }`}
+                  title="Mostrar u ocultar estados adicionales y etiquetas"
+                >
+                  <SlidersHorizontal size={12} />
+                  <span>Filtros</span>
+                  {extraActiveCount > 0 && (
+                    <span className="rounded-full px-1.5 text-[10px] font-semibold leading-4 bg-violet-600 text-white">
+                      {extraActiveCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })()}
+          </div>
+          {showFiltersPanel && (
+          <div className="pt-2 mt-2 border-t border-border/60 space-y-2">
+          <div className="flex flex-wrap gap-1.5">
+            {["human_attended", "active", "silenced"].map((s) => {
+              const isSelected = !showBlacklist && statusFilter === s;
+              return (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => {
+                    setShowBlacklist(false);
+                    setStatusFilter(s);
+                  }}
+                  className={`text-[12px] sm:text-[11.5px] px-2.5 py-1 rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 transition-colors border ${
+                    isSelected
+                      ? "bg-violet-600 text-white border-violet-500 font-semibold shadow-sm"
+                      : "border-border text-ink-2 hover:bg-atlas-hover hover:text-ink"
+                  }`}
+                >
+                  <span>{s === "human_attended" ? "Atendidos" : statusLabels[s]}</span>
                 </button>
               );
             })}
@@ -977,7 +1065,7 @@ export default function Conversations() {
               className={`text-[12px] sm:text-[11.5px] px-2.5 py-1 rounded-lg whitespace-nowrap inline-flex items-center gap-1.5 transition-colors border ${
                 showBlacklist
                   ? "bg-rose-600 text-white border-rose-500 font-semibold shadow-sm"
-                  : "border-transparent text-ink-3 hover:bg-rose-500/10 hover:text-rose-500"
+                  : "border-border text-ink-3 hover:bg-rose-500/10 hover:text-rose-500"
               }`}
               title="Ver únicamente contactos en lista negra (ocultos en la bandeja normal)"
             >
@@ -1088,6 +1176,8 @@ export default function Conversations() {
               </div>
             );
           })()}
+          </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto">
@@ -1395,6 +1485,7 @@ export default function Conversations() {
                   <option value="waiting_agent">Por atender</option>
                   <option value="human_attended">Atendido (humano)</option>
                   <option value="curious">Curioso (reactivar bot)</option>
+                  <option value="post_sale">Posventa (IA)</option>
                   <option value="silenced">Silenciada</option>
                   <option value="closed">Cerrada</option>
                 </select>
@@ -1427,6 +1518,16 @@ export default function Conversations() {
                 >
                   <Eye size={13} />
                   <span>Curioso</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={sendToPostSale}
+                  disabled={sendingPostSale || statusSaving || outcomeSaving}
+                  className="h-8 px-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 text-[12.5px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                  title="Activar Modo Posventa para que el bot lea el chat y responda sin prometer cambios ni devoluciones"
+                >
+                  {sendingPostSale ? <Loader2 size={13} className="animate-spin" /> : <Wrench size={13} />}
+                  <span>Posventa</span>
                 </button>
                 {isAdmin && (
                   <button
@@ -1551,6 +1652,7 @@ export default function Conversations() {
                   <option value="waiting_agent">Por atender</option>
                   <option value="human_attended">Atendido (humano)</option>
                   <option value="curious">Curioso (reactivar bot)</option>
+                  <option value="post_sale">Posventa (IA)</option>
                   <option value="silenced">Silenciada</option>
                   <option value="closed">Cerrada</option>
                 </select>
@@ -1692,6 +1794,7 @@ export default function Conversations() {
             </div>
 
             {/* ── AI Suggestions panel (compacto cuando está colapsado) ──────────── */}
+            {(loadingSuggestions || suggestions.length > 0) && (
             <div className="px-3 sm:px-4 py-2 border-t border-border bg-atlas-subtle">
               {loadingSuggestions ? (
                 <div className="space-y-2 py-1">
@@ -1704,7 +1807,7 @@ export default function Conversations() {
                     {[0, 1, 2].map((i) => <div key={i} className="skeleton h-14 flex-1" />)}
                   </div>
                 </div>
-              ) : suggestions.length > 0 ? (
+              ) : (
                 <div className="space-y-2 py-1">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
@@ -1746,23 +1849,9 @@ export default function Conversations() {
                     ))}
                   </div>
                 </div>
-              ) : (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12px] text-ink-3 flex items-center gap-1.5">
-                    <Sparkles size={13} className="text-brand-text" />
-                    ¿No sabés qué responder?
-                  </span>
-                  <button
-                    type="button"
-                    onClick={fetchSuggestions}
-                    className="h-9 px-3.5 rounded-xl border border-border bg-background text-[12.5px] font-medium text-ink hover:border-brand hover:text-brand-text inline-flex items-center gap-1.5 transition-colors"
-                  >
-                    <Sparkles size={13} className="text-brand-text" />
-                    Sugerir respuesta
-                  </button>
-                </div>
               )}
             </div>
+            )}
 
             {/* ── Composer (24h + Free Entry Point enforcement) ──────────── */}
             {!getWindowState(selectedConv).open ? (
@@ -1784,6 +1873,8 @@ export default function Conversations() {
                 setNewMessage={setNewMessage}
                 sendMessage={sendMessage}
                 conversationId={selectedConv.id}
+                onSuggestReply={fetchSuggestions}
+                loadingSuggestions={loadingSuggestions}
                 onMediaSent={(message) => {
                   if (message && selectedConvRef.current?.id === selectedConv.id) {
                     setMessages((current) => current.some((item) => item.id === message.id) ? current : [...current, message]);
@@ -2539,12 +2630,14 @@ function formatRecordDuration(seconds: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMediaSent }: {
+function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMediaSent, onSuggestReply, loadingSuggestions }: {
   newMessage: string;
   setNewMessage: (v: string) => void;
   sendMessage: (override?: string) => Promise<void>;
   conversationId: string;
   onMediaSent?: (message: any) => void;
+  onSuggestReply?: () => void;
+  loadingSuggestions?: boolean;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [pendingFile, setPendingFile] = useState<{ file: File; preview: string; type: string } | null>(null);
@@ -2981,6 +3074,17 @@ function Composer({ newMessage, setNewMessage, sendMessage, conversationId, onMe
           >
             <Film size={19} />
           </button>
+          {onSuggestReply && (
+            <button
+              type="button"
+              onClick={onSuggestReply}
+              disabled={uploading || loadingSuggestions}
+              className="btn-icon !w-11 !h-11 rounded-xl flex-shrink-0 disabled:opacity-50 text-brand-text hover:bg-brand-tint"
+              title="Sugerir respuesta con IA"
+            >
+              {loadingSuggestions ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={19} />}
+            </button>
+          )}
           <Textarea
             value={newMessage}
             onChange={(e) => setNewMessage(e.target.value)}

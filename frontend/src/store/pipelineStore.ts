@@ -85,7 +85,7 @@ interface PipelineState {
   moveDeal: (dealId: string, stageId: string) => Promise<void>;
   updateDealOrderStage: (
     dealId: string,
-    orderStage: "bot_confirmed" | "human_reconfirmed" | "in_transit" | "delivered" | "cancelled",
+    orderStage: "bot_confirmed" | "human_reconfirmed" | "in_transit" | "delivered" | "cancelled" | "curious",
   ) => Promise<void>;
   rescheduleDeal: (dealId: string, date: string) => Promise<void>;
   deleteDeal: (id: string) => Promise<void>;

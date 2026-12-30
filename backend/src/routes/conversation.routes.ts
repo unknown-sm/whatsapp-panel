@@ -3,7 +3,7 @@ import {
   listConversations, getConversation, sendMessage, sendTemplate, assignAgent,
   updateStatus, addNote, addTag, removeTag, listContacts, exportContacts,
   sendMedia, upload, importContacts, updateContactName, deleteContact, resetBot,
-  listConversationPromoResources, sendConversationPromoResource,
+  listConversationPromoResources, sendConversationPromoResource, postSaleHandoff,
 } from "../controllers/conversation.controller";
 import { authMiddleware, requireAdmin } from "../middleware/auth";
 
@@ -32,6 +32,7 @@ router.get("/:id/promo-resources", listConversationPromoResources);
 router.post("/:id/promo-resources/send", sendConversationPromoResource);
 router.put("/:id/agent", assignAgent);
 router.put("/:id/status", updateStatus);
+router.post("/:id/post-sale", postSaleHandoff);
 router.post("/:id/reset-bot", requireAdmin, resetBot);
 router.post("/:contactId/notes", addNote);
 router.post("/:contactId/tags", addTag);

@@ -17,6 +17,7 @@ describe("detectParaguayCityLabel", () => {
     assert.equal(detectParaguayCityLabel("Vivo en J. Augusto Saldívar"), "J. Augusto Saldívar");
     assert.equal(detectParaguayCityLabel("para CDE"), "Ciudad del Este");
     assert.equal(detectParaguayCityLabel("Soy de Itá"), "Itá");
+    assert.equal(detectParaguayCityLabel("En Areguà"), "Areguá");
     assert.equal(detectParaguayCityLabel("Capiatá"), "Capiatá");
     assert.equal(detectParaguayCityLabel("el cliente necesita mas info"), null);
   });

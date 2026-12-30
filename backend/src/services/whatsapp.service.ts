@@ -3,7 +3,7 @@ import fs from "fs/promises";
 import path from "path";
 import prisma from "../lib/prisma";
 import { getIo } from "../lib/socket";
-import { generateResponse, classifyIntent, getHandoffPolicyConfig } from "./ai.service";
+import { generateResponse, classifyIntent, getHandoffPolicyConfig, detectPostSaleIssueText } from "./ai.service";
 import { resolveEngine } from "./whatsapp-engine";
 import { findBotByKeyword } from "./bot.service";
 import { addScoreByCondition } from "./leadscore.service";
@@ -44,6 +44,7 @@ import { cacheExternalProductImageLocally } from "./image-compat.service";
 import {
   DEFAULT_DELIVERY_ZONES_CONFIG,
   detectConversationDeliveryZone,
+  detectParaguayCityLabel,
   getDeliveryZonesConfig,
   matchDeliveryZone,
 } from "./delivery-zones.service";
@@ -761,6 +762,39 @@ export async function processIncomingMessage(data: any, organizationId?: string)
       // Detectar si el cliente pide reprogramar un pedido abierto ("para el jueves", "otro día", etc.)
       if (!location && text.trim()) {
         applyInboundRescheduleToOpenDeals(contact.id, text).catch(() => {});
+        if (!/delivery\s+gratis\s+en\s+asunci[oó]n/i.test(text)) {
+          const detectedCity = detectParaguayCityLabel(text);
+          if (detectedCity) {
+            if (!contact.address?.trim()) {
+              prisma.contact
+                .update({ where: { id: contact.id }, data: { address: detectedCity } })
+                .then(() => {
+                  contact.address = detectedCity;
+                })
+                .catch(() => {});
+            }
+            prisma.deal
+              .findMany({
+                where: { contactId: contact.id, status: "OPEN" },
+                select: { id: true, notes: true },
+              })
+              .then(async (openDeals) => {
+                for (const d of openDeals) {
+                  const notesStr = d.notes || "";
+                  if (/\bciudad\s*:/i.test(notesStr) || detectParaguayCityLabel(notesStr)) continue;
+                  const nextNotes = notesStr.trim()
+                    ? `${notesStr.trim()} Ciudad: ${detectedCity}.`
+                    : `Ciudad: ${detectedCity}.`;
+                  await prisma.deal.update({
+                    where: { id: d.id },
+                    data: { notes: nextNotes },
+                  });
+                  getIo().emit("deal:updated", { contactId: contact.id, dealId: d.id });
+                }
+              })
+              .catch(() => {});
+          }
+        }
         const curName = String(contact.name || "").trim();
         const curWords = curName.split(/\s+/).filter(Boolean);
         const canUpgradeName =
@@ -1678,6 +1712,9 @@ async function processBotFlow(conversation: any, userMessage: string) {
       const hasActiveProofs = Boolean(encomiendaProofConfig?.enabled && encomiendaProofConfig.items.some((i) => i.active));
       const proofsAlreadySent = Boolean(contextVars.encomiendaProofsSentAt);
       const combinedKnowledge = [knowledge, liveInventory].filter(Boolean).join("\n\n");
+      const isPostSaleContext =
+        Boolean(contextVars.postSaleMode) ||
+        ((wonDealsAgg._count.id || 0) > 0 && detectPostSaleIssueText(userMessage));
       const response = await generateResponse(configId, aiMessages, {
         botId: bot.id,
         knowledge,
@@ -1696,6 +1733,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
         hasEncomiendaProofs: hasActiveProofs,
         encomiendaProofsAlreadySent: proofsAlreadySent,
         transferPaymentInfo: handoffPolicy.transferPaymentInfo,
+        postSaleMode: isPostSaleContext,
       });
       if (response) {
         const preSendCheck = await prisma.conversation.findUnique({
@@ -2960,4 +2998,98 @@ export async function startMissedConversationsRecovery(orgId?: string, hoursBack
     total: candidates.length,
     status: { ...state },
   };
+}
+
+export async function triggerPostSaleAiForConversation(conversationId: string): Promise<
+  | { ok: false; error: string }
+  | { ok: true; conversation: any }
+> {
+  const conv = await prisma.conversation.findUnique({
+    where: { id: conversationId },
+    include: {
+      contact: true,
+      messages: { orderBy: { timestamp: "desc" }, take: 12 },
+    },
+  });
+  if (!conv) return { ok: false, error: "Conversación no encontrada" };
+
+  const waCfg = await prisma.whatsappConfig.findFirst({ where: conv.orgId ? { orgId: conv.orgId } : {} });
+  if (!waCfg || waCfg.status !== "online") {
+    return { ok: false, error: "WhatsApp está desconectado. Reconectá primero en Configuración → WhatsApp." };
+  }
+
+  let botId = conv.botId;
+  if (!botId) {
+    const defaultBot = await prisma.bot.findFirst({
+      where: { ...(conv.orgId ? { orgId: conv.orgId } : {}), isActive: true },
+      orderBy: { createdAt: "asc" },
+      select: { id: true },
+    });
+    botId = defaultBot?.id || null;
+  }
+  if (!botId) {
+    return { ok: false, error: "No hay un bot activo disponible para atender posventa." };
+  }
+
+  const prevVars = (conv.contextVars as Record<string, any>) || {};
+  const { humanTakeoverAt: _h, unattendedTagAppliedAt: _u, ...cleanVars } =
+    clearConversationTelegramAlerts(prevVars);
+  const nextVars = {
+    ...cleanVars,
+    postSaleMode: true,
+    postSaleActivatedAt: new Date().toISOString(),
+  };
+
+  const updatedConv = await prisma.conversation.update({
+    where: { id: conv.id },
+    data: {
+      status: "active",
+      humanTakeover: false,
+      botId,
+      contextVars: nextVars,
+    },
+    include: {
+      contact: true,
+      assignedAgent: { select: { id: true, name: true, email: true } },
+    },
+  });
+
+  if (conv.contactId) {
+    await ensureContactTag(conv.contactId, "Posventa", "#F59E0B").catch(() => {});
+    await prisma.contactTags
+      .deleteMany({
+        where: {
+          contactId: conv.contactId,
+          tag: { name: { in: ["Atender humano", "Cliente desatendido"] } },
+        },
+      })
+      .catch(() => {});
+  }
+
+  getIo().emit("conversation:updated", {
+    id: updatedConv.id,
+    status: "active",
+    humanTakeover: false,
+    contactId: updatedConv.contactId,
+  });
+
+  const extracted = extractTrailingMissedInboundText(conv.messages);
+  let inputText = extracted.combinedText;
+  if (!inputText) {
+    const latestInbound = conv.messages.find((m) => m.direction === "inbound");
+    inputText = latestInbound
+      ? formatInboundContentForAI(latestInbound.content || "", latestInbound.transcription || undefined).trim()
+      : "";
+  }
+  if (!inputText) {
+    inputText = "Necesito ayuda de posventa con mi pedido.";
+  }
+
+  setImmediate(() => {
+    processBotFlow(updatedConv, inputText).catch((err) => {
+      console.error(`[POST_SALE] Error respondiendo conversación ${updatedConv.id}:`, err);
+    });
+  });
+
+  return { ok: true, conversation: updatedConv };
 }

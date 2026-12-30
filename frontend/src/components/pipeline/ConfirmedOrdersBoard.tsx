@@ -28,6 +28,8 @@ import {
   Eye,
   EyeOff,
   GripVertical,
+  LayoutGrid,
+  Columns,
   MapPin,
   Maximize2,
   MessageSquare,
@@ -44,7 +46,7 @@ import {
 } from "lucide-react";
 import type { Deal } from "../../store/pipelineStore";
 import api from "../../services/api";
-import { buildDeliveryDispatchText } from "../../utils/whatsappFormat";
+import { buildDeliveryDispatchText, cleanNotesForDelivery } from "../../utils/whatsappFormat";
 
 export type ConfirmedOrderStage =
   | "bot_confirmed"
@@ -81,7 +83,7 @@ interface ConfirmedOrdersBoardProps {
   dispatchStatusNotice?: { ok: boolean; text: string } | null;
   onCloseDispatchToday?: () => Promise<void>;
   onReopenDispatchToday?: () => Promise<void>;
-  onChangeOrderStage: (dealId: string, stage: ConfirmedOrderStage) => Promise<void>;
+  onChangeOrderStage: (dealId: string, stage: ConfirmedOrderStage | "curious") => Promise<void>;
   onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
   onEditDeal: (deal: Deal) => void;
@@ -517,6 +519,14 @@ export default function ConfirmedOrdersBoard({
   const [showCancelled, setShowCancelled] = useState(false);
   const [showEncomiendas, setShowEncomiendas] = useState(false);
   const [focusedColumn, setFocusedColumn] = useState<ConfirmedOrderStage | "encomiendas" | null>(null);
+  const [viewMode, setViewMode] = useState<"board" | "grid">(() => {
+    try {
+      return localStorage.getItem("ventas_view_mode") === "grid" ? "grid" : "board";
+    } catch {
+      return "board";
+    }
+  });
+  const [gridTab, setGridTab] = useState<"human_reconfirmed" | "bot_confirmed" | "in_transit" | "encomiendas" | "all_active">("human_reconfirmed");
   const [hideDelivered, setHideDelivered] = useState(() => {
     try {
       return localStorage.getItem("ventas_hide_delivered") === "true";
@@ -822,6 +832,12 @@ export default function ConfirmedOrdersBoard({
 
   useEffect(() => {
     try {
+      localStorage.setItem("ventas_view_mode", viewMode);
+    } catch {}
+  }, [viewMode]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem("ventas_hide_delivered", hideDelivered ? "true" : "false");
     } catch {}
   }, [hideDelivered]);
@@ -907,9 +923,14 @@ export default function ConfirmedOrdersBoard({
     }
   }, [dealsByColumn.human_reconfirmed, screenMode, soundEnabled]);
 
-  async function handleStageMove(deal: Deal, targetStage: ConfirmedOrderStage) {
+  async function handleStageMove(deal: Deal, targetStage: ConfirmedOrderStage | "curious") {
     const current = deriveConfirmedOrderStage(deal);
-    if (current === targetStage) return;
+    if (targetStage !== "curious" && current === targetStage) return;
+    if (targetStage === "curious") {
+      if (!window.confirm("¿Pasar este cliente a Curioso? Se quitará de pedidos activos, se agregará la etiqueta Curioso y el bot quedará activo (sin enviar disculpa de cancelación).")) {
+        return;
+      }
+    }
     setBusyDealId(deal.id);
     try {
       await onChangeOrderStage(deal.id, targetStage);
@@ -961,6 +982,19 @@ export default function ConfirmedOrdersBoard({
             </span>
           </div>
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setViewMode((m) => (m === "grid" ? "board" : "grid"))}
+              className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
+                viewMode === "grid"
+                  ? "border-violet-500/60 bg-violet-600 text-white"
+                  : "border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink"
+              }`}
+              title="Cambiar entre Tablero Kanban y Cuadrícula de Comandas"
+            >
+              {viewMode === "grid" ? <Columns size={12} /> : <LayoutGrid size={12} />}
+              {viewMode === "grid" ? "Tablero" : "Cuadrícula"}
+            </button>
             <button
               type="button"
               onClick={() => setShowEncomiendas((v) => !v)}
@@ -1293,6 +1327,19 @@ export default function ConfirmedOrdersBoard({
             ))}
             <button
               type="button"
+              onClick={() => setViewMode((m) => (m === "grid" ? "board" : "grid"))}
+              className={`h-7 px-2.5 rounded-full text-[11.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
+                viewMode === "grid"
+                  ? "bg-violet-600 text-white border-violet-600"
+                  : "border-violet-500/40 text-violet-600 dark:text-violet-300 hover:bg-violet-500/10"
+              }`}
+              title="Modo Comandas en cuadrícula (ideal para preparar pedidos en tablet)"
+            >
+              {viewMode === "grid" ? <Columns size={12} /> : <LayoutGrid size={12} />}
+              {viewMode === "grid" ? "Tablero" : "Cuadrícula"}
+            </button>
+            <button
+              type="button"
               onClick={() => setShowEncomiendas((v) => !v)}
               className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium border inline-flex items-center gap-1 transition-colors ${
                 showEncomiendas
@@ -1421,7 +1468,195 @@ export default function ConfirmedOrdersBoard({
         </div>
       )}
 
-      {/* ── Barra de vista enfocada (1 sola columna) ── */}
+      {/* ── Barra de vista enfocada (1 sola columna) o Modo Cuadrícula (Comandas) ── */}
+      {viewMode === "grid" ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ["human_reconfirmed", "Listo para Despacho", dealsByColumn.human_reconfirmed.length, "bg-blue-600 border-blue-600"],
+                ["bot_confirmed", "Por coordinar", dealsByColumn.bot_confirmed.length, "bg-amber-600 border-amber-600"],
+                ["in_transit", "En Camino", dealsByColumn.in_transit.length, "bg-violet-600 border-violet-600"],
+                ["encomiendas", "Encomiendas", encomiendaDeals.length, "bg-indigo-600 border-indigo-600"],
+                [
+                  "all_active",
+                  "Todos activos",
+                  dealsByColumn.human_reconfirmed.length +
+                    dealsByColumn.bot_confirmed.length +
+                    dealsByColumn.in_transit.length +
+                    encomiendaDeals.length,
+                  "bg-emerald-600 border-emerald-600",
+                ],
+              ] as const
+            ).map(([key, label, count, activeCls]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setGridTab(key)}
+                className={`h-8 px-3 rounded-full text-xs font-semibold border transition-colors ${
+                  gridTab === key
+                    ? `${activeCls} text-white`
+                    : "border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink"
+                }`}
+              >
+                {label} ({count})
+              </button>
+            ))}
+          </div>
+
+          {(() => {
+            const items =
+              gridTab === "human_reconfirmed"
+                ? dealsByColumn.human_reconfirmed
+                : gridTab === "bot_confirmed"
+                  ? dealsByColumn.bot_confirmed
+                  : gridTab === "in_transit"
+                    ? dealsByColumn.in_transit
+                    : gridTab === "encomiendas"
+                      ? encomiendaDeals
+                      : [
+                          ...dealsByColumn.human_reconfirmed,
+                          ...dealsByColumn.bot_confirmed,
+                          ...dealsByColumn.in_transit,
+                          ...encomiendaDeals,
+                        ];
+            if (items.length === 0) {
+              return (
+                <div className="card py-12 text-center text-xs text-ink-3">
+                  Sin pedidos en esta vista
+                </div>
+              );
+            }
+            return (
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                {items.map((deal) => {
+                  const colId = deriveConfirmedOrderStage(deal);
+                  const isEnc = isEncomiendaDeal(deal) && (colId === "bot_confirmed" || colId === "human_reconfirmed");
+                  const city = extractDealCity(deal);
+                  const ageInfo = formatOrderAgeBadge(deal.createdAt, deal.status === "OPEN", dailyOrderNumbers.get(deal.id));
+                  const cleanNote = cleanNotesForDelivery(deal.notes);
+                  const chatId = deal.contact?.conversations?.[0]?.id;
+                  const topBarColor = isEnc
+                    ? "border-t-indigo-500"
+                    : colId === "human_reconfirmed"
+                      ? "border-t-blue-500"
+                      : colId === "in_transit"
+                        ? "border-t-violet-500"
+                        : "border-t-amber-500";
+                  const nextAction: { label: string; target: ConfirmedOrderStage; cls: string } | null =
+                    colId === "bot_confirmed"
+                      ? { label: "A despacho", target: "human_reconfirmed", cls: "bg-blue-600 hover:bg-blue-700 text-white" }
+                      : colId === "human_reconfirmed"
+                        ? { label: "En camino", target: "in_transit", cls: "bg-violet-600 hover:bg-violet-700 text-white" }
+                        : colId === "in_transit"
+                          ? { label: "Entregado", target: "delivered", cls: "bg-emerald-600 hover:bg-emerald-700 text-white" }
+                          : null;
+                  return (
+                    <div
+                      key={deal.id}
+                      className={`rounded-xl border border-border border-t-4 ${topBarColor} bg-[var(--bg-surface)] p-2.5 flex flex-col justify-between gap-2 shadow-sm ${
+                        busyDealId === deal.id ? "opacity-60 pointer-events-none" : ""
+                      }`}
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-1.5 text-[10.5px]">
+                          <span className="font-bold text-ink-2 tabular-nums truncate">{ageInfo.label}</span>
+                          <span className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums flex-shrink-0">
+                            {formatMoney(deal.value, deal.currency)}
+                          </span>
+                        </div>
+                        <p className="text-[13.5px] font-bold text-ink leading-snug line-clamp-2">
+                          {deal.name}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                          <span className="font-semibold text-ink-2 truncate max-w-[140px]">
+                            {deal.contact?.name || "Sin nombre"}
+                          </span>
+                          {city ? (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300 font-semibold text-[10px]">
+                              <MapPin size={9} /> {city}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-700 dark:text-amber-300 font-semibold text-[10px]">
+                              <MapPin size={9} /> Sin ciudad
+                            </span>
+                          )}
+                          {isEnc && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 font-semibold text-[10px]">
+                              Encomienda
+                            </span>
+                          )}
+                        </div>
+                        {cleanNote && (
+                          <p className="text-[10.5px] text-ink-3 line-clamp-2 px-1.5 py-1 rounded bg-background border border-border/60">
+                            {cleanNote}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1 pt-1.5 border-t border-border/60">
+                        {chatId && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenChat(chatId)}
+                            className="h-7 px-2 rounded-lg border border-border text-[10.5px] font-semibold text-ink hover:border-violet-500 inline-flex items-center gap-1"
+                            title="Abrir chat"
+                          >
+                            <MessageSquare size={11} />
+                            Chat
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const txt = buildDeliveryDispatchText({
+                              orderCode: ageInfo.code,
+                              clientName: deal.contact?.name,
+                              phone: deal.contact?.phone,
+                              city,
+                              summary: deal.name,
+                              value: deal.value,
+                              latitude: deal.contact?.latitude,
+                              longitude: deal.contact?.longitude,
+                              address: deal.contact?.address,
+                              locationName: deal.contact?.locationName,
+                              notes: deal.notes,
+                            });
+                            navigator.clipboard?.writeText(txt).catch(() => {});
+                          }}
+                          className="h-7 px-2 rounded-lg border border-border text-[10.5px] font-semibold text-ink hover:border-violet-500 inline-flex items-center gap-1"
+                          title="Copiar pedido limpio para delivery"
+                        >
+                          <Copy size={11} />
+                          Delivery
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onEditDeal(deal)}
+                          className="h-7 w-7 rounded-lg border border-border text-ink-3 hover:text-ink inline-flex items-center justify-center flex-shrink-0"
+                          title="Editar pedido"
+                        >
+                          <Edit3 size={11} />
+                        </button>
+                        {nextAction && (
+                          <button
+                            type="button"
+                            onClick={() => handleStageMove(deal, nextAction.target)}
+                            className={`ml-auto h-7 px-2.5 rounded-lg text-[10.5px] font-semibold ${nextAction.cls} truncate`}
+                          >
+                            {nextAction.label}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </div>
+      ) : (
+      <>
       {focusedColumn !== null && (
         <div className="rounded-xl border border-violet-500/40 bg-violet-500/8 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
           <button
@@ -1631,6 +1866,8 @@ export default function ConfirmedOrdersBoard({
           ) : null}
         </DragOverlay>
       </DndContext>
+      </>
+      )}
     </div>
   );
 }
@@ -1658,7 +1895,7 @@ function ConfirmedColumn({
   isFocused?: boolean;
   onToggleFocus?: () => void;
   resetKey: string;
-  onMoveStage: (deal: Deal, target: ConfirmedOrderStage) => Promise<void>;
+  onMoveStage: (deal: Deal, target: ConfirmedOrderStage | "curious") => Promise<void>;
   onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
   onNotifyDealCustomer?: (dealId: string, kind: "apology" | "reschedule", scheduledDate?: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
@@ -1795,7 +2032,7 @@ function DraggableOrderCard({
   orderNumber?: string;
   columnId: ConfirmedOrderStage;
   isBusy?: boolean;
-  onMoveStage: (deal: Deal, target: ConfirmedOrderStage) => Promise<void>;
+  onMoveStage: (deal: Deal, target: ConfirmedOrderStage | "curious") => Promise<void>;
   onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
   onNotifyDealCustomer?: (dealId: string, kind: "apology" | "reschedule", scheduledDate?: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
@@ -1839,7 +2076,7 @@ function OrderCard({
   isDragging?: boolean;
   isBusy?: boolean;
   dragHandleProps?: Record<string, any>;
-  onMoveStage: (deal: Deal, target: ConfirmedOrderStage) => Promise<void>;
+  onMoveStage: (deal: Deal, target: ConfirmedOrderStage | "curious") => Promise<void>;
   onRescheduleDeal?: (dealId: string, date: string) => Promise<void>;
   onNotifyDealCustomer?: (dealId: string, kind: "apology" | "reschedule", scheduledDate?: string) => Promise<void>;
   onOpenChat: (chatId: string) => void;
@@ -1887,6 +2124,7 @@ function OrderCard({
       orderCode: age.code,
       clientName: deal.contact?.name,
       phone: deal.contact?.phone,
+      city: cityLabel,
       summary: deal.name,
       value: deal.value,
       latitude: deal.contact?.latitude,
@@ -2244,7 +2482,7 @@ function OrderCard({
         <select
           value={columnId}
           onChange={(e) => {
-            const next = e.target.value as ConfirmedOrderStage;
+            const next = e.target.value as ConfirmedOrderStage | "curious";
             if (next !== columnId) onMoveStage(deal, next);
           }}
           className="h-7 text-[11px] px-2 rounded-lg border border-border bg-background text-ink flex-1 min-w-0"
@@ -2255,6 +2493,7 @@ function OrderCard({
           <option value="in_transit">En Camino / Despachado</option>
           <option value="delivered">Entregado / Cobrado</option>
           <option value="cancelled">Cancelado / No recibió</option>
+          <option value="curious">Curioso (quitar de pedidos)</option>
         </select>
       </div>
 
@@ -2270,7 +2509,7 @@ function OrderCard({
               onChange={(e) => setNotifyReschedule(e.target.checked)}
               className="rounded"
             />
-            Avisar al cliente por WhatsApp (14:30 a 18:30 hs)
+            Avisar al cliente por WhatsApp (por la tarde)
           </label>
           <div className="flex items-center gap-1.5">
             <button

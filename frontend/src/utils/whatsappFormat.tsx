@@ -65,10 +65,29 @@ export function renderWhatsAppText(text: string): ReactNode {
   return parts.length > 0 ? parts : text;
 }
 
+export function cleanNotesForDelivery(notes?: string | null): string {
+  const raw = String(notes || "").trim();
+  if (!raw) return "";
+  const cleaned = raw
+    .replace(/Pedido\s+detectado\s+por\s+IA[^.\n]*\.?\s*/gi, "")
+    .replace(/Pedido\s+confirmado\s*(?:\([^)]*\)\s*)*(?::\s*[^.\n]*)?\.?\s*/gi, "")
+    .replace(/Pedido\s+con\s+GPS\s+detectado\s+desde\s+el\s+chat\.?\s*/gi, "")
+    .replace(/Cliente\s+envi[oó]\s+(?:ubicaci[oó]n\s+)?GPS[^.\n]*\.?\s*/gi, "")
+    .replace(/Revisar\s+chat\s+para\s+confirmar\s+producto\s+y\s+monto\.?\s*/gi, "")
+    .replace(/Monto\s+(?:detectado|estimado\s+autom[aá]ticamente)\s+desde\s+el\s+chat[^.\n]*\.?\s*/gi, "")
+    .replace(/Ubicaci[oó]n\s*:\s*[^.\n]*\.?\s*/gi, "")
+    .replace(/Ciudad\s*:\s*[^.\n]*\.?\s*/gi, "")
+    .replace(/^[\s\-—•:.,;]+|[\s\-—•:.,;]+$/g, "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+  return cleaned;
+}
+
 export function buildDeliveryDispatchText(params: {
   orderCode?: string | null;
   clientName?: string | null;
   phone?: string | null;
+  city?: string | null;
   summary?: string | null;
   value?: number | null;
   latitude?: number | null;
@@ -91,33 +110,49 @@ export function buildDeliveryDispatchText(params: {
   const header = params.orderCode?.trim()
     ? `📦 *PEDIDO PARA REPARTO — ${params.orderCode.trim()}*`
     : "📦 *PEDIDO PARA REPARTO*";
-  const lines = [header];
-  lines.push(`👤 Cliente: ${(params.clientName || "").trim() || (digits ? `+${digits}` : "Cliente")}`);
-  if (digits) lines.push(`📱 Tel: +${digits}`);
-  if (params.summary?.trim()) lines.push(`🛒 Pedido: ${params.summary.trim()}`);
+
+  const blocks: string[] = [header];
+
+  const clientLines = [
+    `👤 *${(params.clientName || "").trim() || (digits ? `+${digits}` : "Cliente")}*`,
+  ];
+  if (digits) clientLines.push(`📱 +${digits}`);
+  if (params.city?.trim()) clientLines.push(`🏙️ Ciudad: ${params.city.trim()}`);
+  blocks.push(clientLines.join("\n"));
+
+  const orderLines: string[] = [];
+  if (params.summary?.trim()) orderLines.push(`🛒 ${params.summary.trim()}`);
   if (typeof params.value === "number" && Number.isFinite(params.value) && params.value > 0) {
-    lines.push(`💰 Cobrar: Gs. ${Math.round(params.value).toLocaleString("es-PY")}`);
+    orderLines.push(`💰 *Cobrar: Gs. ${Math.round(params.value).toLocaleString("es-PY")}*`);
   }
+  if (orderLines.length > 0) blocks.push(orderLines.join("\n"));
+
+  const locLines: string[] = [];
   if (mapsUrl) {
-    lines.push(`📍 Ubicación: ${mapsUrl}`);
+    locLines.push(`📍 ${mapsUrl}`);
   }
   const addressText = (params.address || "").trim();
   const refText = (params.locationName || "").trim();
   const hasDistinctRef =
     Boolean(refText) &&
     (!addressText || refText.toLowerCase() !== addressText.toLowerCase());
-
-  if (addressText) {
-    lines.push(`🏠 Dirección: ${addressText}`);
+  const cityNorm = (params.city || "").trim().toLowerCase();
+  const showAddress = Boolean(addressText) && (!cityNorm || addressText.toLowerCase() !== cityNorm);
+  if (showAddress) {
+    locLines.push(`🏠 Dirección: ${addressText}`);
   }
   if (hasDistinctRef) {
-    lines.push(`🧭 Referencia: ${refText}`);
+    locLines.push(`🧭 Referencia: ${refText}`);
   }
-  if (!mapsUrl && !addressText && !hasDistinctRef) {
-    lines.push("📍 Ubicación: Pendiente de pin GPS");
+  if (!mapsUrl && !showAddress && !hasDistinctRef) {
+    locLines.push("📍 Ubicación: Pendiente de pin GPS");
   }
-  if (params.notes?.trim()) {
-    lines.push(`📝 Nota: ${params.notes.trim()}`);
+  blocks.push(locLines.join("\n"));
+
+  const cleanedNote = cleanNotesForDelivery(params.notes);
+  if (cleanedNote) {
+    blocks.push(`📝 Nota: ${cleanedNote}`);
   }
-  return lines.join("\n");
+
+  return blocks.join("\n\n");
 }

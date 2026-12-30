@@ -173,14 +173,14 @@ export async function updateDeal(req: Request, res: Response) {
 export async function updateDealOrderStage(req: Request, res: Response) {
   try {
     const { orderStage } = req.body || {};
-    const valid = ["bot_confirmed", "human_reconfirmed", "in_transit", "delivered", "cancelled"];
+    const valid = ["bot_confirmed", "human_reconfirmed", "in_transit", "delivered", "cancelled", "curious"];
     if (!valid.includes(orderStage)) {
       return res.status(400).json({ error: "Etapa de pedido inválida" });
     }
     const prev = await prisma.deal.findUnique({ where: { id: req.params.id }, select: { status: true } });
     const deal = await pipelineService.updateDealOrderStage(req.params.id, orderStage, getOrgId(req));
     let meta = null;
-    if (deal.status !== prev?.status && (deal.status === "WON" || deal.status === "LOST")) {
+    if (orderStage !== "curious" && deal.status !== prev?.status && (deal.status === "WON" || deal.status === "LOST")) {
       meta = await pipelineService.applyDealOutcomeSideEffects(deal, deal.status);
     }
     res.json({ ...deal, ...(meta ? { meta } : {}) });

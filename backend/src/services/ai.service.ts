@@ -632,6 +632,7 @@ export function buildConversationStateGuard(
     hasEncomiendaProofs?: boolean;
     encomiendaProofsAlreadySent?: boolean;
     transferPaymentInfo?: string;
+    postSaleMode?: boolean;
     deliveryZones?: DeliveryZonesConfig;
     disableTools?: boolean;
   },
@@ -936,6 +937,29 @@ export async function tryToolCompletion(
   }
 }
 
+const POST_SALE_ISSUE_RE =
+  /\b(?:se\s+puso\s+marr[oó]n|marr[oó]n|no\s+funciona|no\s+anda|no\s+sirve|no\s+encaja|no\s+entra|no\s+pega|se\s+despega|pierde\s+agua|gotea|rot[oa]|rajad[oa]|falla|fallad[oa]|defect\w*|incompleto|equivocad[oa]|me\s+lleg[oó]\s+mal|ya\s+compr[eé]|devoluci[oó]n|devolver|reembolso|cambio\s+del\s+producto|cambiar\s+por\s+otro|garant[ií]a|reclamo)\b/i;
+
+export function detectPostSaleIssueText(text?: string | null): boolean {
+  const clean = String(text || "").trim();
+  if (!clean) return false;
+  return POST_SALE_ISSUE_RE.test(clean);
+}
+
+export function buildPostSaleSystemPrompt(handoffTiming: string): string {
+  return [
+    "## MODO POSVENTA (SOPORTE POST-ENTREGA — TODOS LOS PRODUCTOS)",
+    "- El cliente ya recibió o tiene un pedido y está en atención de **posventa**. Leé con atención todo el historial del chat y el producto que compró.",
+    "- **NO empujes ventas**, NO ofrezcas promos, NO pidas ciudad, GPS ni resumen de pedido (salvo que el cliente pida expresamente comprar otro producto o un repuesto).",
+    "- **REGLA DE ORO (PROHIBICIÓN ABSOLUTA):** **PROHIBIDO** mencionar, ofrecer, sugerir, insinuar o prometer **devoluciones, reembolsos, cambios, reposiciones gratis ni garantía**, bajo ningún motivo — **ni siquiera si el producto llegó roto o el cliente exige cambio o devolución**.",
+    "- Respondé con calma, empatía y **sin culpar al cliente**. Usá sentido común según el producto:",
+    "  * Si parece un tema normal de uso, instalación, limpieza o ajuste (ej. un filtro que se pone marrón rápido porque retiene tierra/óxido de la cañería, un adhesivo que necesita superficie limpia y seca, una rosca/goma/teflón para evitar goteo, dudas de cómo tomar o usar un producto): explicalo en tono positivo y práctico, dando 1–2 pasos simples para solucionarlo. Si hay fotos/videos guía en Recursos de la promo, podés compartirlos.",
+    "  * Si el producto llegó **roto, incompleto o equivocado**, sigue sin funcionar tras la orientación, o el cliente **pide cambio/devolución o está molesto**: **NO prometas cambio ni devolución**. Pedile con amabilidad una foto o video corto (si todavía no envió) y decile que pasás su caso a *una vendedora* para que lo revise personalmente " +
+      `${handoffTiming}, cerrando con [[DERIVAR_HUMANO]].`,
+    "- El marcador [[DERIVAR_HUMANO]] es interno: no lo menciones ni lo expliques al cliente.",
+  ].join("\n");
+}
+
 export async function generateResponse(
   configId: string,
   messages: { role: string; content: string }[],
@@ -958,6 +982,7 @@ export async function generateResponse(
     hasEncomiendaProofs?: boolean;
     encomiendaProofsAlreadySent?: boolean;
     transferPaymentInfo?: string;
+    postSaleMode?: boolean;
     deliveryZones?: DeliveryZonesConfig;
     disableTools?: boolean;
     disableFallback?: boolean;
@@ -1164,12 +1189,24 @@ export async function generateResponse(
       deliveryZones: options?.deliveryZones,
     });
     systemPrompt = pruneSystemPromptForZone(systemPrompt, detectStageAndZone(messages).zone);
-    const consultativeGuidance = buildConsultativeSalesGuidance(messages, options?.hasActivePromo);
-    if (consultativeGuidance) {
+    if (options?.postSaleMode) {
+      const attention = getParaguayHumanAttentionStatus(new Date(), {
+        openHour: options?.humanOpenHour ?? 8,
+        closeHour: options?.humanCloseHour ?? 19,
+      });
+      const handoffTiming = attention.isOpen
+        ? "enseguida"
+        : attention.handoffPhrase;
       systemPrompt = pruneSystemPromptForDiscovery(systemPrompt);
-      systemPrompt += `\n\n${consultativeGuidance}`;
+      systemPrompt += `\n\n${buildPostSaleSystemPrompt(handoffTiming)}`;
+    } else {
+      const consultativeGuidance = buildConsultativeSalesGuidance(messages, options?.hasActivePromo);
+      if (consultativeGuidance) {
+        systemPrompt = pruneSystemPromptForDiscovery(systemPrompt);
+        systemPrompt += `\n\n${consultativeGuidance}`;
+      }
     }
-    if (stateGuard) {
+    if (stateGuard && !options?.postSaleMode) {
       systemPrompt += `\n\n${stateGuard}`;
     }
   }

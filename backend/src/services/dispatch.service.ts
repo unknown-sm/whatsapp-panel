@@ -149,6 +149,7 @@ export function formatParaguayHHMM(iso: string | null | undefined): string | nul
 export function getDispatchWindowStatus(
   config: Pick<DispatchConfig, "cutoffTime" | "autoTransitMinutes" | "includeDays" | "closedDate" | "closedAt">,
   now = new Date(),
+  extraHolidayList?: string[],
 ): DispatchWindowStatus {
   const clock = getParaguayClockNow(now);
   const cutoffTime = isValidSendTime(config.cutoffTime || "") ? config.cutoffTime.trim() : "13:00";
@@ -159,6 +160,9 @@ export function getDispatchWindowStatus(
     : [1, 2, 3, 4, 5, 6];
 
   const extraHolidays = parseHolidayList();
+  for (const h of extraHolidayList || []) {
+    if (h?.trim()) extraHolidays.add(h.trim());
+  }
   const isHoliday = PY_FIXED_HOLIDAYS.has(clock.mmDd) || extraHolidays.has(clock.mmDd) || extraHolidays.has(clock.dateKey);
   const isWorkingDay = !isHoliday && includeDays.includes(clock.weekdayIndex);
   const closedManuallyToday = Boolean(config.closedDate && config.closedDate === clock.dateKey);
@@ -243,8 +247,11 @@ export function shouldTriggerScheduledDispatch(
   if (!allowedDays.includes(clock.weekdayIndex)) return false;
 
   const holidays = new Set<string>(PY_FIXED_HOLIDAYS);
-  const extras = extraHolidays ? new Set(extraHolidays) : parseHolidayList();
-  for (const h of extras) holidays.add(h.trim());
+  const envExtras = parseHolidayList();
+  for (const h of envExtras) holidays.add(h.trim());
+  for (const h of extraHolidays || []) {
+    if (h?.trim()) holidays.add(h.trim());
+  }
   if (holidays.has(clock.mmDd) || holidays.has(clock.dateKey)) return false;
 
   const [hh, mm] = cfg.sendTime.split(":").map(Number);
@@ -557,9 +564,16 @@ export async function saveDispatchConfig(
  * En días hábiles, mueve a "Listo para Despacho" los pedidos reprogramados cuya
  * fecha concreta ya llegó (<= hoy) y que ya tienen GPS en zona delivery normal.
  */
-export async function promoteDueRescheduledDeals(orgId: string, now = new Date()): Promise<number> {
+export async function promoteDueRescheduledDeals(
+  orgId: string,
+  now = new Date(),
+  extraHolidayList?: string[],
+): Promise<number> {
   const clock = getParaguayClockNow(now);
   const extraHolidays = parseHolidayList();
+  for (const h of extraHolidayList || []) {
+    if (h?.trim()) extraHolidays.add(h.trim());
+  }
   const isHoliday =
     PY_FIXED_HOLIDAYS.has(clock.mmDd) || extraHolidays.has(clock.mmDd) || extraHolidays.has(clock.dateKey);
   if (isHoliday || clock.weekdayIndex === 0) return 0;
@@ -887,6 +901,13 @@ export async function checkScheduledCancelApologies(
 
     for (const row of rows) {
       const orgId = row.key.slice(CANCEL_APOLOGY_QUEUE_PREFIX.length);
+      try {
+        const { getHandoffPolicyConfig, isDateInVacation } = await import("./ai.service");
+        const policy = await getHandoffPolicyConfig(orgId).catch(() => null);
+        if (policy && isDateInVacation(getParaguayClockNow(now).dateKey, policy, now)) {
+          continue;
+        }
+      } catch {}
       let queue: ScheduledApologyTask[] = [];
       try {
         const parsed = JSON.parse(row.value);
@@ -1260,19 +1281,22 @@ export async function checkScheduledDailyDispatches(now = new Date()): Promise<v
     const orgs = await prisma.organization.findMany({ select: { id: true } });
     for (const org of orgs) {
       try {
-        await promoteDueRescheduledDeals(org.id, now).catch(() => {});
+        const { expandVacationHolidayDates, getHandoffPolicyConfig } = await import("./ai.service");
+        const policy = await getHandoffPolicyConfig(org.id).catch(() => null);
+        const vacationHolidays = policy ? expandVacationHolidayDates(policy, now) : [];
+        await promoteDueRescheduledDeals(org.id, now, vacationHolidays).catch(() => {});
         const [cfg, tgCfg] = await Promise.all([
           getDispatchConfig(org.id),
           getRawTelegramConfig(org.id),
         ]);
-        const windowStatus = getDispatchWindowStatus(cfg, now);
+        const windowStatus = getDispatchWindowStatus(cfg, now, vacationHolidays);
         if (windowStatus.isWorkingDay && windowStatus.isCutoffPassed && !windowStatus.closedManuallyToday) {
           await promoteReadyDealsForTodayToInTransit(org.id, now, {
             cutoffMinutes: windowStatus.cutoffMinutes,
           }).catch(() => {});
         }
         if (!tgCfg.enabled || !tgCfg.botToken || tgCfg.chatIds.length === 0) continue;
-        if (!shouldTriggerScheduledDispatch(cfg, now)) continue;
+        if (!shouldTriggerScheduledDispatch(cfg, now, vacationHolidays)) continue;
         await sendDailyDispatchNow(org.id, { isScheduled: true, now });
       } catch (err) {
         console.warn(`[DISPATCH] Error en envio programado org ${org.id}:`, (err as Error).message);

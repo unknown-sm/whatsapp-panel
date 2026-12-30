@@ -1590,6 +1590,10 @@ function AISettings() {
     humanCloseHour: 19,
     botReplyDelaySeconds: 30,
     transferPaymentInfo: "",
+    vacationEnabled: false,
+    vacationStartDate: "",
+    vacationReturnDate: "",
+    vacationReason: "",
   });
   const [handoffLoading, setHandoffLoading] = useState(true);
   const [handoffSaving, setHandoffSaving] = useState(false);
@@ -1721,7 +1725,17 @@ function AISettings() {
     setHandoffLoading(true);
     try {
       const { data }: any = await api.get("/api/ai/handoff-settings");
-      if (data?.settings) setHandoffSettings({ botReplyDelaySeconds: 30, transferPaymentInfo: "", ...data.settings });
+      if (data?.settings) {
+        setHandoffSettings({
+          botReplyDelaySeconds: 30,
+          transferPaymentInfo: "",
+          vacationEnabled: false,
+          vacationStartDate: "",
+          vacationReturnDate: "",
+          vacationReason: "",
+          ...data.settings,
+        });
+      }
     } catch {}
     finally { setHandoffLoading(false); }
   }
@@ -1731,7 +1745,17 @@ function AISettings() {
     setHandoffNotice(null);
     try {
       const { data }: any = await api.put("/api/ai/handoff-settings", handoffSettings);
-      if (data?.settings) setHandoffSettings({ botReplyDelaySeconds: 30, transferPaymentInfo: "", ...data.settings });
+      if (data?.settings) {
+        setHandoffSettings({
+          botReplyDelaySeconds: 30,
+          transferPaymentInfo: "",
+          vacationEnabled: false,
+          vacationStartDate: "",
+          vacationReturnDate: "",
+          vacationReason: "",
+          ...data.settings,
+        });
+      }
       setHandoffNotice({ ok: true, text: "Ajustes guardados: se aplican al instante sin reiniciar el servidor." });
     } catch (e: any) {
       setHandoffNotice({ ok: false, text: "Error: " + (e.response?.data?.error || e.message) });
@@ -2490,6 +2514,79 @@ function AISettings() {
           <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
             Fuera de este horario (madrugada, noche, domingos o feriados), el bot nunca promete respuesta "enseguida" y avisa cuándo abre la atención.
           </p>
+        </div>
+
+        <div className="rounded-xl border border-amber-500/35 bg-amber-500/5 p-3.5 space-y-2.5">
+          <label className="flex items-center justify-between gap-3 cursor-pointer">
+            <div>
+              <p className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                Modo Cerrado / Vacaciones / Feriado
+              </p>
+              <p className="text-[11px]" style={{ color: "var(--text-tertiary)" }}>
+                El bot sigue atendiendo y agendando pedidos para el día de vuelta (sin prometer delivery ni MotoBolt en días cerrados). Se apaga solo al llegar la fecha de regreso.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={Boolean(handoffSettings.vacationEnabled)}
+              disabled={!isAdmin}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                const fmtDate = (offsetDays: number) => {
+                  const d = new Date(Date.now() + offsetDays * 86_400_000);
+                  return d.toISOString().slice(0, 10);
+                };
+                setHandoffSettings({
+                  ...handoffSettings,
+                  vacationEnabled: checked,
+                  vacationStartDate: handoffSettings.vacationStartDate || (checked ? fmtDate(1) : ""),
+                  vacationReturnDate: handoffSettings.vacationReturnDate || (checked ? fmtDate(3) : ""),
+                });
+              }}
+              className="h-4 w-4 rounded accent-amber-500 flex-shrink-0"
+            />
+          </label>
+          {handoffSettings.vacationEnabled && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+              <div>
+                <label className="block text-[11px] mb-1" style={{ color: "var(--text-tertiary)" }}>
+                  Cerrado desde
+                </label>
+                <input
+                  type="date"
+                  value={handoffSettings.vacationStartDate}
+                  disabled={!isAdmin}
+                  onChange={(e) => setHandoffSettings({ ...handoffSettings, vacationStartDate: e.target.value })}
+                  className="input w-full rounded-xl text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] mb-1" style={{ color: "var(--text-tertiary)" }}>
+                  Volvemos a trabajar el
+                </label>
+                <input
+                  type="date"
+                  value={handoffSettings.vacationReturnDate}
+                  disabled={!isAdmin}
+                  onChange={(e) => setHandoffSettings({ ...handoffSettings, vacationReturnDate: e.target.value })}
+                  className="input w-full rounded-xl text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] mb-1" style={{ color: "var(--text-tertiary)" }}>
+                  Motivo (opcional)
+                </label>
+                <input
+                  type="text"
+                  value={handoffSettings.vacationReason}
+                  disabled={!isAdmin}
+                  placeholder="Ej: feriado de Año Nuevo"
+                  onChange={(e) => setHandoffSettings({ ...handoffSettings, vacationReason: e.target.value })}
+                  className="input w-full rounded-xl text-sm"
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {handoffNotice && (

@@ -272,6 +272,10 @@ export interface HandoffPolicyConfig {
   humanCloseHour: number;
   botReplyDelaySeconds: number;
   transferPaymentInfo: string;
+  vacationEnabled: boolean;
+  vacationStartDate: string;
+  vacationReturnDate: string;
+  vacationReason: string;
 }
 
 export const DEFAULT_HANDOFF_POLICY: HandoffPolicyConfig = {
@@ -282,6 +286,10 @@ export const DEFAULT_HANDOFF_POLICY: HandoffPolicyConfig = {
   humanCloseHour: 19,
   botReplyDelaySeconds: 30,
   transferPaymentInfo: "",
+  vacationEnabled: false,
+  vacationStartDate: "",
+  vacationReturnDate: "",
+  vacationReason: "",
 };
 
 const HANDOFF_POLICY_CACHE_TTL_MS = 30_000;
@@ -333,6 +341,19 @@ export function normalizeHandoffPolicyConfig(raw: any): HandoffPolicyConfig {
   const transferPaymentInfo =
     typeof raw?.transferPaymentInfo === "string" ? raw.transferPaymentInfo.trim().slice(0, 600) : "";
 
+  const vacationEnabled = raw?.vacationEnabled === true;
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+  const vacationStartDate =
+    typeof raw?.vacationStartDate === "string" && dateRe.test(raw.vacationStartDate.trim())
+      ? raw.vacationStartDate.trim()
+      : "";
+  const vacationReturnDate =
+    typeof raw?.vacationReturnDate === "string" && dateRe.test(raw.vacationReturnDate.trim())
+      ? raw.vacationReturnDate.trim()
+      : "";
+  const vacationReason =
+    typeof raw?.vacationReason === "string" ? raw.vacationReason.trim().slice(0, 120) : "";
+
   return {
     autoResumeEnabled,
     inactivityHours,
@@ -341,7 +362,73 @@ export function normalizeHandoffPolicyConfig(raw: any): HandoffPolicyConfig {
     humanCloseHour,
     botReplyDelaySeconds,
     transferPaymentInfo,
+    vacationEnabled,
+    vacationStartDate,
+    vacationReturnDate,
+    vacationReason,
   };
+}
+
+export function expandVacationHolidayDates(
+  policy: Pick<HandoffPolicyConfig, "vacationEnabled" | "vacationStartDate" | "vacationReturnDate">,
+  now = new Date(),
+): string[] {
+  if (!policy?.vacationEnabled) return [];
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(policy.vacationReturnDate || "")) return [];
+  const today = getParaguayDateParts(now);
+  const startKey = /^\d{4}-\d{2}-\d{2}$/.test(policy.vacationStartDate || "")
+    ? policy.vacationStartDate
+    : `${today.year}-${today.mm}-${today.dd}`;
+  if (startKey >= policy.vacationReturnDate) return [];
+
+  const [sy, sm, sd] = startKey.split("-").map(Number);
+  const [ry, rm, rd] = policy.vacationReturnDate.split("-").map(Number);
+  const startUtc = Date.UTC(sy, sm - 1, sd);
+  const returnUtc = Date.UTC(ry, rm - 1, rd);
+  const out: string[] = [];
+  for (let i = 0; i < 45; i++) {
+    const cur = startUtc + i * 24 * 60 * 60 * 1000;
+    if (cur >= returnUtc) break;
+    const d = new Date(cur);
+    const y = d.getUTCFullYear();
+    const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+    const day = String(d.getUTCDate()).padStart(2, "0");
+    out.push(`${y}-${m}-${day}`);
+  }
+  return out;
+}
+
+export function isDateInVacation(
+  dateKey: string,
+  policy: Pick<HandoffPolicyConfig, "vacationEnabled" | "vacationStartDate" | "vacationReturnDate">,
+  now = new Date(),
+): boolean {
+  return expandVacationHolidayDates(policy, now).includes(dateKey);
+}
+
+export function buildVacationPromptNotice(
+  policy: HandoffPolicyConfig,
+  now = new Date(),
+): string {
+  const closedDates = expandVacationHolidayDates(policy, now);
+  if (closedDates.length === 0) return "";
+  const today = getParaguayDateParts(now);
+  const todayKey = `${today.year}-${today.mm}-${today.dd}`;
+  if (todayKey >= policy.vacationReturnDate) return "";
+
+  const [ry, rm, rd] = policy.vacationReturnDate.split("-").map(Number);
+  const returnParts = getParaguayDateParts(new Date(Date.UTC(ry, rm - 1, rd, 15, 0, 0)));
+  const returnLabel = `${returnParts.weekdayLabel} ${returnParts.dd}/${returnParts.mm}`;
+  const reasonPart = policy.vacationReason?.trim() ? ` (${policy.vacationReason.trim()})` : "";
+  const closedLabel = closedDates.map((d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`).join(", ");
+
+  return [
+    `## MODO CERRADO / VACACIONES ACTIVO${reasonPart}`,
+    `- Días cerrados (SIN atención humana, SIN delivery y SIN MotoBolt): ${closedLabel}.`,
+    `- Volvemos a trabajar normalmente el *${returnLabel}* (vendedoras desde las ${String(policy.humanOpenHour ?? 8).padStart(2, "0")}:00 hs; delivery por la tarde).`,
+    `- Seguí atendiendo y cerrando pedidos normalmente con amabilidad, pero **agendando SIEMPRE la entrega para el ${returnLabel} por la tarde** (si el cliente pide antes de esa fecha, explicá con calidez que estaremos cerrados${reasonPart} y volvemos el ${returnLabel}).`,
+    `- **PROHIBIDO** prometer entrega ni ofrecer **MotoBolt** en ninguno de los días cerrados (${closedLabel}).`,
+  ].join("\n");
 }
 
 const LEGACY_BANK_LINE_RE =
@@ -420,8 +507,11 @@ export function getParaguayHumanAttentionStatus(
   const openHour = options?.openHour ?? 8;
   const closeHour = options?.closeHour ?? 19;
   const holidays = new Set<string>(PY_FIXED_HOLIDAYS);
-  const extras = options?.extraHolidays ? new Set(options.extraHolidays) : parseHolidayList();
-  for (const h of extras) holidays.add(h.trim());
+  const envExtras = parseHolidayList();
+  for (const h of envExtras) holidays.add(h.trim());
+  for (const h of options?.extraHolidays || []) {
+    if (h?.trim()) holidays.add(h.trim());
+  }
 
   const isNonWorking = (p: { year: number; mm: string; dd: string; weekdayIndex: number }) =>
     p.weekdayIndex === 0 || holidays.has(`${p.mm}-${p.dd}`) || holidays.has(`${p.year}-${p.mm}-${p.dd}`);
@@ -446,7 +536,7 @@ export function getParaguayHumanAttentionStatus(
     };
   }
 
-  for (let daysAhead = 1; daysAhead <= 10; daysAhead++) {
+  for (let daysAhead = 1; daysAhead <= 45; daysAhead++) {
     const candidate = new Date(Date.UTC(today.year, today.month - 1, today.day + daysAhead, 15, 0, 0));
     const nextParts = getParaguayDateParts(candidate);
     if (!isNonWorking(nextParts)) {
@@ -491,8 +581,11 @@ export function formatParaguayDeliveryClock(
   }
   const cutoffLabel = `${String(Math.floor(cutoffMinutes / 60)).padStart(2, "0")}:${String(cutoffMinutes % 60).padStart(2, "0")}`;
   const holidays = new Set<string>(PY_FIXED_HOLIDAYS);
-  const extras = options?.extraHolidays ? new Set(options.extraHolidays) : parseHolidayList();
-  for (const h of extras) holidays.add(h.trim());
+  const envExtras = parseHolidayList();
+  for (const h of envExtras) holidays.add(h.trim());
+  for (const h of options?.extraHolidays || []) {
+    if (h?.trim()) holidays.add(h.trim());
+  }
 
   const isNonWorking = (p: { year: number; mm: string; dd: string; weekdayIndex: number }) =>
     p.weekdayIndex === 0 || holidays.has(`${p.mm}-${p.dd}`) || holidays.has(`${p.year}-${p.mm}-${p.dd}`);
@@ -519,7 +612,7 @@ export function formatParaguayDeliveryClock(
       reason = `el delivery de hoy ya salió a ruta tras el corte de las ${cutoffLabel} hs`;
     }
 
-    for (let daysAhead = 1; daysAhead <= 10; daysAhead++) {
+    for (let daysAhead = 1; daysAhead <= 45; daysAhead++) {
       const candidate = new Date(Date.UTC(today.year, today.month - 1, today.day + daysAhead, 15, 0, 0));
       const nextParts = getParaguayDateParts(candidate);
       if (!isNonWorking(nextParts)) {
@@ -633,6 +726,8 @@ export function buildConversationStateGuard(
     encomiendaProofsAlreadySent?: boolean;
     transferPaymentInfo?: string;
     postSaleMode?: boolean;
+    extraHolidays?: string[];
+    vacationNotice?: string;
     deliveryZones?: DeliveryZonesConfig;
     disableTools?: boolean;
   },
@@ -640,6 +735,7 @@ export function buildConversationStateGuard(
   const handoffTiming = getParaguayHumanAttentionStatus(context?.now, {
     openHour: context?.humanOpenHour,
     closeHour: context?.humanCloseHour,
+    extraHolidays: context?.extraHolidays,
   }).handoffPhrase;
   const relevant = messages.filter((m) => m.role === "user" || m.role === "assistant");
   let hasGpsPin = false;
@@ -983,6 +1079,8 @@ export async function generateResponse(
     encomiendaProofsAlreadySent?: boolean;
     transferPaymentInfo?: string;
     postSaleMode?: boolean;
+    extraHolidays?: string[];
+    vacationNotice?: string;
     deliveryZones?: DeliveryZonesConfig;
     disableTools?: boolean;
     disableFallback?: boolean;
@@ -1051,7 +1149,8 @@ export async function generateResponse(
       dispatchClosedAtLabel: options?.dispatchClosedAtLabel,
       openHour: options?.humanOpenHour,
       closeHour: options?.humanCloseHour,
-    })}${deliveryZonesBlock ? `\n\n${deliveryZonesBlock}` : ""}
+      extraHolidays: options?.extraHolidays,
+    })}${options?.vacationNotice ? `\n\n${options.vacationNotice}` : ""}${deliveryZonesBlock ? `\n\n${deliveryZonesBlock}` : ""}
 
 ## Reglas del canal WhatsApp
 - Ya estás atendiendo al cliente DENTRO de WhatsApp: NUNCA le digas que "escriba por WhatsApp" ni lo mandes a otro número (como +595 992 120 303) para concretar su pedido; coordina el pedido directamente en este chat.
@@ -1186,6 +1285,7 @@ export async function generateResponse(
       humanCloseHour: options?.humanCloseHour,
       hasEncomiendaProofs: options?.hasEncomiendaProofs,
       encomiendaProofsAlreadySent: options?.encomiendaProofsAlreadySent,
+      extraHolidays: options?.extraHolidays,
       deliveryZones: options?.deliveryZones,
     });
     systemPrompt = pruneSystemPromptForZone(systemPrompt, detectStageAndZone(messages).zone);
@@ -1193,6 +1293,7 @@ export async function generateResponse(
       const attention = getParaguayHumanAttentionStatus(new Date(), {
         openHour: options?.humanOpenHour ?? 8,
         closeHour: options?.humanCloseHour ?? 19,
+        extraHolidays: options?.extraHolidays,
       });
       const handoffTiming = attention.isOpen
         ? "enseguida"

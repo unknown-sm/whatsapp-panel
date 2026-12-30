@@ -3,7 +3,15 @@ import fs from "fs/promises";
 import path from "path";
 import prisma from "../lib/prisma";
 import { getIo } from "../lib/socket";
-import { generateResponse, classifyIntent, getHandoffPolicyConfig, detectPostSaleIssueText } from "./ai.service";
+import {
+  generateResponse,
+  classifyIntent,
+  getHandoffPolicyConfig,
+  detectPostSaleIssueText,
+  expandVacationHolidayDates,
+  buildVacationPromptNotice,
+  isDateInVacation,
+} from "./ai.service";
 import { resolveEngine } from "./whatsapp-engine";
 import { findBotByKeyword } from "./bot.service";
 import { addScoreByCondition } from "./leadscore.service";
@@ -1712,6 +1720,8 @@ async function processBotFlow(conversation: any, userMessage: string) {
       const hasActiveProofs = Boolean(encomiendaProofConfig?.enabled && encomiendaProofConfig.items.some((i) => i.active));
       const proofsAlreadySent = Boolean(contextVars.encomiendaProofsSentAt);
       const combinedKnowledge = [knowledge, liveInventory].filter(Boolean).join("\n\n");
+      const vacationHolidays = expandVacationHolidayDates(handoffPolicy);
+      const vacationNotice = buildVacationPromptNotice(handoffPolicy);
       const isPostSaleContext =
         Boolean(contextVars.postSaleMode) ||
         ((wonDealsAgg._count.id || 0) > 0 && detectPostSaleIssueText(userMessage));
@@ -1727,13 +1737,15 @@ async function processBotFlow(conversation: any, userMessage: string) {
         humanOpenHour: handoffPolicy.humanOpenHour,
         humanCloseHour: handoffPolicy.humanCloseHour,
         dispatchCutoffTime: dispatchConfig?.cutoffTime,
-        dispatchClosedManuallyToday: dispatchConfig ? getDispatchWindowStatus(dispatchConfig).closedManuallyToday : false,
-        dispatchClosedAtLabel: dispatchConfig ? getDispatchWindowStatus(dispatchConfig).closedAtLabel : null,
+        dispatchClosedManuallyToday: dispatchConfig ? getDispatchWindowStatus(dispatchConfig, new Date(), vacationHolidays).closedManuallyToday : false,
+        dispatchClosedAtLabel: dispatchConfig ? getDispatchWindowStatus(dispatchConfig, new Date(), vacationHolidays).closedAtLabel : null,
         deliveryZones,
         hasEncomiendaProofs: hasActiveProofs,
         encomiendaProofsAlreadySent: proofsAlreadySent,
         transferPaymentInfo: handoffPolicy.transferPaymentInfo,
         postSaleMode: isPostSaleContext,
+        extraHolidays: vacationHolidays,
+        vacationNotice,
       });
       if (response) {
         const preSendCheck = await prisma.conversation.findUnique({
@@ -1991,7 +2003,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
                 ? await getDispatchConfig(effectiveOrgId).catch(() => null)
                 : null;
               const dispatchOpenForToday = dispatchCfgForOrder
-                ? getDispatchWindowStatus(dispatchCfgForOrder).isOpenForToday
+                ? getDispatchWindowStatus(dispatchCfgForOrder, new Date(), vacationHolidays).isOpenForToday
                 : true;
               let rescheduleSignal = null;
               for (const m of [...aiMessages].reverse()) {
@@ -2426,6 +2438,11 @@ export async function checkHumanSlaAlerts(
   for (const conv of waitingConvs) {
     const lastMsg = conv.messages[0];
     if (!lastMsg || lastMsg.direction !== "inbound") continue;
+    const convOrgId = conv.orgId || conv.contact?.orgId || "";
+    if (convOrgId) {
+      const policy = await getHandoffPolicyConfig(convOrgId).catch(() => null);
+      if (policy && isDateInVacation(clock.dateKey, policy, now)) continue;
+    }
     if (lastMsg.timestamp < cutoffMin || lastMsg.timestamp > cutoffMax) continue;
 
     const orgId = conv.orgId || conv.contact.orgId || "";

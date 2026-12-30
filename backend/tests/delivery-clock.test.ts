@@ -234,6 +234,10 @@ describe("getParaguayHumanAttentionStatus & horario comercial", () => {
       humanCloseHour: 19,
       botReplyDelaySeconds: 30,
       transferPaymentInfo: "",
+      vacationEnabled: false,
+      vacationStartDate: "",
+      vacationReturnDate: "",
+      vacationReason: "",
     });
 
     assert.deepEqual(
@@ -252,6 +256,10 @@ describe("getParaguayHumanAttentionStatus & horario comercial", () => {
         humanCloseHour: 11,
         botReplyDelaySeconds: 30,
         transferPaymentInfo: "",
+        vacationEnabled: false,
+        vacationStartDate: "",
+        vacationReturnDate: "",
+        vacationReason: "",
       },
     );
 

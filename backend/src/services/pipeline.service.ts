@@ -361,12 +361,34 @@ function getWeekdayFromDateKey(dateKey: string): number {
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 }
 
-export function computeNextDeliveryDate(isOpenForToday: boolean, now = new Date()): Date {
+const PY_FIXED_HOLIDAY_KEYS = new Set([
+  "01-01", "03-01", "05-01", "05-14", "05-15", "06-12", "08-15", "09-29", "12-08", "12-25",
+]);
+
+export function computeNextDeliveryDate(
+  isOpenForToday: boolean,
+  now = new Date(),
+  extraHolidays?: string[],
+): Date {
+  const envRaw = process.env.DELIVERY_HOLIDAYS || "";
+  const holidaySet = new Set<string>(PY_FIXED_HOLIDAY_KEYS);
+  for (const part of envRaw.split(/[,;\s]+/)) {
+    const clean = part.trim();
+    if (clean) holidaySet.add(clean);
+  }
+  for (const h of extraHolidays || []) {
+    const clean = String(h || "").trim();
+    if (clean) holidaySet.add(clean);
+  }
+
   let key = getParaguayDateKey(now);
   if (!isOpenForToday) {
     key = addDaysToDateKey(key, 1);
   }
-  while (getWeekdayFromDateKey(key) === 0) {
+  for (let i = 0; i < 45; i++) {
+    const mmDd = key.slice(5, 10);
+    const isHoliday = holidaySet.has(mmDd) || holidaySet.has(key);
+    if (getWeekdayFromDateKey(key) !== 0 && !isHoliday) break;
     key = addDaysToDateKey(key, 1);
   }
   return dateFromParaguayKey(key);
@@ -856,9 +878,14 @@ export async function updateDealOrderStage(
     }
   } else if (targetStage === "human_reconfirmed") {
     const effectiveOrgId = orgId || existing.orgId || "";
-    const dispatchCfg = effectiveOrgId ? await getDispatchConfig(effectiveOrgId).catch(() => null) : null;
-    const isOpenForToday = dispatchCfg ? getDispatchWindowStatus(dispatchCfg).isOpenForToday : true;
-    nextExpectedCloseDate = computeNextDeliveryDate(isOpenForToday);
+    const { expandVacationHolidayDates, getHandoffPolicyConfig } = await import("./ai.service");
+    const [dispatchCfg, handoffPolicy] = await Promise.all([
+      effectiveOrgId ? getDispatchConfig(effectiveOrgId).catch(() => null) : Promise.resolve(null),
+      effectiveOrgId ? getHandoffPolicyConfig(effectiveOrgId).catch(() => null) : Promise.resolve(null),
+    ]);
+    const vacHolidays = handoffPolicy ? expandVacationHolidayDates(handoffPolicy) : [];
+    const isOpenForToday = dispatchCfg ? getDispatchWindowStatus(dispatchCfg, new Date(), vacHolidays).isOpenForToday : true;
+    nextExpectedCloseDate = computeNextDeliveryDate(isOpenForToday, new Date(), vacHolidays);
   }
 
   let nextStageId = existing.stageId;
@@ -1089,7 +1116,10 @@ export async function createOrUpdateOrderDealForContact(params: {
     expectedCloseDate = null;
   } else if (readyForDispatch) {
     autoTags.push(TAG_HUMAN_RECONFIRMED);
-    expectedCloseDate = computeNextDeliveryDate(params.dispatchOpenForToday ?? true);
+    const { expandVacationHolidayDates, getHandoffPolicyConfig } = await import("./ai.service");
+    const handoffPolicy = params.orgId ? await getHandoffPolicyConfig(params.orgId).catch(() => null) : null;
+    const vacHolidays = handoffPolicy ? expandVacationHolidayDates(handoffPolicy) : [];
+    expectedCloseDate = computeNextDeliveryDate(params.dispatchOpenForToday ?? true, new Date(), vacHolidays);
   }
 
   const baseTags = Array.from(
@@ -1281,7 +1311,10 @@ export async function promoteGpsReceivedDealsForContact(
       }
       const existingKey = deal.expectedCloseDate ? getParaguayDateKey(deal.expectedCloseDate) : null;
       if (!existingKey || existingKey <= todayKey) {
-        nextExpectedCloseDate = computeNextDeliveryDate(isOpenForToday);
+        const { expandVacationHolidayDates, getHandoffPolicyConfig } = await import("./ai.service");
+        const handoffPolicy = deal.orgId ? await getHandoffPolicyConfig(deal.orgId).catch(() => null) : null;
+        const vacHolidays = handoffPolicy ? expandVacationHolidayDates(handoffPolicy) : [];
+        nextExpectedCloseDate = computeNextDeliveryDate(isOpenForToday, new Date(), vacHolidays);
       }
     }
 

@@ -159,6 +159,13 @@ export async function checkScheduledPostSaleMessages(now = new Date()): Promise<
 
     for (const row of rows) {
       const orgId = row.key.slice(POST_SALE_QUEUE_PREFIX.length);
+      try {
+        const { getHandoffPolicyConfig, isDateInVacation } = await import("./ai.service");
+        const policy = await getHandoffPolicyConfig(orgId).catch(() => null);
+        if (policy && isDateInVacation(clock.dateKey, policy, now)) {
+          continue;
+        }
+      } catch {}
       let queue: PostSaleTask[] = [];
       try {
         const parsed = JSON.parse(row.value);

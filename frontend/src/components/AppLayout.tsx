@@ -374,8 +374,8 @@ export default function AppLayout() {
 
       {/* ── Mobile Top Bar + Horizontal Scroll Nav (< lg) ─── */}
       <div className="lg:hidden flex-shrink-0 border-b border-border bg-[var(--bg-surface)]">
-        <div className="h-14 flex items-center justify-between px-4">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="h-12 flex items-center justify-between gap-2 px-3 sm:px-4">
+          <div className="flex items-center gap-2 min-w-0 flex-shrink-0">
             <div className="w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 bg-[#7C3AED] shadow-sm">
               <MessageSquare className="h-4 w-4 text-white" />
             </div>
@@ -384,7 +384,27 @@ export default function AppLayout() {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <nav className="hidden sm:flex items-center gap-1 overflow-x-auto flex-1 min-w-0 mx-1">
+            {navItems.map((item) => {
+              const isActive = isNavItemActive(item.to);
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12.5px] font-medium whitespace-nowrap transition-colors flex-shrink-0 ${
+                    isActive
+                      ? "bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                      : "text-ink-2 hover:bg-[var(--bg-hover)] hover:text-ink"
+                  }`}
+                >
+                  <item.icon className="h-3.5 w-3.5 flex-shrink-0" strokeWidth={isActive ? 2.2 : 1.75} />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-1.5 flex-shrink-0">
             {installPrompt && (
               <button
                 type="button"
@@ -400,7 +420,7 @@ export default function AppLayout() {
             <button
               type="button"
               onClick={openTelegramModal}
-              className={`h-10 px-3 rounded-xl border flex items-center gap-1.5 text-xs font-medium transition-colors relative ${
+              className={`h-9 px-2.5 rounded-xl border flex items-center gap-1.5 text-xs font-medium transition-colors relative ${
                 tgStatus?.subscribed
                   ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
                   : "border-violet-500/40 bg-violet-500/10 text-violet-600 dark:text-violet-300"
@@ -408,7 +428,7 @@ export default function AppLayout() {
               title="Activar alertas en Telegram"
               aria-label="Alertas Telegram"
             >
-              <Bell className="h-4 w-4 flex-shrink-0" />
+              <Bell className="h-3.5 w-3.5 flex-shrink-0" />
               <span>Alertas</span>
               <span
                 className={`w-2 h-2 rounded-full flex-shrink-0 ${
@@ -420,7 +440,7 @@ export default function AppLayout() {
             <button
               type="button"
               onClick={openChat}
-              className="w-10 h-10 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center justify-center text-ink-2 hover:bg-[var(--bg-hover)] relative"
+              className="w-9 h-9 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center justify-center text-ink-2 hover:bg-[var(--bg-hover)] relative"
               aria-label="Chat interno"
             >
               <MessageCircle className="h-4 w-4" />
@@ -468,7 +488,7 @@ export default function AppLayout() {
             <button
               type="button"
               onClick={logout}
-              className="w-10 h-10 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center justify-center text-ink-2 hover:text-[var(--danger-text)]"
+              className="w-9 h-9 rounded-xl border border-border bg-[var(--bg-surface)] flex items-center justify-center text-ink-2 hover:text-[var(--danger-text)]"
               title={t("sidebar.logout")}
             >
               <LogOut className="h-4 w-4" />
@@ -476,8 +496,8 @@ export default function AppLayout() {
           </div>
         </div>
 
-        {/* Horizontal scrollable nav bar */}
-        <nav className="flex items-center gap-2 px-3 pb-2.5 overflow-x-auto">
+        {/* Horizontal scrollable nav bar (narrow phones only; tablets show it inline next to logo) */}
+        <nav className="flex sm:hidden items-center gap-2 px-3 pb-2 overflow-x-auto">
           {navItems.map((item) => {
             const isActive = isNavItemActive(item.to);
             return (
@@ -536,7 +556,7 @@ export default function AppLayout() {
           </div>
         </header>
 
-        <div className="flex-1 overflow-auto p-4 md:p-6" style={{ overflowX: "hidden" }}>
+        <div className="flex-1 overflow-auto p-2.5 sm:p-3 lg:p-6" style={{ overflowX: "hidden" }}>
           <Outlet />
         </div>
       </main>

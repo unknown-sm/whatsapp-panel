@@ -69,15 +69,19 @@ export function cleanNotesForDelivery(notes?: string | null): string {
   const raw = String(notes || "").trim();
   if (!raw) return "";
   const cleaned = raw
-    .replace(/Pedido\s+detectado\s+por\s+IA[^.\n]*\.?\s*/gi, "")
-    .replace(/Pedido\s+confirmado\s*(?:\([^)]*\)\s*)*(?::\s*[^.\n]*)?\.?\s*/gi, "")
+    .replace(/Pedido\s+confirmado\s+con\s+GPS\s*(?:\([^)]*\))?\.?\s*/gi, "")
+    .replace(
+      /Monto\s+(?:detectado|estimado\s+autom[aá]ticamente)\s+desde\s+el\s+chat\s*(?:\([^)]*\))?\s*(?:[—\-–]\s*verificar\s+antes\s+de\s+despachar)?\.?\s*/gi,
+      "",
+    )
+    .replace(/Pedido\s+detectado\s+por\s+IA[^\n]*?(?:\.(?=\s|$)|\n|$)\s*/gi, "")
+    .replace(/Pedido\s+confirmado\s*(?:\([^)]*\)\s*)*(?::[^\n]*?(?:\.(?=\s|$)|\n|$))?\s*/gi, "")
     .replace(/Pedido\s+con\s+GPS\s+detectado\s+desde\s+el\s+chat\.?\s*/gi, "")
-    .replace(/Cliente\s+envi[oó]\s+(?:ubicaci[oó]n\s+)?GPS[^.\n]*\.?\s*/gi, "")
+    .replace(/Cliente\s+envi[oó]\s+(?:ubicaci[oó]n\s+)?GPS[^\n]*?(?:\.(?=\s|$)|\n|$)\s*/gi, "")
     .replace(/Revisar\s+chat\s+para\s+confirmar\s+producto\s+y\s+monto\.?\s*/gi, "")
-    .replace(/Monto\s+(?:detectado|estimado\s+autom[aá]ticamente)\s+desde\s+el\s+chat[^.\n]*\.?\s*/gi, "")
-    .replace(/Ubicaci[oó]n\s*:\s*[^.\n]*\.?\s*/gi, "")
-    .replace(/Ciudad\s*:\s*[^.\n]*\.?\s*/gi, "")
-    .replace(/^[\s\-—•:.,;]+|[\s\-—•:.,;]+$/g, "")
+    .replace(/Ubicaci[oó]n\s*:[^\n]*?(?:\.(?=\s|$)|\n|$)\s*/gi, "")
+    .replace(/Ciudad\s*:[^\n]*?(?:\.(?=\s|$)|\n|$)\s*/gi, "")
+    .replace(/^[\s\-—–•:.,;)]+|[\s\-—–•:.,;]+$/g, "")
     .replace(/[ \t]{2,}/g, " ")
     .trim();
   return cleaned;

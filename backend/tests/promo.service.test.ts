@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { extractPromoPricingOverrides, formatActivePromoPrompt, matchBotPromo, normalizeExtraImages, normalizePromoResources, type PromoLike } from "../src/services/promo.service";
+import { quoteOrder } from "../src/services/sales-tools.service";
+import { sanitizeLiveInventoryForActivePromo } from "../src/services/ai.service";
 
 const PROMOS: PromoLike[] = [
   {
@@ -140,5 +142,76 @@ describe("promo.service", () => {
     assert.ok(overrides);
     assert.equal(overrides.totalsByQty[1], 120000);
     assert.equal(overrides.totalsByQty[2], 220000);
+  });
+
+  it("respeta delivery condicional en promo Goma Sello (gratis recién desde 3 unidades, aparte en 1 y 2)", () => {
+    const gomaMessage = [
+      "Goma, Sello para puertas.",
+      "1 unidad: Gs. 55.000 (delivery aparte)",
+      "2 unidades: Gs. 100.000 (delivery aparte)",
+      "Desde 3 unidades: Gs. 150.000 + delivery gratis en Asunción y alrededores 🎉",
+      "Hacemos envio para el interior también 🇵🇾",
+    ].join("\n");
+    const promoPrompt = formatActivePromoPrompt({
+      name: "Goma Sello 367",
+      category: "hogar",
+      message: gomaMessage,
+    });
+    const overrides = extractPromoPricingOverrides(promoPrompt);
+    assert.ok(overrides);
+    assert.equal(overrides.totalsByQty[1], 55000);
+    assert.equal(overrides.totalsByQty[2], 100000);
+    assert.equal(overrides.totalsByQty[3], 150000);
+    assert.equal(overrides.freeDelivery, false);
+    assert.equal(overrides.deliveryConditional, true);
+    assert.equal(overrides.freeDeliveryMinQty, 3);
+
+    const products = [
+      {
+        id: 77,
+        nombre: "Goma Sello para puertas 367",
+        precio: 55000,
+        stock: 50,
+        activo: true,
+        delivery_gratis: true, // incluso si la API web lo marca gratis
+      },
+    ];
+    const q1 = quoteOrder(products as any, [{ producto: "goma sello", cantidad: 1 }], "Luque", undefined, {
+      promoFreeDelivery: false,
+      promoPricing: overrides,
+    });
+    assert.equal(q1.deliveryType, "paid_daily");
+    assert.equal(q1.deliveryGs, 15000);
+    assert.equal(q1.totalGs, 70000);
+
+    const q2 = quoteOrder(products as any, [{ producto: "goma sello", cantidad: 2 }], "Luque", undefined, {
+      promoFreeDelivery: false,
+      promoPricing: overrides,
+    });
+    assert.equal(q2.deliveryType, "paid_daily");
+    assert.equal(q2.deliveryGs, 15000);
+    assert.equal(q2.totalGs, 115000);
+
+    const q3 = quoteOrder(products as any, [{ producto: "goma sello", cantidad: 3 }], "Luque", undefined, {
+      promoFreeDelivery: false,
+      promoPricing: overrides,
+    });
+    assert.equal(q3.deliveryType, "free_daily");
+    assert.equal(q3.deliveryGs, 0);
+    assert.equal(q3.totalGs, 150000);
+
+    const liveInv = "  Delivery / Encomienda: en pedidos desde 150.000 Gs. puede calificar para delivery gratis";
+    const sanitizedGoma = sanitizeLiveInventoryForActivePromo(liveInv, promoPrompt);
+    assert.doesNotMatch(sanitizedGoma, /desde 1 unidad/i);
+    assert.match(sanitizedGoma, /3 unidades/i);
+
+    const oreganoPrompt = formatActivePromoPrompt({
+      name: "Aceite de Oregano y coco 60 caps 1000mg FB",
+      message: "Precio: 100.000 Gs.\nDelivery gratis incluido",
+    });
+    const oreganoOverrides = extractPromoPricingOverrides(oreganoPrompt);
+    assert.equal(oreganoOverrides?.freeDelivery, true);
+    const sanitizedOregano = sanitizeLiveInventoryForActivePromo(liveInv, oreganoPrompt);
+    assert.match(sanitizedOregano, /desde 1 unidad/i);
   });
 });

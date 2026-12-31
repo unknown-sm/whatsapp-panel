@@ -920,8 +920,13 @@ export function sanitizeLiveInventoryForActivePromo(
   if (!liveInventory || !promoPrompt) return liveInventory;
   let out = liveInventory;
   const promoPricing = extractPromoPricingOverrides(promoPrompt);
-  if (/delivery\s+gratis/i.test(promoPrompt) || promoPricing?.freeDelivery) {
+  if (promoPricing?.freeDelivery) {
     out = sanitizeLiveInventoryForPromoFreeDelivery(out);
+  } else if (promoPricing?.freeDeliveryMinQty) {
+    out = out.replace(
+      /^([ \t]*)Delivery \/ Encomienda:.*$/gm,
+      `$1Delivery / Encomienda: en esta promoción el delivery es APARTE (15.000 Gs. en Asunción y alrededores) por debajo de ${promoPricing.freeDeliveryMinQty} unidades, y GRATIS recién desde ${promoPricing.freeDeliveryMinQty} unidades (o desde 150.000 Gs.). Al interior va por encomienda.`,
+    );
   }
   if (promoPricing && Object.keys(promoPricing.totalsByQty).length > 0) {
     out = out.replace(
@@ -1119,7 +1124,7 @@ export async function generateResponse(
 - El marcador [[IMAGEN:...]] es interno: no lo expliques al cliente.`;
     }
     const promoPricing = extractPromoPricingOverrides(options.promoPrompt);
-    const promoHasFreeDelivery = /delivery\s+gratis/i.test(options.promoPrompt || "") || Boolean(promoPricing?.freeDelivery);
+    const promoHasFreeDelivery = Boolean(promoPricing?.freeDelivery);
     const effectiveLiveInventory =
       options.promoPrompt && liveInventory
         ? sanitizeLiveInventoryForActivePromo(liveInventory, options.promoPrompt)
@@ -1134,6 +1139,10 @@ export async function generateResponse(
       systemPrompt += `\n\n${options.promoPrompt}`;
       if (promoHasFreeDelivery) {
         systemPrompt += `\n\nIMPORTANTE (Promo con delivery gratis): esta promoción ya incluye delivery GRATIS en Asunción y alrededores desde 1 unidad. PROHIBIDO decir "delivery gratis desde 150.000 Gs.".`;
+      } else if (promoPricing?.freeDeliveryMinQty) {
+        systemPrompt += `\n\nIMPORTANTE (Delivery condicional de esta promo): en esta promoción el delivery es APARTE (15.000 Gs. en Asunción y alrededores) por debajo de ${promoPricing.freeDeliveryMinQty} unidades. El delivery es GRATIS recién a partir de ${promoPricing.freeDeliveryMinQty} unidades (o pedidos desde 150.000 Gs.). PROHIBIDO ofrecer delivery gratis para menos de ${promoPricing.freeDeliveryMinQty} unidades.`;
+      } else if (promoPricing?.deliveryConditional) {
+        systemPrompt += `\n\nIMPORTANTE (Delivery condicional de esta promo): esta promoción indica delivery aparte (15.000 Gs. en Asunción y alrededores) salvo que se cumpla el mínimo indicado en la promo o 150.000 Gs. PROHIBIDO ofrecer delivery gratis desde 1 unidad.`;
       }
     }
     if (options.customerContextPrompt) {
@@ -1317,8 +1326,7 @@ export async function generateResponse(
   );
   const resolvedSystemPrompt = systemPrompt || messages.find((m) => m.role === "system")?.content || "";
   const promoPricingForTools = extractPromoPricingOverrides(options?.promoPrompt);
-  const promoFreeDeliveryForTools =
-    /delivery\s+gratis/i.test(options?.promoPrompt || "") || Boolean(promoPricingForTools?.freeDelivery);
+  const promoFreeDeliveryForTools = Boolean(promoPricingForTools?.freeDelivery);
 
   const runForConfig = async (cfg: typeof config): Promise<string> => {
     if (!options?.disableTools && options?.botId && ["openai", "openrouter", "deepseek", "opencode"].includes(cfg.provider)) {

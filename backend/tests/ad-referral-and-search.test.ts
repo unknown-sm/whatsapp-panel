@@ -207,6 +207,23 @@ describe("J. Augusto Saldívar, alias override y pruebas de encomienda automáti
       }),
       false,
     );
+    assert.equal(
+      shouldAutoSendEncomiendaProofsOnReply({
+        replyText: "• Pago: al recibir (efectivo o transferencia)",
+        isInteriorConversation: true,
+        isConfirmedEncomiendaOrder: false,
+      }),
+      false,
+    );
+    assert.equal(
+      shouldAutoSendEncomiendaProofsOnReply({
+        replyText: "Te paso los datos para la transferencia: Banco Itaú Alias 123",
+        isInteriorConversation: true,
+        isConfirmedEncomiendaOrder: true,
+        isLocalDeliveryOrder: true,
+      }),
+      false,
+    );
   });
 });
 

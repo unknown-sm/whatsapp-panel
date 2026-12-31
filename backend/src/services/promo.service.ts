@@ -238,8 +238,68 @@ export function matchBotPromo<T extends PromoLike>(text: string, promos: T[]): T
 export interface PromoPricingOverride {
   totalsByQty: Record<number, number>;
   giftNote?: string;
+  /** true ONLY when promo offers unconditional free delivery from 1 unit */
   freeDelivery: boolean;
+  /** minimum quantity required for free delivery when conditional (e.g. 3 for "Desde 3 unidades: ... + delivery gratis") */
+  freeDeliveryMinQty?: number;
+  /** true when promo explicitly marks lower quantities as delivery aparte / conditional */
+  deliveryConditional?: boolean;
   rawRules?: string;
+}
+
+export function analyzePromoFreeDelivery(text: string): {
+  freeDelivery: boolean;
+  freeDeliveryMinQty?: number;
+  deliveryConditional: boolean;
+} {
+  const plain = String(text || "").replace(/[*_`]/g, "");
+  const hasFreeDeliveryMention = /delivery\s+gratis/i.test(plain);
+  const hasDeliveryAparte =
+    /\b(?:delivery\s+(?:aparte|adicional|no\s+incluido|con\s+costo|se\s+cobra|15[.,]?000)|sin\s+delivery\s+gratis)\b/i.test(
+      plain,
+    );
+
+  const qtyCandidates: number[] = [];
+  const patA =
+    /(?:desde|a\s+partir\s+de|llevando|con|por|comprando)\s+(\d+)\s*(?:\+|o\s+m[aá]s)?\s*(?:unidades?|u\.?|frascos?|filtros?|gomas?|cajas?|pares?|packs?)?[^\n]{0,90}?delivery\s+gratis/gi;
+  const patB =
+    /delivery\s+gratis[^\n]{0,60}?(?:desde|a\s+partir\s+de|llevando|con|en)\s+(\d+)\s*(?:\+|o\s+m[aá]s)?\s*(?:unidades?|u\.?|frascos?|filtros?|gomas?|cajas?|pares?|packs?)/gi;
+
+  for (const re of [patA, patB]) {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(plain)) !== null) {
+      const q = Number(m[1]);
+      if (Number.isInteger(q) && q >= 2 && q <= 20) qtyCandidates.push(q);
+    }
+  }
+
+  if (hasDeliveryAparte) {
+    for (const line of plain.split(/\r?\n/)) {
+      if (!/delivery\s+gratis/i.test(line)) continue;
+      const lm = line.trim().match(/^(?:[-•*]\s*)?(?:desde\s+)?(\d+)\s*(?:x|unidades?|u\.?|frascos?|filtros?|gomas?|cajas?|pares?)/i);
+      if (lm?.[1]) {
+        const q = Number(lm[1]);
+        if (Number.isInteger(q) && q >= 2 && q <= 20) qtyCandidates.push(q);
+      }
+    }
+  }
+
+  const minQty = qtyCandidates.length > 0 ? Math.min(...qtyCandidates) : undefined;
+  const hasAmountCondition =
+    /delivery\s+gratis[^\n]{0,50}?(?:desde|a\s+partir\s+de|en\s+pedidos\s+desde)\s*(?:gs\.?\s*)?\d{2,3}[.,]?\d{3}|(?:desde|a\s+partir\s+de)\s*(?:gs\.?\s*)?\d{2,3}[.,]?\d{3}[^\n]{0,50}?delivery\s+gratis/i.test(
+      plain,
+    );
+
+  if (!hasFreeDeliveryMention) {
+    return { freeDelivery: false, deliveryConditional: hasDeliveryAparte };
+  }
+  if (minQty && minQty >= 2) {
+    return { freeDelivery: false, freeDeliveryMinQty: minQty, deliveryConditional: true };
+  }
+  if (hasDeliveryAparte || hasAmountCondition) {
+    return { freeDelivery: false, deliveryConditional: true };
+  }
+  return { freeDelivery: true, deliveryConditional: false };
 }
 
 function parseGsAmount(raw: string): number | null {
@@ -333,16 +393,27 @@ export function extractPromoPricingOverrides(promoPrompt?: string | null): Promo
   const giftMatch = combined.match(
     /(\+\s*(?:un\s+)?regalo[^.\n,;]*|con\s+(?:un\s+)?regalo[^.\n,;]*|incluye\s+(?:un\s+)?regalo[^.\n,;]*|de\s+regalo[^.\n,;]*|obsequio[^.\n,;]*)/i,
   );
-  const freeDelivery = /delivery\s+gratis/i.test(combined);
+  const deliveryInfo = analyzePromoFreeDelivery(combined);
   const hasPrices = Object.keys(totalsByQty).length > 0;
   const trimmedRules = rulesChunk.trim();
 
-  if (!hasPrices && !giftMatch && !freeDelivery && !trimmedRules) return null;
+  if (
+    !hasPrices &&
+    !giftMatch &&
+    !deliveryInfo.freeDelivery &&
+    !deliveryInfo.deliveryConditional &&
+    !deliveryInfo.freeDeliveryMinQty &&
+    !trimmedRules
+  ) {
+    return null;
+  }
 
   return {
     totalsByQty,
     ...(giftMatch ? { giftNote: giftMatch[1].trim() } : {}),
-    freeDelivery,
+    freeDelivery: deliveryInfo.freeDelivery,
+    ...(deliveryInfo.freeDeliveryMinQty ? { freeDeliveryMinQty: deliveryInfo.freeDeliveryMinQty } : {}),
+    ...(deliveryInfo.deliveryConditional ? { deliveryConditional: true } : {}),
     ...(trimmedRules ? { rawRules: trimmedRules } : {}),
   };
 }

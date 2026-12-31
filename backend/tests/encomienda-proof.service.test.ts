@@ -42,6 +42,26 @@ describe("encomienda-proof.service", () => {
     assert.equal(interiorNoDoubt.needsTrust, false);
   });
 
+  it("no confunde flyers con 'envío al interior' ni clientes de Asunción/Areguá (caso Sonia Avalos)", () => {
+    const soniaChat = detectInteriorTrustNeed([
+      { role: "user", content: "Sello ¡Hola! Quiero hacer un pedido." },
+      {
+        role: "assistant",
+        content:
+          "Desde 3 unidades: Gs. 150.000 + delivery gratis en Asunción y alrededores\nHacemos envio para el interior también 🇵🇾",
+      },
+      { role: "user", content: "Areguá, Central, PY" },
+      { role: "user", content: "En asunción" },
+      {
+        role: "assistant",
+        content: "📋 Resumen:\n• Ciudad: Asunción\n• Pago: al recibir (efectivo o transferencia)",
+      },
+    ]);
+    assert.equal(soniaChat.isInterior, false);
+    assert.equal(soniaChat.needsTrust, false);
+    assert.equal(soniaChat.cityHint, undefined);
+  });
+
   it("prioriza fotos de la misma ciudad respetando maxPhotosPerChat y el flag activo", () => {
     const cfg: EncomiendaProofConfig = {
       enabled: true,

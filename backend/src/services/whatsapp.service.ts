@@ -48,6 +48,7 @@ import {
 } from "./pipeline.service";
 import { getDispatchConfig, getDispatchWindowStatus, getParaguayClockNow, isEncomiendaText } from "./dispatch.service";
 import { detectInteriorTrustNeed, getEncomiendaProofConfig, selectEncomiendaProofPhotos } from "./encomienda-proof.service";
+import { classifyCity } from "./sales-tools.service";
 import { cacheExternalProductImageLocally } from "./image-compat.service";
 import {
   DEFAULT_DELIVERY_ZONES_CONFIG,
@@ -947,11 +948,17 @@ export function shouldAutoSendEncomiendaProofsOnReply(params: {
   replyText: string;
   isInteriorConversation: boolean;
   isConfirmedEncomiendaOrder: boolean;
+  isLocalDeliveryOrder?: boolean;
 }): boolean {
+  if (params.isLocalDeliveryOrder) return false;
   if (params.isConfirmedEncomiendaOrder) return true;
   if (!params.isInteriorConversation) return false;
-  return /\b(?:alias|cuenta|titular|banco|ita[uú]|familiar|eko|transferencia|comprobante)\b/i.test(
-    params.replyText || "",
+  const cleanedReply = String(params.replyText || "").replace(
+    /(?:pag[aá]s?\s+)?al\s+recibir\s*\([^)]*\)|efectivo\s+o\s+transferencia/gi,
+    "",
+  );
+  return /\b(?:alias|cuenta|titular|banco|ita[uú]|familiar|eko|comprobante|transferencia\s+previa|abono\s+previo|datos\s+para\s+la\s+transferencia)\b/i.test(
+    cleanedReply,
   );
 }
 
@@ -1933,24 +1940,31 @@ async function processBotFlow(conversation: any, userMessage: string) {
             }
           }
 
-          if (!proofsAlreadySent && hasActiveProofs) {
+          const confirmedCity = prepared.confirmedOrder?.city || "";
+          const confirmedCityType = confirmedCity ? classifyCity(confirmedCity, deliveryZones).type : "unknown";
+          const isConfirmedLocalDelivery =
+            confirmedCityType === "daily" ||
+            confirmedCityType === "grouped" ||
+            confirmedCityType === "confirm";
+
+          if (!proofsAlreadySent && hasActiveProofs && !isConfirmedLocalDelivery) {
             const trustCheck = detectInteriorTrustNeed(aiMessages);
             const isConfirmedEncomienda = Boolean(
               prepared.confirmedOrder &&
-                isEncomiendaText(`${prepared.confirmedOrder.city || ""} ${prepared.confirmedOrder.summary || ""}`),
+                !isConfirmedLocalDelivery &&
+                (confirmedCityType === "interior" ||
+                  isEncomiendaText(`${confirmedCity} ${prepared.confirmedOrder.summary || ""}`)),
             );
-            const isInteriorConv =
-              isConfirmedEncomienda ||
-              Boolean(trustCheck.cityHint) ||
-              isEncomiendaText(aiMessages.map((m) => m.content || "").join(" "));
+            const isInteriorConv = isConfirmedEncomienda || trustCheck.isInterior;
             const autoProofOnPayment = shouldAutoSendEncomiendaProofsOnReply({
               replyText: prepared.text,
               isInteriorConversation: isInteriorConv,
               isConfirmedEncomiendaOrder: isConfirmedEncomienda,
+              isLocalDeliveryOrder: isConfirmedLocalDelivery,
             });
-            if (prepared.sendEncomiendaProofs || trustCheck.needsTrust || autoProofOnPayment) {
+            if (isInteriorConv && (prepared.sendEncomiendaProofs || trustCheck.needsTrust || autoProofOnPayment)) {
               const selectedProofs = selectEncomiendaProofPhotos(encomiendaProofConfig!, {
-                cityHint: prepared.confirmedOrder?.city || trustCheck.cityHint,
+                cityHint: confirmedCity || trustCheck.cityHint,
               });
               if (selectedProofs.length > 0) {
                 contextVars.encomiendaProofsSentAt = new Date().toISOString();
@@ -1999,6 +2013,8 @@ async function processBotFlow(conversation: any, userMessage: string) {
               .catch(() => {});
             if (isGroupedZone && !isEncomiendaOrder) {
               ensureContactTag(contact.id, "Zona alejada", "#F59E0B").catch(() => {});
+            } else if (!isGroupedZone) {
+              removeContactTagByName(contact.id, "Zona alejada").catch(() => {});
             }
             const confirmedExtraTags = [
               ...(isEncomiendaOrder ? ["encomienda"] : []),

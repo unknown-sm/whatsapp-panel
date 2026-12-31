@@ -273,14 +273,21 @@ export function quoteOrder(
   }
 
   const subtotal = lineas.reduce((a, l) => a + l.totalLineaGs, 0);
+  const totalQty = lineas.reduce((a, l) => a + l.cantidad, 0);
   const ahorro = lineas.reduce((a, l) => a + Math.max(0, l.precioListaGs * l.cantidad - l.totalLineaGs), 0);
   const anyFreeFlag = resolved.some((r) => r.p.delivery_gratis);
   const zone = classifyCity(city, zones);
-  const qualifies =
-    subtotal >= FREE_DELIVERY_MIN_GS ||
-    anyFreeFlag ||
-    Boolean(opts?.promoFreeDelivery) ||
-    Boolean(opts?.promoPricing?.freeDelivery);
+  const promoConditionalDelivery = Boolean(
+    opts?.promoPricing?.deliveryConditional || opts?.promoPricing?.freeDeliveryMinQty,
+  );
+  const qualifies = promoConditionalDelivery
+    ? opts?.promoPricing?.freeDeliveryMinQty
+      ? totalQty >= opts.promoPricing.freeDeliveryMinQty || subtotal >= FREE_DELIVERY_MIN_GS
+      : subtotal >= FREE_DELIVERY_MIN_GS
+    : subtotal >= FREE_DELIVERY_MIN_GS ||
+      anyFreeFlag ||
+      Boolean(opts?.promoFreeDelivery) ||
+      Boolean(opts?.promoPricing?.freeDelivery);
 
   let deliveryType: DeliveryType;
   let deliveryGs = 0;
@@ -307,7 +314,9 @@ export function quoteOrder(
         deliveryGs = PAID_DELIVERY_GS;
         falta = FREE_DELIVERY_MIN_GS - subtotal;
         entrega = "Delivery 15.000 Gs. con la próxima salida disponible";
-        instr = `Delivery 15.000 Gs. Si el cliente YA dijo la cantidad, NO la vuelvas a preguntar ni le ofrezcas otra cantidad: avanzá con el resumen. Solo si aún no definió cantidad podés mencionar que faltan ${fmt(falta)} para delivery gratis.`;
+        instr = opts?.promoPricing?.freeDeliveryMinQty
+          ? `Delivery 15.000 Gs. (en esta promo el delivery gratis aplica recién desde ${opts.promoPricing.freeDeliveryMinQty} unidades). Si el cliente YA dijo la cantidad, NO la vuelvas a preguntar ni le ofrezcas otra cantidad: avanzá con el resumen cobrando 15.000 Gs. de delivery. Solo si aún no definió cantidad podés mencionar que desde ${opts.promoPricing.freeDeliveryMinQty} unidades el delivery es gratis.`
+          : `Delivery 15.000 Gs. Si el cliente YA dijo la cantidad, NO la vuelvas a preguntar ni le ofrezcas otra cantidad: avanzá con el resumen. Solo si aún no definió cantidad podés mencionar que faltan ${fmt(falta)} para delivery gratis.`;
       }
       break;
     case "grouped":
@@ -383,6 +392,10 @@ export function searchProductsTool(
   if (opts?.promoFreeDelivery || opts?.promoPricing?.freeDelivery) {
     notaPromoParts.push(
       "La promoción activa incluye delivery gratis en Asunción y alrededores desde 1 unidad; respetá el nombre y condiciones de la promo.",
+    );
+  } else if (opts?.promoPricing?.freeDeliveryMinQty) {
+    notaPromoParts.push(
+      `En esta promoción el delivery es APARTE (15.000 Gs. en Asunción y alrededores) por debajo de ${opts.promoPricing.freeDeliveryMinQty} unidades y GRATIS recién desde ${opts.promoPricing.freeDeliveryMinQty} unidades.`,
     );
   }
   if (promoTierLabels.length > 0) {

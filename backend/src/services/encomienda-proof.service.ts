@@ -2,6 +2,7 @@ import crypto from "crypto";
 import fs from "fs/promises";
 import path from "path";
 import prisma from "../lib/prisma";
+import { matchesDailyDeliveryBarrio } from "./delivery-zones.service";
 
 export interface EncomiendaProofItem {
   id: string;
@@ -103,6 +104,32 @@ function matchInteriorCity(text: string): string | undefined {
   return undefined;
 }
 
+const LOCAL_DELIVERY_CITY_RE =
+  /\b(?:asuncion|luque|san\s+lorenzo|fernando\s+de\s+la\s+mora|lambare|capiata|j\.?\s*augusto\s+saldivar|julian\s+augusto\s+saldivar|augusto\s+saldivar|j\.?\s*a\.?\s*saldivar|mariano\s+roque\s+alonso|villa\s+elisa|nemby|san\s+antonio|ypane|aregua|itaugua|itagua|limpio)\b/i;
+
+export function stripPromoInteriorBoilerplate(text: string): string {
+  return String(text || "")
+    .replace(
+      /(?:hacemos|realizamos|contamos\s+con)?\s*env[ií]os?\s+(?:para|al)\s+(?:el\s+)?interior(?:\s+del\s+pa[ií]s)?(?:\s+tambi[eé]n)?/gi,
+      "",
+    )
+    .replace(
+      /(?:para|al)\s+(?:el\s+)?interior(?:\s+del\s+pa[ií]s)?\s+(?:va|se\s+env[ií]a)?\s*(?:por\s+)?encomienda/gi,
+      "",
+    );
+}
+
+function isLocalDeliveryCityText(text: string): boolean {
+  const norm = normalizeText(text);
+  if (!norm) return false;
+  return LOCAL_DELIVERY_CITY_RE.test(norm) || Boolean(matchesDailyDeliveryBarrio(norm));
+}
+
+function isLikelyPromoFlyerMessage(content: string): boolean {
+  const raw = String(content || "");
+  return /delivery\s+gratis\s+en\s+asunci[oó]n/i.test(raw) && /env[ií]os?\s+(?:para|al)\s+(?:el\s+)?interior/i.test(raw);
+}
+
 /**
  * Detecta si la conversación corresponde a encomienda/interior y si el cliente
  * expresó duda sobre pagar por adelantado, pidió referencias o mostró desconfianza.
@@ -113,17 +140,31 @@ export function detectInteriorTrustNeed(
   const relevant = messages.filter((m) => (m.role === "user" || m.role === "assistant") && m.content?.trim());
   const userMsgs = relevant.filter((m) => m.role === "user");
 
+  // Si el último mensaje del usuario con ciudad indica delivery local (ej. cambió de Areguá -> Asunción),
+  // nunca tratar la conversación como interior/encomienda.
+  for (let i = userMsgs.length - 1; i >= 0; i -= 1) {
+    const content = userMsgs[i].content;
+    const hasInterior = Boolean(matchInteriorCity(content));
+    const hasLocal = isLocalDeliveryCityText(content);
+    if (hasLocal && !hasInterior) {
+      return { isInterior: false, needsTrust: false };
+    }
+    if (hasInterior) break;
+  }
+
   let cityHint: string | undefined;
-  for (const m of userMsgs) {
-    const found = matchInteriorCity(m.content);
+  for (let i = userMsgs.length - 1; i >= 0; i -= 1) {
+    const found = matchInteriorCity(userMsgs[i].content);
     if (found) {
       cityHint = found;
       break;
     }
   }
   if (!cityHint) {
-    for (const m of relevant) {
-      const found = matchInteriorCity(m.content);
+    for (let i = relevant.length - 1; i >= 0; i -= 1) {
+      const m = relevant[i];
+      if (m.role === "assistant" && isLikelyPromoFlyerMessage(m.content)) continue;
+      const found = matchInteriorCity(stripPromoInteriorBoilerplate(m.content));
       if (found) {
         cityHint = found;
         break;
@@ -131,8 +172,11 @@ export function detectInteriorTrustNeed(
     }
   }
 
-  const allText = relevant.map((m) => m.content).join("\n");
-  const isInterior = Boolean(cityHint || INTERIOR_HINT_RE.test(allText));
+  const sanitizedForInterior = relevant
+    .filter((m) => !(m.role === "assistant" && isLikelyPromoFlyerMessage(m.content)))
+    .map((m) => (m.role === "assistant" ? stripPromoInteriorBoilerplate(m.content) : m.content))
+    .join("\n");
+  const isInterior = Boolean(cityHint || INTERIOR_HINT_RE.test(sanitizedForInterior));
   if (!isInterior) {
     return { isInterior: false, needsTrust: false };
   }

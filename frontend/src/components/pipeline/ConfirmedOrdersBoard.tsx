@@ -1634,28 +1634,31 @@ export default function ConfirmedOrdersBoard({
                             {formatMoney(deal.value, deal.currency)}
                           </span>
                         </div>
-                        <p className="text-[13.5px] font-bold text-ink leading-snug line-clamp-2">
-                          {deal.name}
+                        <p
+                          className="text-[15px] font-bold text-ink leading-tight truncate"
+                          title={deal.contact?.name || "Sin nombre"}
+                        >
+                          {deal.contact?.name || "Sin nombre"}
                         </p>
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                          <span className="font-semibold text-ink-2 truncate max-w-[140px]">
-                            {deal.contact?.name || "Sin nombre"}
-                          </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
                           {city ? (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300 font-semibold text-[10px]">
-                              <MapPin size={9} /> {city}
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-500/12 text-sky-700 dark:text-sky-300 font-semibold text-[12.5px]">
+                              <MapPin size={11} className="flex-shrink-0" /> {city}
                             </span>
                           ) : (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-700 dark:text-amber-300 font-semibold text-[10px]">
-                              <MapPin size={9} /> Sin ciudad
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/12 text-amber-700 dark:text-amber-300 font-semibold text-[12.5px]">
+                              <MapPin size={11} className="flex-shrink-0" /> Sin ciudad
                             </span>
                           )}
                           {isEnc && (
-                            <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 font-semibold text-[10px]">
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 font-semibold text-[10.5px]">
                               Encomienda
                             </span>
                           )}
                         </div>
+                        <p className="text-[11.5px] font-medium text-ink-2 leading-snug line-clamp-2">
+                          {deal.name}
+                        </p>
                         {cleanNote && (
                           <p className="text-[10.5px] text-ink-3 line-clamp-2 px-1.5 py-1 rounded bg-background border border-border/60">
                             {cleanNote}

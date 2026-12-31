@@ -1,4 +1,5 @@
 import { getParaguayHumanAttentionStatus } from "./ai.service";
+import { detectParaguayCityLabel } from "./delivery-zones.service";
 import { hasExplicitOrderOrDeliverySignal } from "./prompt-context.service";
 
 const IMAGE_DIRECTIVE = /\[\[IMAGEN:\s*(https?:\/\/[^\s\]]+)\s*\]\]/gi;
@@ -338,13 +339,21 @@ export function extractCustomerNameFromOrderSummary(text: string): string | null
   return cleaned;
 }
 
+const NAME_PARTICLES = new Set(["de", "del", "la", "las", "los", "da", "dos"]);
+
 const NAME_STOPWORDS = new Set([
-  "de", "del", "la", "el", "los", "las", "en", "para", "por", "con", "sin",
+  "de", "del", "la", "el", "los", "las", "da", "dos", "en", "para", "por", "con", "sin",
   "cliente", "asuncion", "luque", "capiata", "augusto", "saldivar", "san", "lorenzo", "lambare",
   "fernando", "mora", "mariano", "roque", "alonso", "nemby", "villa", "elisa",
   "limpio", "itagua", "itaugua", "ypane", "aregua", "encarnacion", "concepcion",
   "ciudad", "este", "oviedo", "villarrica", "caaguazu", "quiero", "necesito",
-  "busco", "precio", "cuanto", "cuesta", "si", "no", "dale", "ok", "buenas",
+  "busco", "precio", "cuanto", "cuesta", "si", "no", "dale", "ok", "buenas", "buen",
+  "dia", "dias", "tardes", "noches", "perfecto", "genial", "excelente", "claro", "bueno",
+  "listo", "hecho", "enviado", "asimismo", "exacto", "correcto", "entiendo", "espero",
+  "favor", "muchas", "saludos", "bendiciones", "qr", "alias", "banco", "cuenta", "agencia",
+  "retiro", "retirar", "centro", "ruta", "cuadra", "esquina", "frente", "cerca", "porton",
+  "color", "dpto", "piso", "ayer", "quien", "recibe", "mismo", "misma", "nombre", "apellido",
+  "celular", "telefono",
   "hola", "confirmo", "confirmado", "gracias", "delivery", "encomienda",
   "efectivo", "transferencia", "unidades", "unidad", "combo", "combos",
   "potasio", "magnesio", "vitamina", "omega", "espirulina", "berberina", "filtro",
@@ -359,73 +368,162 @@ const NAME_STOPWORDS = new Set([
 ]);
 
 const NAME_QUESTION_RE =
-  /(?:nombre\s+y\s+apellido|a\s+nombre\s+de\s+qui[eé]n|c[oó]mo\s+te\s+llam[aá]s|tu\s+\*?nombre)/i;
+  /(?:nombre\s+y\s+apellido|nombre\s+completo|a\s+nombre\s+de\s+qui[eé]n|c[oó]mo\s+te\s+llam[aá]s|(?:tu|su|el)\s+\*?nombre|pas[aá](?:me|s)?\s+(?:tu\s+|su\s+|el\s+)?(?:ubicaci[oó]n\s+y\s+(?:tu\s+|el\s+)?)?nombre|nombre\s+(?:para\s+anotar|de\s+qui[eé]n\s+recibe|y\s+(?:ubicaci[oó]n|ciudad|tel[eé]fono|cel|direcci[oó]n))|qui[eé]n\s+recibe)/i;
 
-function isCleanPersonNamePhrase(candidate: string): boolean {
-  const words = candidate.split(/\s+/).filter(Boolean);
-  if (words.length < 2 || words.length > 4) return false;
-  if (/[?\d@/\\[\]{}]/.test(candidate)) return false;
-  for (const w of words) {
-    if (!/^[A-Za-zÀ-ÿ'-]{2,25}$/.test(w)) return false;
-    if (NAME_STOPWORDS.has(normalize(w))) return false;
+function stripEmojiAndControls(text: string): string {
+  return String(text || "")
+    .replace(/[\p{Extended_Pictographic}\uFE0F\u200D]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isCleanPersonNamePhrase(candidate: string, allowSingleWord = false): boolean {
+  const cleaned = stripEmojiAndControls(candidate);
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  if (words.length === 1) {
+    if (!allowSingleWord) return false;
+    const w = words[0];
+    if (!/^[A-Za-zÀ-ÿ'-]{3,20}$/.test(w)) return false;
+    const normW = normalize(w);
+    return !NAME_STOPWORDS.has(normW) && !NAME_PARTICLES.has(normW);
   }
-  return true;
+  if (words.length < 2 || words.length > 5) return false;
+  if (/[?\d@/\\[\]{}]/.test(cleaned)) return false;
+  let nonParticleCount = 0;
+  for (let i = 0; i < words.length; i += 1) {
+    const w = words[i];
+    if (!/^[A-Za-zÀ-ÿ'-]{2,25}$/.test(w)) return false;
+    const normW = normalize(w);
+    const isInterior = i > 0 && i < words.length - 1;
+    if (NAME_PARTICLES.has(normW)) {
+      if (!isInterior) return false;
+      continue;
+    }
+    if (NAME_STOPWORDS.has(normW)) return false;
+    nonParticleCount += 1;
+  }
+  return nonParticleCount >= 2 && nonParticleCount <= 4;
 }
 
 function formatPersonNameCase(raw: string): string {
-  return raw
-    .trim()
-    .split(/\s+/)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+  const words = stripEmojiAndControls(raw).split(/\s+/).filter(Boolean);
+  return words
+    .map((w, idx) => {
+      const normW = normalize(w);
+      if (idx > 0 && idx < words.length - 1 && NAME_PARTICLES.has(normW)) {
+        return w.toLowerCase();
+      }
+      return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+    })
     .join(" ");
 }
 
+function stripTrailingParaguayCity(candidate: string): string {
+  const words = candidate.split(/\s+/).filter(Boolean);
+  const maxTail = Math.min(4, words.length - 2);
+  for (let tailLen = maxTail; tailLen >= 1; tailLen -= 1) {
+    const tail = words.slice(words.length - tailLen).join(" ");
+    if (detectParaguayCityLabel(tail)) {
+      return words.slice(0, words.length - tailLen).join(" ").trim();
+    }
+  }
+  return candidate;
+}
+
+function cleanNameCandidate(raw: string): string {
+  return stripEmojiAndControls(raw)
+    .replace(/\*/g, "")
+    .replace(/^(?:es|a\s+nombre\s+de|soy|nombre(?:\s+y\s+apellido|\s+completo)?|cliente)\s*:?\s*/i, "")
+    .replace(/\s*(?:cel\.?|tel\.?|ci\.?|c\.i\.?|n[úu]mero)\s*[:.]?\s*\d.*$/i, "")
+    .replace(/\s+(?:\+?595|0?9\d{2})[\d\s\-]{5,}$/i, "")
+    .replace(/[.,;:!]+$/g, "")
+    .trim();
+}
+
 /**
- * Extrae nombre y apellido desde el mensaje del cliente cuando se presenta
- * ("Me llamo Juan Pérez", "Soy María González") o responde directamente tras
- * pedirle el nombre y apellido.
+ * Extrae nombre y apellido desde el mensaje del cliente cuando:
+ * 1) Incluye línea estructurada ("Nombre: María González")
+ * 2) Se presenta explícitamente ("Me llamo Juan Pérez", "Soy María González")
+ * 3) Responde tras pedirle el nombre (aunque haya habido mensajes intermedios como GPS o ciudad)
  */
 export function extractCustomerNameFromMessage(
   userMessage: string,
   history: ConversationMessage[] = [],
+  options?: { allowSingleWord?: boolean },
 ): string | null {
   const raw = String(userMessage || "").trim();
-  if (!raw || raw.length > 100) return null;
-  if (/^\[?(?:ubicaci[oó]n|audio|imagen|foto|video|sticker|documento|reacci[oó]n)\b/i.test(raw)) return null;
+  if (!raw || raw.length > 500) return null;
+  if (/^\[?(?:ubicaci[oó]n|audio|imagen|foto|video|sticker|documento|reacci[oó]n)\s*\]?$/i.test(raw)) return null;
+  if (/^\[Ubicación GPS de WhatsApp recibida:/i.test(raw)) return null;
 
-  const explicitMatch = raw.match(
-    /\b(?:me\s+llamo|mi\s+nombre(?:\s+y\s+apellido)?\s+es|soy)\s+([A-ZÁÉÍÓÚÑa-záéíóúñ]{2,}(?:\s+[A-ZÁÉÍÓÚÑa-záéíóúñ]{2,}){1,3})\b/i,
+  const allowSingle = Boolean(options?.allowSingleWord);
+
+  // 1) Línea explícita "Nombre: ..." en cualquier mensaje (no requiere pregunta previa)
+  const labelMatch = raw.match(
+    /^[•*\-\s]*\*?\s*(?:nombre(?:\s+y\s+apellido|\s+completo)?|a\s+nombre\s+de)\s*:\s*\*?\s*(.+)$/im,
   );
-  if (explicitMatch?.[1]) {
-    const candidate = explicitMatch[1].trim();
-    if (isCleanPersonNamePhrase(candidate)) {
-      const formatted = formatPersonNameCase(candidate);
-      if (isGenericOrEmojiContactName(formatted)) return null;
-      return formatted;
+  if (labelMatch?.[1]) {
+    const base = cleanNameCandidate(labelMatch[1].split(/[,;\-/|]+/)[0] || labelMatch[1]);
+    const withoutCity = stripTrailingParaguayCity(base);
+    for (const cand of [base, withoutCity]) {
+      if (cand && isCleanPersonNamePhrase(cand, allowSingle)) {
+        const formatted = formatPersonNameCase(cand);
+        if (!isGenericOrEmojiContactName(formatted)) return formatted;
+      }
     }
   }
 
-  const lastAssistant = [...history].reverse().find((m) => m.role === "assistant")?.content || "";
-  if (!NAME_QUESTION_RE.test(lastAssistant)) return null;
-
-  const stripped = raw
-    .replace(/^(?:es|a\s+nombre\s+de|soy)\s+/i, "")
-    .replace(/[.,!]+$/g, "")
-    .trim();
-  if (isCleanPersonNamePhrase(stripped)) {
-    const formatted = formatPersonNameCase(stripped);
-    if (isGenericOrEmojiContactName(formatted)) return null;
-    return formatted;
+  // 2) Presentación explícita ("Me llamo ...", "Mi nombre es ...", "Soy ...")
+  const explicitMatch = raw.match(
+    /\b(?:me\s+llamo|mi\s+nombre(?:\s+y\s+apellido|\s+completo)?\s+es|soy)\s+([A-ZÁÉÍÓÚÑa-záéíóúñ]{2,}(?:\s+[A-ZÁÉÍÓÚÑa-záéíóúñ]{2,}){0,4})/i,
+  );
+  if (explicitMatch?.[1]) {
+    const candidate = cleanNameCandidate(explicitMatch[1]);
+    const withoutCity = stripTrailingParaguayCity(candidate);
+    for (const cand of [candidate, withoutCity]) {
+      if (cand && isCleanPersonNamePhrase(cand, allowSingle)) {
+        const formatted = formatPersonNameCase(cand);
+        if (!isGenericOrEmojiContactName(formatted)) return formatted;
+      }
+    }
   }
 
-  const firstPart = stripped
-    .split(/[,;\-/\n]+/)[0]
-    ?.replace(/^(?:es|a\s+nombre\s+de|soy)\s+/i, "")
-    .trim();
-  if (firstPart && firstPart !== stripped && isCleanPersonNamePhrase(firstPart)) {
-    const formatted = formatPersonNameCase(firstPart);
-    if (isGenericOrEmojiContactName(formatted)) return null;
-    return formatted;
+  // 3) Respuesta tras pregunta de nombre en los últimos 3 mensajes del asistente
+  const recentAssistantMessages = history
+    .filter((m) => m.role === "assistant")
+    .slice(-3);
+  if (!recentAssistantMessages.some((m) => NAME_QUESTION_RE.test(m.content || ""))) {
+    return null;
+  }
+
+  const firstLine = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l && !/^\[?(?:ubicaci[oó]n|audio|imagen|foto|video|sticker|documento|reacci[oó]n)\b/i.test(l));
+  if (!firstLine) return null;
+
+  const fullCand = cleanNameCandidate(firstLine);
+  const firstPart = cleanNameCandidate(firstLine.split(/[,;\-/|]+/)[0] || "");
+  const fullNoCity = fullCand ? stripTrailingParaguayCity(fullCand) : "";
+  const firstNoCity = firstPart ? stripTrailingParaguayCity(firstPart) : "";
+
+  const candidates: Array<{ value: string; allowSingle: boolean }> = [
+    { value: fullCand, allowSingle },
+    { value: firstPart, allowSingle },
+  ];
+  if (fullNoCity && fullNoCity !== fullCand) {
+    candidates.push({ value: fullNoCity, allowSingle: false });
+  }
+  if (firstNoCity && firstNoCity !== firstPart) {
+    candidates.push({ value: firstNoCity, allowSingle: false });
+  }
+
+  for (const { value: cand, allowSingle: allowOne } of candidates) {
+    if (!cand) continue;
+    if (isCleanPersonNamePhrase(cand, allowOne)) {
+      const formatted = formatPersonNameCase(cand);
+      if (!isGenericOrEmojiContactName(formatted)) return formatted;
+    }
   }
   return null;
 }
@@ -603,6 +701,7 @@ export function prepareBotResponse(
     activePromoName?: string;
     availableResourceIds?: string[];
     sentResourceIds?: string[];
+    currentContactName?: string | null;
     now?: Date;
     humanOpenHour?: number;
     humanCloseHour?: number;
@@ -648,20 +747,28 @@ export function prepareBotResponse(
         .filter((id) => Boolean(id && (!allowedResourceSet || allowedResourceSet.has(id)) && !sentResourceSet.has(id))),
     ),
   ).slice(0, 2);
-  const customerName =
-    extractCustomerNameFromOrderSummary(response) ||
-    extractCustomerNameFromMessage(userMessage, history);
   let confirmedOrder: ConfirmedOrderData | null = null;
+  let directiveCustomerName: string | null = null;
   const orderMatch = [...response.matchAll(ORDER_DIRECTIVE)][0];
   if (orderMatch?.[1]) {
-    const [rawSummary = "", rawValue = "", rawCity = ""] = orderMatch[1].split("|");
+    const [rawSummary = "", rawValue = "", rawCity = "", rawCustomerName = ""] = orderMatch[1].split("|");
     const summary = rawSummary.trim();
     const value = Number(rawValue.replace(/[^\d]/g, "")) || 0;
     const city = rawCity.trim() || undefined;
     if (summary) {
       confirmedOrder = { summary, value, ...(city ? { city } : {}) };
     }
+    const cleanDirectiveName = stripEmojiAndControls(rawCustomerName);
+    if (cleanDirectiveName && !isGenericOrEmojiContactName(cleanDirectiveName)) {
+      directiveCustomerName = cleanDirectiveName;
+    }
   }
+  const customerName =
+    directiveCustomerName ||
+    extractCustomerNameFromOrderSummary(response) ||
+    extractCustomerNameFromMessage(userMessage, history, {
+      allowSingleWord: isGenericOrEmojiContactName(options?.currentContactName),
+    });
   if (!confirmedOrder) {
     confirmedOrder = inferConfirmedOrderFromHistory(response, userMessage, history, escalateToHuman);
   }

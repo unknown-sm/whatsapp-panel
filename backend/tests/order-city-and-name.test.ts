@@ -8,8 +8,10 @@ import {
 } from "../src/services/pipeline.service";
 import {
   extractCustomerNameFromMessage,
+  prepareBotResponse,
   shouldUpgradeContactName,
 } from "../src/services/bot-response.service";
+import { executeSalesTool } from "../src/services/sales-tools.service";
 
 describe("detectParaguayCityLabel", () => {
   it("detecta ciudades diarias, interior y J. Augusto Saldivar sin falsos positivos con 'ita'", () => {
@@ -77,5 +79,90 @@ describe("extractCityFromChat y extractCustomerNameFromChat", () => {
   it("actualiza apodos de una palabra y nombres con emojis", () => {
     assert.equal(shouldUpgradeContactName("Nico", "Nicolasa Giménez"), true);
     assert.equal(shouldUpgradeContactName("Myriam Raquel 🥰", "Myriam Raquel López"), true);
+    assert.equal(shouldUpgradeContactName("💅", "Carolina"), true);
+  });
+
+  it("extrae nombre desde audios transcriptos y secuencias de varios mensajes", () => {
+    const fromAudioPrompt = extractCustomerNameFromChat(
+      [
+        { direction: "outbound", content: "[audio]", transcription: "Pasame tu ubicación y tu nombre por favor" },
+        { direction: "inbound", content: "María González" },
+      ],
+      { currentName: "💅" },
+    );
+    assert.equal(fromAudioPrompt, "María González");
+
+    const fromMultiMessage = extractCustomerNameFromChat(
+      [
+        { direction: "outbound", content: "Pasame tu ubicación y tu nombre completo para agendar" },
+        { direction: "inbound", content: "[Ubicación GPS de WhatsApp recibida: -25.27, -57.49]" },
+        { direction: "inbound", content: "Luque" },
+        { direction: "inbound", content: "Carlos Vera 0981555666" },
+      ],
+      { currentName: "🙂" },
+    );
+    assert.equal(fromMultiMessage, "Carlos Vera");
+  });
+
+  it("soporta mensajes largos con 'Nombre:', partículas de/del/los, ciudad pegada, emojis y nombre simple solo si el contacto es emoji", () => {
+    const longMsg =
+      "Nombre: María de los Ángeles Gómez\nCiudad: Luque\nDirección: Frente a la plaza central, portón negro, llamar antes de llegar porque el timbre no anda gracias";
+    assert.equal(extractCustomerNameFromMessage(longMsg, []), "María de los Ángeles Gómez");
+
+    assert.equal(
+      extractCustomerNameFromMessage("Ana Morales Luque", [
+        { role: "assistant", content: "¿Quién recibe?" },
+      ]),
+      "Ana Morales",
+    );
+    assert.equal(
+      extractCustomerNameFromMessage("Laura Benítez 😊", [
+        { role: "assistant", content: "Su nombre por favor" },
+      ]),
+      "Laura Benítez",
+    );
+    assert.equal(
+      extractCustomerNameFromMessage("Carolina", [{ role: "assistant", content: "Su nombre por favor" }], {
+        allowSingleWord: true,
+      }),
+      "Carolina",
+    );
+    assert.equal(
+      extractCustomerNameFromMessage("Gracias", [{ role: "assistant", content: "Su nombre por favor" }], {
+        allowSingleWord: true,
+      }),
+      null,
+    );
+    assert.equal(
+      extractCustomerNameFromMessage("Soy de Luque", [], { allowSingleWord: true }),
+      null,
+    );
+    assert.equal(shouldUpgradeContactName("Ana", "Carolina"), false);
+  });
+
+  it("incluye nombreCliente en registrar_pedido_confirmado y lo extrae en prepareBotResponse", () => {
+    const ctx = {
+      products: [],
+      baseUrl: "https://example.com",
+      zones: { groupedCities: [], groupedDefaultDay: "sábados", confirmCities: [] },
+      markers: [] as string[],
+    };
+    executeSalesTool(
+      "registrar_pedido_confirmado",
+      { producto: "1x Filtro", totalGs: 120000, ciudad: "Luque", nombreCliente: "Rosa Giménez" },
+      ctx,
+    );
+    assert.equal(ctx.markers.length, 1);
+    assert.ok(ctx.markers[0].includes("Rosa Giménez"));
+    const prepared = prepareBotResponse(
+      `¡Gracias! Tu pedido queda confirmado.\n${ctx.markers[0]}`,
+      "ok",
+      "",
+      [],
+      { currentContactName: "💅" },
+    );
+    assert.equal(prepared.customerName, "Rosa Giménez");
+    assert.equal(prepared.confirmedOrder?.city, "Luque");
+    assert.equal(prepared.confirmedOrder?.value, 120000);
   });
 });

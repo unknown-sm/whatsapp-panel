@@ -810,24 +810,36 @@ export async function processIncomingMessage(data: any, organizationId?: string)
           isGenericOrEmojiContactName(curName) ||
           curWords.length === 1 ||
           /\p{Extended_Pictographic}/u.test(curName);
-        if (canUpgradeName && text.trim().length <= 100) {
+        const rawInboundTrim = text.trim();
+        const transTrim = String(transcription || "").trim();
+        const isBarePlaceholder = /^\[(?:audio|voice|image|imagen|video|sticker|documento|reacci[oó]n)\]$/i.test(rawInboundTrim);
+        const inboundTextForName =
+          transTrim && (!rawInboundTrim || isBarePlaceholder) ? transTrim : rawInboundTrim;
+        if (canUpgradeName && inboundTextForName && inboundTextForName.length <= 500) {
           const convId = conversation.id;
           prisma.message
             .findMany({
               where: { conversationId: convId },
               orderBy: { timestamp: "desc" },
-              take: 4,
-              select: { direction: true, content: true },
+              take: 8,
+              select: { direction: true, content: true, transcription: true },
             })
             .then(async (recent) => {
               const history = recent
                 .slice(1)
                 .reverse()
-                .map((m) => ({
-                  role: (m.direction === "inbound" ? "user" : "assistant") as "user" | "assistant",
-                  content: String(m.content || ""),
-                }));
-              const extracted = extractCustomerNameFromMessage(text, history);
+                .map((m) => {
+                  const mc = String(m.content || "").trim();
+                  const mt = String(m.transcription || "").trim();
+                  const placeholder = /^\[(?:audio|voice|image|imagen|video|sticker|documento|reacci[oó]n)\]$/i.test(mc);
+                  return {
+                    role: (m.direction === "inbound" ? "user" : "assistant") as "user" | "assistant",
+                    content: mt && (!mc || placeholder) ? mt : mt && mc ? `${mc}\n${mt}` : mc,
+                  };
+                });
+              const extracted = extractCustomerNameFromMessage(inboundTextForName, history, {
+                allowSingleWord: isGenericOrEmojiContactName(curName),
+              });
               if (extracted && shouldUpgradeContactName(contact.name, extracted)) {
                 await prisma.contact.update({
                   where: { id: contact.id },
@@ -1762,6 +1774,7 @@ async function processBotFlow(conversation: any, userMessage: string) {
             activePromoName: effectiveActivePromo?.name,
             availableResourceIds: activePromoResources.map((r) => r.id),
             sentResourceIds,
+            currentContactName: contact.name,
             humanOpenHour: handoffPolicy.humanOpenHour,
             humanCloseHour: handoffPolicy.humanCloseHour,
           });

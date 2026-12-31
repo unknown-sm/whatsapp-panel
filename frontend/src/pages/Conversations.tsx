@@ -11,13 +11,42 @@ import {
   AlertCircle, AlertTriangle, UserCheck, ArrowRight, ArrowLeft, Hash, Plus, Loader2,
   FileText, Mic, Bot, Pause, Play,
   Paperclip, RotateCcw, MapPin, Trophy, XCircle, Tag, Info, Copy, Pencil, Upload, Eye, Film, Image as ImageIcon,
-  ExternalLink, ZoomIn, ZoomOut, SlidersHorizontal, Wrench,
+  ExternalLink, ZoomIn, ZoomOut, SlidersHorizontal, Wrench, CalendarClock,
 } from "lucide-react";
 import { Avatar } from "../components/ui/Avatar";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Input } from "../components/ui/Input";
 import { Textarea } from "../components/ui/Textarea";
+
+const PY_TZ = "America/Asuncion";
+
+function getTomorrowParaguayKey(): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: PY_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const y = Number(parts.find((p) => p.type === "year")?.value || "2026");
+  const m = Number(parts.find((p) => p.type === "month")?.value || "01");
+  const d = Number(parts.find((p) => p.type === "day")?.value || "01");
+  const dt = new Date(Date.UTC(y, m - 1, d + 1));
+  if (dt.getUTCDay() === 0) dt.setUTCDate(dt.getUTCDate() + 1);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+function formatScheduledDateLabel(iso?: string | null): string {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "";
+  return new Intl.DateTimeFormat("es-PY", {
+    timeZone: PY_TZ,
+    weekday: "short",
+    day: "2-digit",
+    month: "2-digit",
+  }).format(dt);
+}
 
 interface ConversationWindow {
   windowExpiresAt: string;
@@ -46,6 +75,7 @@ interface ConversationDeal {
   currency?: string;
   status: "OPEN" | "WON" | "LOST";
   stageId: string;
+  expectedCloseDate?: string | null;
   notes?: string | null;
   metaOrderEventSentAt?: string | null;
   metaOutcomeEvent?: string | null;
@@ -281,6 +311,10 @@ export default function Conversations() {
   const [latestDeal, setLatestDeal] = useState<ConversationDeal | null>(null);
   const [outcomeSaving, setOutcomeSaving] = useState(false);
   const [outcomeNotice, setOutcomeNotice] = useState<string | null>(null);
+  const [showRescheduleModal, setShowRescheduleModal] = useState(false);
+  const [rescheduleDate, setRescheduleDate] = useState("");
+  const [notifyReschedule, setNotifyReschedule] = useState(true);
+  const [savingReschedule, setSavingReschedule] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
   const [savingName, setSavingName] = useState(false);
@@ -639,6 +673,8 @@ export default function Conversations() {
     setSelectedConv(conv);
     setSelectedContact(null);
     setLatestDeal(null);
+    setShowRescheduleModal(false);
+    setRescheduleDate("");
     setMessages([]);
     setSuggestions([]);
     setActionError(null);
@@ -810,6 +846,46 @@ export default function Conversations() {
       setActionError(apiError(error, "No se pudo registrar el resultado de la venta."));
     } finally {
       setOutcomeSaving(false);
+    }
+  }
+
+  async function handleSaveChatReschedule(dateValue: string) {
+    if (!latestDeal?.id || !selectedConv?.id || !dateValue || savingReschedule) return;
+    setSavingReschedule(true);
+    setActionError(null);
+    setOutcomeNotice(null);
+    try {
+      const { data: rescheduled } = await api.patch(`/api/pipeline/deals/${latestDeal.id}/reschedule`, {
+        date: dateValue,
+      });
+      setLatestDeal(rescheduled || { ...latestDeal, status: "OPEN", expectedCloseDate: dateValue });
+      let notifyText = "";
+      if (notifyReschedule) {
+        try {
+          const { data: nData } = await api.post(`/api/pipeline/deals/${latestDeal.id}/notify-customer`, {
+            kind: "reschedule",
+            scheduledDate: dateValue,
+          });
+          if (nData?.sent) {
+            notifyText = " · aviso enviado por WhatsApp.";
+          } else if (nData?.skippedReason === "blacklisted") {
+            notifyText = " · sin aviso (Lista negra).";
+          } else if (nData?.skippedReason === "window_closed") {
+            notifyText = " · sin aviso (ventana 24h cerrada).";
+          }
+        } catch {
+          notifyText = " · no se pudo enviar el aviso por WhatsApp.";
+        }
+      }
+      setShowRescheduleModal(false);
+      setRescheduleDate("");
+      const niceLabel = formatScheduledDateLabel(`${dateValue}T12:00:00Z`) || dateValue;
+      setOutcomeNotice(`Pedido reprogramado para ${niceLabel}${notifyText}`);
+      refreshConversation(selectedConv.id).catch(() => {});
+    } catch (error: any) {
+      setActionError(apiError(error, "No se pudo reprogramar la fecha del pedido."));
+    } finally {
+      setSavingReschedule(false);
     }
   }
 
@@ -1529,6 +1605,25 @@ export default function Conversations() {
                   {sendingPostSale ? <Loader2 size={13} className="animate-spin" /> : <Wrench size={13} />}
                   <span>Posventa</span>
                 </button>
+                {latestDeal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRescheduleDate(
+                        latestDeal.expectedCloseDate
+                          ? new Date(latestDeal.expectedCloseDate).toISOString().split("T")[0]
+                          : "",
+                      );
+                      setShowRescheduleModal(true);
+                    }}
+                    disabled={savingReschedule || statusSaving || outcomeSaving}
+                    className="h-8 px-3 rounded-xl border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 text-[12.5px] font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+                    title="Poner o cambiar fecha de entrega del pedido"
+                  >
+                    <CalendarClock size={13} />
+                    <span>Fecha</span>
+                  </button>
+                )}
                 {isAdmin && (
                   <button
                     type="button"
@@ -1551,6 +1646,12 @@ export default function Conversations() {
                       {latestDeal.status === "WON" ? "Ganada" : latestDeal.status === "LOST" ? "Perdida" : "Pedido"}
                       {latestDeal.value ? ` · Gs. ${Math.round(latestDeal.value).toLocaleString("es-PY")}` : ""}
                     </Badge>
+                  )}
+                  {latestDeal && latestDeal.status === "OPEN" && latestDeal.expectedCloseDate && (
+                    <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-semibold bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                      <CalendarClock size={10} />
+                      Para {formatScheduledDateLabel(latestDeal.expectedCloseDate)}
+                    </span>
                   )}
                   {selectedConv.assignedAgent && (
                     <Badge variant="default" className="sm:hidden">
@@ -1622,6 +1723,24 @@ export default function Conversations() {
                   <XCircle size={15} />
                   <span>Perdida</span>
                 </button>
+                {latestDeal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRescheduleDate(
+                        latestDeal.expectedCloseDate
+                          ? new Date(latestDeal.expectedCloseDate).toISOString().split("T")[0]
+                          : "",
+                      );
+                      setShowRescheduleModal(true);
+                    }}
+                    disabled={savingReschedule || outcomeSaving}
+                    className="h-10 px-3.5 rounded-xl border border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[13px] font-semibold inline-flex items-center gap-1.5 flex-shrink-0 disabled:opacity-50"
+                  >
+                    <CalendarClock size={15} />
+                    <span>Fecha</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1668,6 +1787,83 @@ export default function Conversations() {
                   </button>
                 )}
               </div>
+
+              {/* Modal para reprogramar / poner fecha de entrega desde el chat */}
+              {showRescheduleModal && latestDeal && (
+                <div
+                  className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-4"
+                  onClick={() => setShowRescheduleModal(false)}
+                >
+                  <div
+                    className="w-full max-w-sm rounded-2xl border border-border bg-[var(--bg-surface)] shadow-xl p-4 space-y-3"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-semibold text-ink inline-flex items-center gap-1.5">
+                        <CalendarClock size={15} className="text-sky-500" />
+                        Fecha de entrega
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowRescheduleModal(false)}
+                        className="w-8 h-8 rounded-xl border border-border flex items-center justify-center text-ink-2"
+                        aria-label="Cerrar fecha"
+                      >
+                        <X size={15} />
+                      </button>
+                    </div>
+                    <p className="text-xs text-ink-2 leading-snug">{latestDeal.name}</p>
+                    {latestDeal.status !== "OPEN" && (
+                      <p className="text-[11px] px-2.5 py-1.5 rounded-lg bg-amber-500/12 text-amber-700 dark:text-amber-300">
+                        Al guardar una fecha, el pedido volverá a quedar abierto y reprogramado en Ventas.
+                      </p>
+                    )}
+                    <label className="flex items-center gap-2 text-xs text-ink-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={notifyReschedule}
+                        onChange={(e) => setNotifyReschedule(e.target.checked)}
+                        className="rounded"
+                      />
+                      Avisar al cliente por WhatsApp (por la tarde)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={savingReschedule}
+                        onClick={() => handleSaveChatReschedule(getTomorrowParaguayKey())}
+                        className="h-9 px-3 rounded-xl border border-sky-500/45 bg-sky-500/10 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+                      >
+                        Mañana
+                      </button>
+                      <input
+                        type="date"
+                        min={getTomorrowParaguayKey()}
+                        value={rescheduleDate}
+                        onChange={(e) => setRescheduleDate(e.target.value)}
+                        className="h-9 px-2.5 rounded-xl border border-border bg-background text-xs text-ink flex-1 min-w-0"
+                      />
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowRescheduleModal(false)}
+                        className="h-8 px-3 rounded-xl border border-border text-xs text-ink-2 hover:text-ink"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!rescheduleDate || savingReschedule}
+                        onClick={() => handleSaveChatReschedule(rescheduleDate)}
+                        className="h-8 px-3.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold disabled:opacity-40"
+                      >
+                        {savingReschedule ? "Guardando..." : "Guardar fecha"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Selector de etiquetas grande y fácil de tocar (funciona en móvil y desktop) */}
               {showHeaderTags && (

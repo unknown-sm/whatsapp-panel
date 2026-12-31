@@ -494,6 +494,7 @@ export const SALES_TOOLS_OPENAI = [
           producto: { type: "string", description: "Producto y cantidad, ej. '2x Filtro Purificador'" },
           totalGs: { type: "integer" },
           ciudad: { type: "string" },
+          nombreCliente: { type: "string", description: "Nombre y apellido real del cliente si lo indicó en el chat (sin emojis)" },
         },
         required: ["producto", "totalGs", "ciudad"],
       },
@@ -532,7 +533,12 @@ export function executeSalesTool(name: string, rawArgs: any, ctx: SalesToolConte
     case "registrar_pedido_confirmado": {
       const total = Math.max(0, Math.round(Number(args.totalGs) || 0));
       const clean = (s: unknown) => String(s || "").replace(/[|\[\]\n]/g, " ").trim();
-      ctx.markers.push(`[[PEDIDO_CONFIRMADO: ${clean(args.producto)} | ${total} | ${clean(args.ciudad)}]]`);
+      const customerNamePart = clean(args.nombreCliente);
+      ctx.markers.push(
+        customerNamePart
+          ? `[[PEDIDO_CONFIRMADO: ${clean(args.producto)} | ${total} | ${clean(args.ciudad)} | ${customerNamePart}]]`
+          : `[[PEDIDO_CONFIRMADO: ${clean(args.producto)} | ${total} | ${clean(args.ciudad)}]]`,
+      );
       return { ok: true, nota: "Pedido registrado. Confirmá el cierre al cliente." };
     }
     default:

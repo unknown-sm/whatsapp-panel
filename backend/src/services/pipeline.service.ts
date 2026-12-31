@@ -1508,14 +1508,23 @@ export interface InferredChatOrder {
   source: "summary" | "chat_price" | "promo_qty" | "promo_default_1x" | "none";
 }
 
+function combineMessageContent(msg: { content?: string | null; transcription?: string | null }): string {
+  const raw = String(msg.content || "").trim();
+  const trans = String(msg.transcription || "").trim();
+  const isBarePlaceholder = /^\[(?:audio|voice|image|imagen|video|sticker|documento|reacci[oó]n)\]$/i.test(raw);
+  if (trans && (!raw || isBarePlaceholder)) return trans;
+  if (trans && raw && !raw.includes(trans)) return `${raw}\n${trans}`;
+  return raw;
+}
+
 export function extractCityFromChat(
-  messages: Array<{ direction: string; content: string }>,
+  messages: Array<{ direction: string; content: string; transcription?: string | null }>,
 ): string | undefined {
   const reversed = [...messages].reverse();
 
   // 1) Línea estructurada "• Ciudad: ..." en resúmenes del bot/vendedora
   for (const msg of reversed) {
-    const content = String(msg.content || "");
+    const content = combineMessageContent(msg);
     if (!content) continue;
     const m = content.match(/^[•*\-\s]*\*?\s*Ciudad\s*:?\s*\*?\s*(.+)$/im);
     if (!m?.[1]) continue;
@@ -1535,7 +1544,7 @@ export function extractCityFromChat(
   // 2) Ciudad mencionada en mensajes entrantes del cliente (ignora boilerplate de promos)
   for (const msg of reversed) {
     if (msg.direction !== "inbound") continue;
-    const content = String(msg.content || "").trim();
+    const content = combineMessageContent(msg);
     if (!content) continue;
     if (/delivery\s+gratis\s+en\s+asunci[oó]n/i.test(content)) continue;
     const hit = detectParaguayCityLabel(content);
@@ -1546,13 +1555,15 @@ export function extractCityFromChat(
 }
 
 export function extractCustomerNameFromChat(
-  messages: Array<{ direction: string; content: string }>,
+  messages: Array<{ direction: string; content: string; transcription?: string | null }>,
+  options?: { currentName?: string | null },
 ): string | undefined {
   const reversed = [...messages].reverse();
+  const allowSingleWord = isGenericOrEmojiContactName(options?.currentName);
 
   // 1) Línea estructurada "• Nombre: ..." en resúmenes del bot/vendedora
   for (const msg of reversed) {
-    const content = String(msg.content || "");
+    const content = combineMessageContent(msg);
     if (!content) continue;
     const m = content.match(/^[•*\-\s]*\*?\s*Nombre(?:\s+y\s+apellido)?\s*:?\s*\*?\s*(.+)$/im);
     if (!m?.[1]) continue;
@@ -1565,17 +1576,19 @@ export function extractCustomerNameFromChat(
     }
   }
 
-  // 2) Respuesta entrante del cliente tras pregunta de nombre o presentación explícita
+  // 2) Respuesta entrante del cliente tras pregunta de nombre (revisa últimos 6 mensajes previos, incluyendo audios transcriptos)
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const msg = messages[i];
     if (msg.direction !== "inbound") continue;
-    const content = String(msg.content || "").trim();
+    const content = combineMessageContent(msg);
     if (!content) continue;
-    const prevOutbound =
-      i > 0 && messages[i - 1].direction !== "inbound"
-        ? [{ role: "assistant" as const, content: String(messages[i - 1].content || "") }]
-        : [];
-    const extracted = extractCustomerNameFromMessage(content, prevOutbound);
+    const prevHistory = messages
+      .slice(Math.max(0, i - 6), i)
+      .map((m) => ({
+        role: (m.direction === "inbound" ? "user" : "assistant") as "user" | "assistant",
+        content: combineMessageContent(m),
+      }));
+    const extracted = extractCustomerNameFromMessage(content, prevHistory, { allowSingleWord });
     if (extracted && !isGenericOrEmojiContactName(extracted)) {
       return extracted;
     }
@@ -1640,15 +1653,16 @@ function isMultiTierPromoMenu(text: string): boolean {
  * para evitar fichas de revisión con Gs. 0 cuando el precio ya se conversó antes del pin GPS.
  */
 export function inferOrderDetailsFromChat(params: {
-  messages: Array<{ direction: string; content: string; timestamp?: Date | string }>;
+  messages: Array<{ direction: string; content: string; transcription?: string | null; timestamp?: Date | string }>;
   activePromo?: { name?: string | null; message?: string | null; aiContext?: string | null } | null;
   fallbackProductName?: string | null;
+  currentContactName?: string | null;
 }): InferredChatOrder {
   const messages = Array.isArray(params.messages) ? params.messages : [];
   const reversed = [...messages].reverse();
   const baseProduct = (params.activePromo?.name || params.fallbackProductName || "").trim() || undefined;
   const city = extractCityFromChat(messages);
-  const customerName = extractCustomerNameFromChat(messages);
+  const customerName = extractCustomerNameFromChat(messages, { currentName: params.currentContactName });
   const meta: Pick<InferredChatOrder, "city" | "customerName"> = {
     ...(city ? { city } : {}),
     ...(customerName ? { customerName } : {}),
@@ -1854,6 +1868,7 @@ async function enrichContactAndCityForDeal(params: {
 async function resolveInferredOrderForContact(
   contactId: string,
   fallbackProductName?: string | null,
+  currentContactName?: string | null,
 ): Promise<InferredChatOrder> {
   try {
     const conv = await prisma.conversation.findFirst({
@@ -1861,10 +1876,11 @@ async function resolveInferredOrderForContact(
       orderBy: { updatedAt: "desc" },
       select: {
         contextVars: true,
+        contact: { select: { name: true } },
         messages: {
           orderBy: { timestamp: "desc" },
           take: 40,
-          select: { direction: true, content: true, timestamp: true },
+          select: { direction: true, content: true, transcription: true, timestamp: true },
         },
       },
     });
@@ -1885,6 +1901,7 @@ async function resolveInferredOrderForContact(
       messages: [...conv.messages].reverse(),
       activePromo,
       fallbackProductName,
+      currentContactName: currentContactName ?? conv.contact?.name,
     });
   } catch {
     return { value: 0, source: "none" };
@@ -2168,6 +2185,7 @@ export async function backfillZeroValueReviewDeals(
     const inferred = await resolveInferredOrderForContact(
       deal.contactId,
       cleanBase && !/pedido con gps/i.test(cleanBase) ? cleanBase : null,
+      deal.contact?.name,
     );
 
     const allowReverseGeocode = !existingCity && !inferred.city && reverseGeocodeCount < 15;

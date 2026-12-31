@@ -121,12 +121,60 @@ const STOPWORDS = new Set([
   "productos", "opcion", "opciones", "capsula", "capsulas", "mg", "ml", "gs",
 ]);
 
+export interface StoreDeliveryTariffItem {
+  ciudad: string;
+  departamento?: string;
+  costo: number;
+  costo_formato?: string;
+}
+
+export interface StoreFreeDeliveryProduct {
+  id: number;
+  nombre: string;
+  precio: number;
+}
+
+export interface StoreDeliveryInfo {
+  fuente?: string;
+  moneda?: string;
+  actualizado?: string;
+  envio_minimo_gratis: number;
+  delivery: StoreDeliveryTariffItem[];
+  encomienda?: StoreDeliveryTariffItem[];
+  productos_con_delivery_gratis?: StoreFreeDeliveryProduct[];
+}
+
+export const DEFAULT_STORE_DELIVERY_INFO: StoreDeliveryInfo = {
+  fuente: "https://seiva.com.py",
+  moneda: "PYG",
+  envio_minimo_gratis: 150_000,
+  delivery: [
+    { ciudad: "Asunción", departamento: "Capital", costo: 15_000, costo_formato: "Gs. 15.000" },
+    { ciudad: "Fernando de la Mora", departamento: "Central", costo: 15_000, costo_formato: "Gs. 15.000" },
+    { ciudad: "Lambaré", departamento: "Central", costo: 15_000, costo_formato: "Gs. 15.000" },
+    { ciudad: "San Lorenzo", departamento: "Central", costo: 15_000, costo_formato: "Gs. 15.000" },
+    { ciudad: "Capiatá", departamento: "Central", costo: 20_000, costo_formato: "Gs. 20.000" },
+    { ciudad: "Luque", departamento: "Central", costo: 20_000, costo_formato: "Gs. 20.000" },
+    { ciudad: "Mariano Roque Alonso", departamento: "Central", costo: 20_000, costo_formato: "Gs. 20.000" },
+    { ciudad: "Villa Elisa", departamento: "Central", costo: 20_000, costo_formato: "Gs. 20.000" },
+    { ciudad: "Ñemby", departamento: "Central", costo: 20_000, costo_formato: "Gs. 20.000" },
+    { ciudad: "Itauguá", departamento: "Central", costo: 25_000, costo_formato: "Gs. 25.000" },
+    { ciudad: "Limpio", departamento: "Central", costo: 30_000, costo_formato: "Gs. 30.000" },
+  ],
+  productos_con_delivery_gratis: [],
+};
+
+const DELIVERY_CACHE_TTL_MS = 5 * 60_000;
 let cache: { baseUrl: string; products: StoreProduct[]; fetchedAt: number } | null = null;
 let inflight: Promise<StoreProduct[]> | null = null;
+let deliveryCache: { baseUrl: string; info: StoreDeliveryInfo; fetchedAt: number } | null = null;
+let deliveryInflight: Promise<StoreDeliveryInfo> | null = null;
 
 export function resetStoreInventoryCacheForTests(): void {
   cache = null;
   inflight = null;
+  deliveryCache = null;
+  deliveryInflight = null;
 }
 
 function normalize(text: string): string {
@@ -311,7 +359,7 @@ export async function fetchStoreProducts(
   })
     .then(async (res) => {
       if (!res.ok) throw new Error(`Store API responded ${res.status}`);
-      const data = await res.json();
+      const data: any = await res.json();
       if (!Array.isArray(data)) throw new Error("Store API did not return an array");
       const products = data as StoreProduct[];
       cache = { baseUrl, products, fetchedAt: Date.now() };
@@ -667,4 +715,147 @@ export async function searchStoreProductsForPromo(
     .sort((a, b) => b.hits - a.hits || Number(b.p.stock > 0) - Number(a.p.stock > 0) || b.p.id - a.p.id)
     .slice(0, 12)
     .map((item) => buildPromoDraftFromStoreProduct(item.p, cleanBase));
+}
+
+function normalizeTariffCity(text: string): string {
+  return String(text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[.,;:/\-()]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export async function fetchStoreDeliveryInfo(
+  storeUrl = process.env.STORE_API_URL,
+  options: StoreInventoryOptions = {},
+): Promise<StoreDeliveryInfo> {
+  const rawBase = storeUrl?.trim();
+  if (!rawBase) return DEFAULT_STORE_DELIVERY_INFO;
+
+  const validateUrl = options.validateUrl ?? ((u: string) => assertSafePublicUrl(u));
+  const fetchImpl = options.fetchImpl ?? fetch;
+
+  let baseUrl: string;
+  try {
+    const parsed = await validateUrl(rawBase);
+    baseUrl = parsed.toString().replace(/\/+$/, "");
+  } catch {
+    return deliveryCache?.info || DEFAULT_STORE_DELIVERY_INFO;
+  }
+
+  const now = Date.now();
+  if (deliveryCache && deliveryCache.baseUrl === baseUrl && now - deliveryCache.fetchedAt < DELIVERY_CACHE_TTL_MS) {
+    return deliveryCache.info;
+  }
+  if (deliveryInflight) return deliveryInflight;
+
+  deliveryInflight = fetchImpl(`${baseUrl}/api/delivery-info`, {
+    headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  })
+    .then(async (res) => {
+      if (!res.ok) throw new Error(`Delivery info API responded ${res.status}`);
+      const data: any = await res.json();
+      if (!Array.isArray(data?.delivery) || data.delivery.length === 0) {
+        throw new Error("Delivery info API returned invalid payload");
+      }
+      const delivery: StoreDeliveryTariffItem[] = data.delivery
+        .filter((item: any) => item && typeof item.ciudad === "string" && item.ciudad.trim())
+        .map((item: any) => ({
+          ciudad: String(item.ciudad).trim(),
+          ...(item.departamento ? { departamento: String(item.departamento).trim() } : {}),
+          costo: Math.max(0, Math.round(Number(item.costo) || 0)),
+          ...(item.costo_formato ? { costo_formato: String(item.costo_formato).trim() } : {}),
+        }));
+      const freeProducts: StoreFreeDeliveryProduct[] = Array.isArray(data?.productos_con_delivery_gratis)
+        ? data.productos_con_delivery_gratis
+            .filter((p: any) => p && typeof p.nombre === "string" && p.nombre.trim())
+            .map((p: any) => ({
+              id: Number(p.id) || 0,
+              nombre: String(p.nombre).trim(),
+              precio: Math.max(0, Math.round(Number(p.precio) || 0)),
+            }))
+        : [];
+      const info: StoreDeliveryInfo = {
+        fuente: typeof data?.fuente === "string" ? data.fuente : baseUrl,
+        moneda: typeof data?.moneda === "string" ? data.moneda : "PYG",
+        actualizado: typeof data?.actualizado === "string" ? data.actualizado : undefined,
+        envio_minimo_gratis: Math.max(0, Math.round(Number(data?.envio_minimo_gratis) || 150_000)),
+        delivery,
+        ...(Array.isArray(data?.encomienda) ? { encomienda: data.encomienda } : {}),
+        productos_con_delivery_gratis: freeProducts,
+      };
+      deliveryCache = { baseUrl, info, fetchedAt: Date.now() };
+      return info;
+    })
+    .catch(() => deliveryCache?.info || DEFAULT_STORE_DELIVERY_INFO)
+    .finally(() => {
+      deliveryInflight = null;
+    });
+
+  return deliveryInflight;
+}
+
+export function resolveCityDeliveryCostGs(
+  city: string | undefined,
+  deliveryInfo?: StoreDeliveryInfo | null,
+): number {
+  const info =
+    deliveryInfo && Array.isArray(deliveryInfo.delivery) && deliveryInfo.delivery.length > 0
+      ? deliveryInfo
+      : DEFAULT_STORE_DELIVERY_INFO;
+  const norm = normalizeTariffCity(city || "");
+  if (!norm) return 15_000;
+
+  const findCostByKey = (key: string): number | null => {
+    const hit = info.delivery.find((item) => normalizeTariffCity(item.ciudad) === key);
+    return hit && hit.costo > 0 ? hit.costo : null;
+  };
+
+  if (/\b(?:j\s*augusto\s+saldivar|julian\s+augusto\s+saldivar|augusto\s+saldivar|j\s*a\s+saldivar)\b/.test(norm)) {
+    return findCostByKey("capiata") ?? 20_000;
+  }
+
+  for (const item of info.delivery) {
+    const key = normalizeTariffCity(item.ciudad);
+    if (!key) continue;
+    if (norm === key) return item.costo > 0 ? item.costo : 15_000;
+  }
+  for (const item of info.delivery) {
+    const key = normalizeTariffCity(item.ciudad);
+    if (!key) continue;
+    const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`).test(norm)) {
+      return item.costo > 0 ? item.costo : 15_000;
+    }
+  }
+
+  if (/\bsan\s+antonio\b/.test(norm)) return 20_000;
+  if (/\b(?:ypane|aregua)\b/.test(norm)) return findCostByKey("itaugua") ?? 25_000;
+
+  return findCostByKey("asuncion") ?? 15_000;
+}
+
+export function formatDeliveryTariffPrompt(deliveryInfo?: StoreDeliveryInfo | null): string {
+  const info =
+    deliveryInfo && Array.isArray(deliveryInfo.delivery) && deliveryInfo.delivery.length > 0
+      ? deliveryInfo
+      : DEFAULT_STORE_DELIVERY_INFO;
+  const minFree = Math.round(Number(info.envio_minimo_gratis) || 150_000).toLocaleString("es-PY");
+  const lines = info.delivery.map((item) => {
+    const cost = Math.round(Number(item.costo) || 0).toLocaleString("es-PY");
+    return `  • ${item.ciudad}: ${cost} Gs.`;
+  });
+  const capiataCost = Math.round(resolveCityDeliveryCostGs("Capiatá", info)).toLocaleString("es-PY");
+  return [
+    "## Tarifario VIGENTE de delivery por ciudad (sincronizado con seiva.com.py)",
+    ...lines,
+    `  • J. Augusto Saldívar (zona Capiatá): ${capiataCost} Gs.`,
+    "Orden estricto de prioridad (sin contradicciones):",
+    `  1) Si la **Promoción activa** incluye delivery gratis desde 1 unidad (ej. Aceite de Orégano 1x 100.000 Gs., Purificador 120.000 Gs.), O el producto está marcado con delivery gratis, O el subtotal alcanza *${minFree} Gs.* o más → **Delivery GRATIS (0 Gs.)** en Asunción y alrededores.`,
+    "  2) Si **NO** califica para delivery gratis (ej. pedido menor al mínimo sin promo gratis, o menos unidades del mínimo exigido en promos con *delivery aparte* como Goma Sello) → usá **EXACTAMENTE** la tarifa de la ciudad de esta tabla (ej. Asunción/San Lorenzo 15.000 Gs., Luque/Capiatá/J. Augusto Saldívar/MRA/Villa Elisa/Ñemby 20.000 Gs., Itauguá 25.000 Gs., Limpio 30.000 Gs.). NUNCA inventes 15.000 Gs. en una ciudad con otra tarifa.",
+    "  3) Las zonas agrupadas (Ypané, Areguá, Itauguá), Limpio y la aclaración de barrios sin ciudad siguen aplicando normalmente.",
+  ].join("\n");
 }

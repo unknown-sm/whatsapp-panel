@@ -33,9 +33,18 @@ test("Filtro x2 en Luque: 200k, delivery gratis", () => {
   assert.equal(q.deliveryGs, 0);
 });
 
-test("Filtro x1 en Luque: 120k + delivery 15k y falta para gratis", () => {
+test("Filtro x1 en Luque: 120k + delivery 20k y falta para gratis", () => {
   const q = quoteOrder(catalog, [{ producto: "Filtro", cantidad: 1 }], "Luque");
   assert.equal(q.deliveryType, "paid_daily");
+  assert.equal(q.deliveryGs, 20000);
+  assert.equal(q.totalGs, 140000);
+  assert.equal(q.faltaParaDeliveryGratisGs, 30000);
+});
+
+test("Filtro x1 en Asunción: 120k + delivery 15k", () => {
+  const q = quoteOrder(catalog, [{ producto: "Filtro", cantidad: 1 }], "Asunción");
+  assert.equal(q.deliveryType, "paid_daily");
+  assert.equal(q.deliveryGs, 15000);
   assert.equal(q.totalGs, 135000);
   assert.equal(q.faltaParaDeliveryGratisGs, 30000);
 });

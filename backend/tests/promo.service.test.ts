@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { extractPromoPricingOverrides, formatActivePromoPrompt, matchBotPromo, normalizeExtraImages, normalizePromoResources, type PromoLike } from "../src/services/promo.service";
 import { quoteOrder } from "../src/services/sales-tools.service";
 import { sanitizeLiveInventoryForActivePromo } from "../src/services/ai.service";
+import { resolveCityDeliveryCostGs } from "../src/services/store-inventory.service";
 
 const PROMOS: PromoLike[] = [
   {
@@ -181,16 +182,24 @@ describe("promo.service", () => {
       promoPricing: overrides,
     });
     assert.equal(q1.deliveryType, "paid_daily");
-    assert.equal(q1.deliveryGs, 15000);
-    assert.equal(q1.totalGs, 70000);
+    assert.equal(q1.deliveryGs, 20000);
+    assert.equal(q1.totalGs, 75000);
 
     const q2 = quoteOrder(products as any, [{ producto: "goma sello", cantidad: 2 }], "Luque", undefined, {
       promoFreeDelivery: false,
       promoPricing: overrides,
     });
     assert.equal(q2.deliveryType, "paid_daily");
-    assert.equal(q2.deliveryGs, 15000);
-    assert.equal(q2.totalGs, 115000);
+    assert.equal(q2.deliveryGs, 20000);
+    assert.equal(q2.totalGs, 120000);
+
+    const q2Asuncion = quoteOrder(products as any, [{ producto: "goma sello", cantidad: 2 }], "Asunción", undefined, {
+      promoFreeDelivery: false,
+      promoPricing: overrides,
+    });
+    assert.equal(q2Asuncion.deliveryType, "paid_daily");
+    assert.equal(q2Asuncion.deliveryGs, 15000);
+    assert.equal(q2Asuncion.totalGs, 115000);
 
     const q3 = quoteOrder(products as any, [{ producto: "goma sello", cantidad: 3 }], "Luque", undefined, {
       promoFreeDelivery: false,
@@ -213,5 +222,25 @@ describe("promo.service", () => {
     assert.equal(oreganoOverrides?.freeDelivery, true);
     const sanitizedOregano = sanitizeLiveInventoryForActivePromo(liveInv, oreganoPrompt);
     assert.match(sanitizedOregano, /desde 1 unidad/i);
+
+    const oreganoCatalog = [
+      { id: 240, nombre: "Aceite de Oregano y coco 60 caps 1000mg FB", precio: 100000, stock: 10, activo: true },
+    ];
+    const qOregano = quoteOrder(oreganoCatalog as any, [{ producto: "oregano", cantidad: 1 }], "Luque", undefined, {
+      promoFreeDelivery: true,
+      promoPricing: oreganoOverrides,
+    });
+    assert.equal(qOregano.deliveryType, "free_daily");
+    assert.equal(qOregano.deliveryGs, 0);
+    assert.equal(qOregano.totalGs, 100000);
+
+    // Tarifario por ciudad (seiva.com.py)
+    assert.equal(resolveCityDeliveryCostGs("Asunción"), 15000);
+    assert.equal(resolveCityDeliveryCostGs("San Lorenzo"), 15000);
+    assert.equal(resolveCityDeliveryCostGs("Luque"), 20000);
+    assert.equal(resolveCityDeliveryCostGs("Capiatá"), 20000);
+    assert.equal(resolveCityDeliveryCostGs("J. Augusto Saldívar"), 20000);
+    assert.equal(resolveCityDeliveryCostGs("Itauguá"), 25000);
+    assert.equal(resolveCityDeliveryCostGs("Limpio"), 30000);
   });
 });

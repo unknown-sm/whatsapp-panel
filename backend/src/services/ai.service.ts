@@ -3,7 +3,11 @@ import { z } from "zod";
 import OpenAI from "openai";
 import { Anthropic } from "@anthropic-ai/sdk";
 import { getKnowledgeContent } from "./knowledge.service";
-import { getLiveInventoryContext } from "./store-inventory.service";
+import {
+  fetchStoreDeliveryInfo,
+  formatDeliveryTariffPrompt,
+  getLiveInventoryContext,
+} from "./store-inventory.service";
 import {
   buildConsultativeSalesGuidance,
   detectStageAndZone,
@@ -925,7 +929,7 @@ export function sanitizeLiveInventoryForActivePromo(
   } else if (promoPricing?.freeDeliveryMinQty) {
     out = out.replace(
       /^([ \t]*)Delivery \/ Encomienda:.*$/gm,
-      `$1Delivery / Encomienda: en esta promoción el delivery es APARTE (15.000 Gs. en Asunción y alrededores) por debajo de ${promoPricing.freeDeliveryMinQty} unidades, y GRATIS recién desde ${promoPricing.freeDeliveryMinQty} unidades (o desde 150.000 Gs.). Al interior va por encomienda.`,
+      `$1Delivery / Encomienda: en esta promoción el delivery es APARTE (tarifa según ciudad: ver tarifario vigente) por debajo de ${promoPricing.freeDeliveryMinQty} unidades, y GRATIS recién desde ${promoPricing.freeDeliveryMinQty} unidades (o desde 150.000 Gs.). Al interior va por encomienda.`,
     );
   }
   if (promoPricing && Object.keys(promoPricing.totalsByQty).length > 0) {
@@ -1106,9 +1110,10 @@ export async function generateResponse(
   const maxTokens = options?.maxTokens || 1024;
 
   if (options?.botId) {
-    const [knowledge, liveInventory] = await Promise.all([
+    const [knowledge, liveInventory, storeDeliveryInfo] = await Promise.all([
       options.knowledge !== undefined ? Promise.resolve(options.knowledge) : getKnowledgeContent(options.botId),
       options.liveInventory !== undefined ? Promise.resolve(options.liveInventory) : getLiveInventoryContext(messages),
+      fetchStoreDeliveryInfo().catch(() => null),
     ]);
     const effectiveKnowledge = paymentOverride
       ? stripLegacyBankLinesWhenOverrideSet(knowledge, paymentOverride)
@@ -1140,9 +1145,9 @@ export async function generateResponse(
       if (promoHasFreeDelivery) {
         systemPrompt += `\n\nIMPORTANTE (Promo con delivery gratis): esta promoción ya incluye delivery GRATIS en Asunción y alrededores desde 1 unidad. PROHIBIDO decir "delivery gratis desde 150.000 Gs.".`;
       } else if (promoPricing?.freeDeliveryMinQty) {
-        systemPrompt += `\n\nIMPORTANTE (Delivery condicional de esta promo): en esta promoción el delivery es APARTE (15.000 Gs. en Asunción y alrededores) por debajo de ${promoPricing.freeDeliveryMinQty} unidades. El delivery es GRATIS recién a partir de ${promoPricing.freeDeliveryMinQty} unidades (o pedidos desde 150.000 Gs.). PROHIBIDO ofrecer delivery gratis para menos de ${promoPricing.freeDeliveryMinQty} unidades.`;
+        systemPrompt += `\n\nIMPORTANTE (Delivery condicional de esta promo): en esta promoción el delivery es APARTE (tarifa según ciudad del tarifario vigente, ej. Asunción/San Lorenzo 15.000 Gs., Luque/Capiatá 20.000 Gs.) por debajo de ${promoPricing.freeDeliveryMinQty} unidades. El delivery es GRATIS recién a partir de ${promoPricing.freeDeliveryMinQty} unidades (o pedidos desde 150.000 Gs.). PROHIBIDO ofrecer delivery gratis para menos de ${promoPricing.freeDeliveryMinQty} unidades.`;
       } else if (promoPricing?.deliveryConditional) {
-        systemPrompt += `\n\nIMPORTANTE (Delivery condicional de esta promo): esta promoción indica delivery aparte (15.000 Gs. en Asunción y alrededores) salvo que se cumpla el mínimo indicado en la promo o 150.000 Gs. PROHIBIDO ofrecer delivery gratis desde 1 unidad.`;
+        systemPrompt += `\n\nIMPORTANTE (Delivery condicional de esta promo): esta promoción indica delivery aparte (tarifa según ciudad del tarifario vigente) salvo que se cumpla el mínimo indicado en la promo o 150.000 Gs. PROHIBIDO ofrecer delivery gratis desde 1 unidad.`;
       }
     }
     if (options.customerContextPrompt) {
@@ -1152,6 +1157,7 @@ export async function generateResponse(
       systemPrompt += `\n\n## Datos bancarios / Alias VIGENTES para transferencias (FUENTE DE VERDAD #1)\n${paymentOverride}\nREGLA ABSOLUTA: Usá ÚNICAMENTE estos datos bancarios vigentes. IGNORÁ cualquier banco, alias o número de cuenta distinto que figure en documentos viejos. En delivery (Asunción y alrededores) pásalos SOLO si el cliente pide pagar antes o pide el alias; en encomiendas al interior pásalos SIEMPRE en el mensaje de cierre (o apenas el cliente pida el alias).`;
     }
     const deliveryZonesBlock = formatDeliveryZonesPrompt(options?.deliveryZones);
+    const deliveryTariffBlock = options?.postSaleMode ? "" : formatDeliveryTariffPrompt(storeDeliveryInfo);
     systemPrompt += `\n\n${formatParaguayDeliveryClock(new Date(), {
       cutoffTime: options?.dispatchCutoffTime,
       dispatchClosedManuallyToday: options?.dispatchClosedManuallyToday,
@@ -1159,7 +1165,7 @@ export async function generateResponse(
       openHour: options?.humanOpenHour,
       closeHour: options?.humanCloseHour,
       extraHolidays: options?.extraHolidays,
-    })}${options?.vacationNotice ? `\n\n${options.vacationNotice}` : ""}${deliveryZonesBlock ? `\n\n${deliveryZonesBlock}` : ""}
+    })}${options?.vacationNotice ? `\n\n${options.vacationNotice}` : ""}${deliveryZonesBlock ? `\n\n${deliveryZonesBlock}` : ""}${deliveryTariffBlock ? `\n\n${deliveryTariffBlock}` : ""}
 
 ## Reglas del canal WhatsApp
 - Ya estás atendiendo al cliente DENTRO de WhatsApp: NUNCA le digas que "escriba por WhatsApp" ni lo mandes a otro número (como +595 992 120 303) para concretar su pedido; coordina el pedido directamente en este chat.
@@ -1247,7 +1253,7 @@ export async function generateResponse(
 - PAGOS EN DELIVERY (Asunción y alrededores): el 99% paga al recibir, por lo que **la forma de pago NO es prioritaria ni amerita un mensaje aparte ni insistencia**. Prioriza siempre confirmar **producto, cantidad, ciudad y nombre y apellido** para poder mostrar el resumen; basta mencionar de paso que *"pagás al recibir (efectivo o transferencia)"* sin frenar el cierre con una pregunta exclusiva sobre el método de pago. NUNCA ofrezcas ni envíes cuentas bancarias, alias ni pidas comprobante por adelantado a menos que el cliente los pida expresamente (hacerlo sin que lo pidan genera nerviosismo y fricción). NO menciones QR ni tarjeta/POS por iniciativa propia; ofrécelos (QR o tarjeta con POS del delivery) ÚNICAMENTE si el cliente pregunta o solicita pagar con otro medio. NO manejamos link de pago ni giros. Solo si el cliente pide pagar antes o pide los datos bancarios, pásaselos.
 - PAGOS EN ENCOMIENDA (Interior del país): en encomiendas al interior NO existe pago al recibir ni pago en casa, y tampoco aceptamos giros ni link de pago ni tarjeta (el POS es solo para el delivery). Antes de dar por cerrado el pedido al interior, aclara que se abona previamente por *transferencia bancaria o QR* antes de despachar. Al confirmar el pedido por encomienda (o si el cliente elige transferencia o pide el alias), incluí SIEMPRE el *alias / datos bancarios vigentes* en el MISMO mensaje de confirmación ANTES de pedir el comprobante. **PROHIBIDO** decir "cuando hagas la transferencia pasame el comprobante" sin haber pasado antes el alias o los datos bancarios en ese mismo mensaje o en uno previo. Si los datos bancarios no estuvieran configurados, aclarale que una vendedora le pasará el alias en el horario de atención (sin pedirle comprobante todavía). Si el cliente pide "pagar al recibir", "giro", "tarjeta" o "link de pago" para el interior, aclárale con amabilidad que no está disponible y que para encomiendas al interior se abona previo al despacho.
 - **BARRIOS O LUGARES SIN CIUDAD (Paraguay):** si el cliente menciona únicamente un *barrio*, compañía o referencia sin decir la ciudad y no es inequívocamente de Asunción/Gran Asunción (ej. *Villa Alegre*, *San Miguel*, *Fátima*, *San Isidro*, *Santa Rosa*, *San Juan*, *Centro*, *Las Mercedes*, *Km 14*), **PROHIBIDO** asumir que es encomienda al interior, hablar de transferencia previa o prometer "delivery gratis" todavía. Preguntale con calidez y respeto en una sola línea neutra: *"¡Gracias! 🙌 Disculpá la pregunta para no confundirme: *[lugar]* sería el barrio, ¿verdad? ¿De qué *ciudad* nos escribís así te confirmo la forma de entrega?"* (o *"así te confirmo bien cómo te lo hacemos llegar?"*). Si vuelve a dar solo una referencia sin aclarar la ciudad, ofrecé amablemente que comparta su ubicación o derivá a una vendedora con [[DERIVAR_HUMANO]].
-- **DELIVERY GRATIS OBLIGATORIO ≥ 150.000 Gs. (Asunción y alrededores):** En Asunción, San Lorenzo, Luque, Fernando de la Mora, Lambaré, Capiatá, J. Augusto Saldívar, Mariano Roque Alonso, Villa Elisa, Ñemby y San Antonio, SIEMPRE que el total del pedido sea **150.000 Gs. o más** (o incluya un producto/combo con delivery gratis), el delivery es **100% GRATIS**. PROHIBIDO escribir "delivery 15.000 Gs." ni cobrar costo de delivery en pedidos desde 150.000 Gs.
+- **DELIVERY GRATIS OBLIGATORIO ≥ 150.000 Gs. (Asunción y alrededores):** En Asunción, San Lorenzo, Luque, Fernando de la Mora, Lambaré, Capiatá, J. Augusto Saldívar, Mariano Roque Alonso, Villa Elisa, Ñemby y San Antonio, SIEMPRE que el total del pedido sea **150.000 Gs. o más** (o incluya un producto/combo con delivery gratis), el delivery es **100% GRATIS**. PROHIBIDO cobrar costo de delivery (15.000/20.000/25.000/30.000 Gs.) en pedidos desde 150.000 Gs.
 - UBICACIÓN EN DELIVERY (Asunción y alrededores): respeta la Secuencia obligatoria de cierre arriba (nunca pidas la ubicación antes de que el cliente confirme el resumen del pedido).
   * Si el cliente hace preguntas intermedias (sobre instalación, producto, precio u horario) después de haberle pedido la ubicación, responde solo su consulta: NO repitas el pedido de ubicación ni vuelvas a pedir datos que ya dio (como el nombre).
   * Si el cliente SÍ envía el pin de ubicación GPS (verás '[Ubicación GPS de WhatsApp recibida: ...]' en sus mensajes): cierra y confirma el pedido normalmente indicando el día/tarde de entrega.

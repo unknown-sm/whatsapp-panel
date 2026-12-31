@@ -1,9 +1,13 @@
 import {
+  DEFAULT_STORE_DELIVERY_INFO,
+  fetchStoreDeliveryInfo,
   fetchStoreProducts,
   getStoreProductVariants,
   isComboProduct,
+  resolveCityDeliveryCostGs,
   resolveProductImageUrl,
   searchStoreProducts,
+  type StoreDeliveryInfo,
   type StoreProduct,
 } from "./store-inventory.service";
 import {
@@ -182,7 +186,11 @@ export function quoteOrder(
   items: QuoteItemInput[],
   city?: string,
   zones: DeliveryZonesConfig = DEFAULT_DELIVERY_ZONES_CONFIG,
-  opts?: { promoFreeDelivery?: boolean; promoPricing?: PromoPricingOverride | null },
+  opts?: {
+    promoFreeDelivery?: boolean;
+    promoPricing?: PromoPricingOverride | null;
+    deliveryInfo?: StoreDeliveryInfo | null;
+  },
 ): QuoteResult {
   const avisos: string[] = [];
   const resolved: { p: StoreProduct; qty: number }[] = [];
@@ -275,16 +283,29 @@ export function quoteOrder(
   const subtotal = lineas.reduce((a, l) => a + l.totalLineaGs, 0);
   const totalQty = lineas.reduce((a, l) => a + l.cantidad, 0);
   const ahorro = lineas.reduce((a, l) => a + Math.max(0, l.precioListaGs * l.cantidad - l.totalLineaGs), 0);
-  const anyFreeFlag = resolved.some((r) => r.p.delivery_gratis);
+  const freeDeliveryMinGs = Number(opts?.deliveryInfo?.envio_minimo_gratis) || FREE_DELIVERY_MIN_GS;
+  const freeProductIds = new Set(
+    (opts?.deliveryInfo?.productos_con_delivery_gratis || []).map((fp) => Number(fp.id)).filter(Boolean),
+  );
+  const freeProductNames = new Set(
+    (opts?.deliveryInfo?.productos_con_delivery_gratis || []).map((fp) => norm(fp.nombre)).filter(Boolean),
+  );
+  const anyFreeFlag = resolved.some(
+    (r) =>
+      Boolean(r.p.delivery_gratis) ||
+      freeProductIds.has(Number(r.p.id)) ||
+      freeProductNames.has(norm(r.p.nombre)),
+  );
   const zone = classifyCity(city, zones);
+  const paidDeliveryGs = resolveCityDeliveryCostGs(zone.city || city, opts?.deliveryInfo);
   const promoConditionalDelivery = Boolean(
     opts?.promoPricing?.deliveryConditional || opts?.promoPricing?.freeDeliveryMinQty,
   );
   const qualifies = promoConditionalDelivery
     ? opts?.promoPricing?.freeDeliveryMinQty
-      ? totalQty >= opts.promoPricing.freeDeliveryMinQty || subtotal >= FREE_DELIVERY_MIN_GS
-      : subtotal >= FREE_DELIVERY_MIN_GS
-    : subtotal >= FREE_DELIVERY_MIN_GS ||
+      ? totalQty >= opts.promoPricing.freeDeliveryMinQty || subtotal >= freeDeliveryMinGs
+      : subtotal >= freeDeliveryMinGs
+    : subtotal >= freeDeliveryMinGs ||
       anyFreeFlag ||
       Boolean(opts?.promoFreeDelivery) ||
       Boolean(opts?.promoPricing?.freeDelivery);
@@ -308,23 +329,23 @@ export function quoteOrder(
       if (qualifies) {
         deliveryType = "free_daily";
         entrega = "Delivery GRATIS con la próxima salida disponible (ver reloj de delivery del prompt)";
-        instr = "El delivery es GRATIS (0 Gs.). PROHIBIDO cobrar 15.000 Gs.";
+        instr = "El delivery es GRATIS (0 Gs.). PROHIBIDO cobrar costo de delivery.";
       } else {
         deliveryType = "paid_daily";
-        deliveryGs = PAID_DELIVERY_GS;
-        falta = FREE_DELIVERY_MIN_GS - subtotal;
-        entrega = "Delivery 15.000 Gs. con la próxima salida disponible";
+        deliveryGs = paidDeliveryGs;
+        falta = Math.max(0, freeDeliveryMinGs - subtotal);
+        entrega = `Delivery ${fmt(paidDeliveryGs)} con la próxima salida disponible`;
         instr = opts?.promoPricing?.freeDeliveryMinQty
-          ? `Delivery 15.000 Gs. (en esta promo el delivery gratis aplica recién desde ${opts.promoPricing.freeDeliveryMinQty} unidades). Si el cliente YA dijo la cantidad, NO la vuelvas a preguntar ni le ofrezcas otra cantidad: avanzá con el resumen cobrando 15.000 Gs. de delivery. Solo si aún no definió cantidad podés mencionar que desde ${opts.promoPricing.freeDeliveryMinQty} unidades el delivery es gratis.`
-          : `Delivery 15.000 Gs. Si el cliente YA dijo la cantidad, NO la vuelvas a preguntar ni le ofrezcas otra cantidad: avanzá con el resumen. Solo si aún no definió cantidad podés mencionar que faltan ${fmt(falta)} para delivery gratis.`;
+          ? `Delivery ${fmt(paidDeliveryGs)} (tarifa exacta para ${zone.city || city}; en esta promo el delivery gratis aplica recién desde ${opts.promoPricing.freeDeliveryMinQty} unidades). Si el cliente YA dijo la cantidad, NO la vuelvas a preguntar ni le ofrezcas otra cantidad: avanzá con el resumen cobrando ${fmt(paidDeliveryGs)} de delivery. Solo si aún no definió cantidad podés mencionar que desde ${opts.promoPricing.freeDeliveryMinQty} unidades el delivery es gratis.`
+          : `Delivery ${fmt(paidDeliveryGs)} (tarifa exacta para ${zone.city || city}). Si el cliente YA dijo la cantidad, NO la vuelvas a preguntar ni le ofrezcas otra cantidad: avanzá con el resumen cobrando ${fmt(paidDeliveryGs)} de delivery. Solo si aún no definió cantidad podés mencionar que faltan ${fmt(falta)} para delivery gratis.`;
       }
       break;
     case "grouped":
       deliveryType = "grouped_far_zone";
       entrega = `Zona alejada (${zone.city}): ruta agrupada ${zones.groupedDefaultDay}, antes si se juntan pedidos`;
       if (!qualifies) {
-        deliveryGs = PAID_DELIVERY_GS;
-        falta = FREE_DELIVERY_MIN_GS - subtotal;
+        deliveryGs = paidDeliveryGs;
+        falta = Math.max(0, freeDeliveryMinGs - subtotal);
       }
       instr = "NUNCA prometas entrega hoy ni mañana: se coordina por ruta agrupada y avisás el día.";
       break;
@@ -370,7 +391,11 @@ export function searchProductsTool(
   products: StoreProduct[],
   query: string,
   baseUrl = "",
-  opts?: { promoFreeDelivery?: boolean; promoPricing?: PromoPricingOverride | null },
+  opts?: {
+    promoFreeDelivery?: boolean;
+    promoPricing?: PromoPricingOverride | null;
+    deliveryInfo?: StoreDeliveryInfo | null;
+  },
 ) {
   const { results, restrictedMatch } = searchStoreProducts(products, query, { limit: 5 });
   if (!results.length) {
@@ -395,7 +420,7 @@ export function searchProductsTool(
     );
   } else if (opts?.promoPricing?.freeDeliveryMinQty) {
     notaPromoParts.push(
-      `En esta promoción el delivery es APARTE (15.000 Gs. en Asunción y alrededores) por debajo de ${opts.promoPricing.freeDeliveryMinQty} unidades y GRATIS recién desde ${opts.promoPricing.freeDeliveryMinQty} unidades.`,
+      `En esta promoción el delivery es APARTE (tarifa según ciudad, ej. Asunción/San Lorenzo 15.000 Gs., Luque/Capiatá 20.000 Gs.) por debajo de ${opts.promoPricing.freeDeliveryMinQty} unidades y GRATIS recién desde ${opts.promoPricing.freeDeliveryMinQty} unidades.`,
     );
   }
   if (promoTierLabels.length > 0) {
@@ -522,6 +547,7 @@ export interface SalesToolContext {
   markers: string[];
   promoFreeDelivery?: boolean;
   promoPricing?: PromoPricingOverride | null;
+  deliveryInfo?: StoreDeliveryInfo | null;
 }
 
 export function executeSalesTool(name: string, rawArgs: any, ctx: SalesToolContext): unknown {
@@ -536,6 +562,7 @@ export function executeSalesTool(name: string, rawArgs: any, ctx: SalesToolConte
       return quoteOrder(ctx.products, Array.isArray(args.items) ? args.items : [], args.ciudad, ctx.zones, {
         promoFreeDelivery: ctx.promoFreeDelivery,
         promoPricing: ctx.promoPricing,
+        deliveryInfo: ctx.deliveryInfo,
       });
     case "derivar_vendedora":
       if (!ctx.markers.includes("[[DERIVAR_HUMANO]]")) ctx.markers.push("[[DERIVAR_HUMANO]]");
@@ -567,9 +594,20 @@ export async function buildSalesToolContext(
   const base = process.env.STORE_API_URL?.trim();
   if (!base) return null;
   try {
-    const products = await fetchStoreProducts(base);
+    const [products, deliveryInfo] = await Promise.all([
+      fetchStoreProducts(base),
+      fetchStoreDeliveryInfo(base).catch(() => DEFAULT_STORE_DELIVERY_INFO),
+    ]);
     if (!products.length) return null;
-    return { products, baseUrl: base.replace(/\/+$/, ""), zones, markers: [], promoFreeDelivery, promoPricing };
+    return {
+      products,
+      baseUrl: base.replace(/\/+$/, ""),
+      zones,
+      markers: [],
+      promoFreeDelivery,
+      promoPricing,
+      deliveryInfo,
+    };
   } catch {
     return null;
   }

@@ -682,7 +682,7 @@ function enforceFreeDeliveryInOrderSummary(text: string): string {
   const normCity = parsed.city.trim();
   if (!DAILY_FREE_DELIVERY_CITY_RE.test(normCity)) return text;
   return text.replace(
-    /delivery\s+(?:de\s+)?(?:gs\.?\s*)?15[.,]?000(?:\s*gs\.?)?/gi,
+    /delivery\s+(?:de\s+)?(?:gs\.?\s*)?(?:15|20|25|30)[.,]?000(?:\s*gs\.?)?/gi,
     "delivery gratis",
   );
 }

@@ -9,6 +9,7 @@ import {
   DEFAULT_DELIVERY_ZONES_CONFIG,
   getDeliveryZonesConfig,
   matchDeliveryZone,
+  matchesInteriorParaguayCity,
   type DeliveryZonesConfig,
 } from "./delivery-zones.service";
 import {
@@ -60,7 +61,9 @@ export const ENCOMIENDA_RE =
   /\b(encomienda|interior|agencia|concepci[oó]n|encarnaci[oó]n|ciudad\s+del\s+este|cde|pedro\s+juan|coronel\s+oviedo|caaguaz[uú]|villarrica|pilar|salto\s+del\s+guair[aá]|caacup[eé]|paraguar[ií]|san\s+pedro|horqueta|san\s+ignacio|santa\s+rita|hernandarias|minga\s+guaz[uú])\b/i;
 
 export function isEncomiendaText(text?: string | null): boolean {
-  return ENCOMIENDA_RE.test(String(text || ""));
+  const raw = String(text || "");
+  if (!raw.trim()) return false;
+  return ENCOMIENDA_RE.test(raw) || Boolean(matchesInteriorParaguayCity(raw));
 }
 
 export interface DispatchConfig {

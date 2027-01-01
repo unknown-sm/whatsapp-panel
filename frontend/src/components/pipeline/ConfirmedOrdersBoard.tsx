@@ -59,7 +59,7 @@ export type ConfirmedOrderStage =
 
 type WindowRange = "today" | "today_yesterday" | "yesterday" | "3d" | "7d" | "30d" | "all_pending";
 type UrgencyFilter = "all" | "needs_human" | "today_only" | "overdue" | "missing_gps";
-type TypeFilter = "all" | "delivery" | "grouped" | "encomienda" | "rescheduled" | "missing_gps" | "review";
+type TypeFilter = "all" | "delivery" | "grouped" | "rescheduled" | "missing_gps" | "review";
 type SortOption = "newest" | "oldest" | "priority" | "amount_desc" | "amount_asc";
 
 export interface DispatchWindowStatusInfo {
@@ -339,15 +339,80 @@ export function extractDealCity(deal: Deal): string | null {
   return null;
 }
 
+const LOCAL_DELIVERY_CITY_LABELS = new Set([
+  "Asunción",
+  "Luque",
+  "San Lorenzo",
+  "Fernando de la Mora",
+  "Lambaré",
+  "Capiatá",
+  "J. Augusto Saldívar",
+  "Mariano Roque Alonso",
+  "Villa Elisa",
+  "Ñemby",
+  "San Antonio",
+  "Ypané",
+  "Areguá",
+  "Itauguá",
+  "Limpio",
+]);
+
+const INTERIOR_PARAGUAY_CITY_PATTERNS: string[] = [
+  "ciudad del este", "cde", "hernandarias", "presidente franco", "minga guazu",
+  "santa rita", "juan leon mallorquin", "mallorquin", "oleary", "san alberto",
+  "santa fe del parana", "minga pora", "itakyry", "los cedrales", "naranjal", "tavapy",
+  "nacunday", "san cristobal", "encarnacion", "cambyreta", "capitan miranda", "hohenau",
+  "obligado", "bella vista", "fram", "coronel bogado", "carmen del parana", "natalio",
+  "edelira", "maria auxiliadora", "tomas romero pereira", "san pedro del parana",
+  "mayor otano", "yatytay", "general artigas", "itapua", "coronel oviedo", "caaguazu",
+  "juan eulogio estigarribia", "eulogio estigarribia", "campo 9", "repatriacion",
+  "san jose de los arroyos", "carayao", "cecilio baez", "juan manuel frutos", "pastoreo",
+  "yhu", "vaqueria", "villarrica", "guaira", "independencia", "colonia independencia",
+  "paso yobai", "mauricio jose troche", "coronel martinez", "iturbe", "borja", "caazapa",
+  "san juan nepomuceno", "yuty", "abai", "buena vista", "maciel", "concepcion", "horqueta",
+  "loreto", "yby yau", "vallemi", "san pedro", "san estanislao", "santani",
+  "santa rosa del aguaray", "liberacion", "guayaibi", "capiibary", "chore",
+  "general aquino", "itacurubi del rosario", "cordillera", "caacupe", "piribebuy",
+  "eusebio ayala", "tobati", "altos", "san bernardino", "atyra", "emboscada",
+  "arroyos y esteros", "caraguatay", "isla pucu", "itacurubi de la cordillera",
+  "santa elena", "valenzuela", "misiones", "san juan bautista", "san ignacio", "ayolas",
+  "santa rosa misiones", "santa maria", "santiago", "villa florida", "paraguari",
+  "carapegua", "quiindy", "yaguaron", "pirayu", "acahay", "caapucu", "escobar",
+  "la colmena", "mbuyapey", "quyquyho", "sapucai", "tebicuarymi", "ybycui", "ybytymi",
+  "guarambare", "villeta", "ita", "ypacarai", "nueva italia", "neembucu", "pilar",
+  "alberdi", "humaita", "paso de patria", "general diaz", "amambay",
+  "pedro juan caballero", "pedro juan", "pjc", "bella vista norte", "capitan bado",
+  "zanja pyta", "canindeyu", "salto del guaira", "curuguaty", "katuete", "la paloma",
+  "puente kyjha", "corpus christi", "ypejhu", "villa ygatimi", "presidente hayes",
+  "villa hayes", "benjamin aceval", "nanawa", "jose falcon", "pozo colorado", "boqueron",
+  "filadelfia", "loma plata", "neuland", "lolita", "mariscal estigarribia",
+  "alto paraguay", "fuerte olimpo", "bahia negra", "puerto casado", "carmelo peralta",
+  "alto parana", "chaco",
+];
+
+function matchesInteriorCityInText(text: string): boolean {
+  const norm = normalizeForCityMatch(text);
+  if (!norm) return false;
+  for (const term of INTERIOR_PARAGUAY_CITY_PATTERNS) {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i").test(norm)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isEncomiendaDeal(deal: Deal): boolean {
   if ((deal.tags || []).some((t) => /encomienda/i.test(t))) return true;
+  const detectedCity = extractDealCity(deal);
+  if (detectedCity && LOCAL_DELIVERY_CITY_LABELS.has(detectedCity)) return false;
   const text = [
     deal.name,
     deal.notes,
     deal.contact?.address,
     deal.contact?.locationName,
   ].filter(Boolean).join(" ");
-  return ENCOMIENDA_RE.test(text);
+  return ENCOMIENDA_RE.test(text) || matchesInteriorCityInText(text);
 }
 
 function isGroupedZoneDeal(deal: Deal): boolean {
@@ -519,7 +584,6 @@ export default function ConfirmedOrdersBoard({
   const [pageSize, setPageSize] = useState<5 | 10 | 20>(10);
   const [productFilter, setProductFilter] = useState<string>("all");
   const [showCancelled, setShowCancelled] = useState(false);
-  const [showEncomiendas, setShowEncomiendas] = useState(false);
   const [focusedColumn, setFocusedColumn] = useState<ConfirmedOrderStage | "encomiendas" | null>(null);
   const [viewMode, setViewMode] = useState<"board" | "grid">(() => {
     try {
@@ -741,7 +805,6 @@ export default function ConfirmedOrdersBoard({
 
       if (typeFilter === "delivery" && (isEncomiendaDeal(deal) || isGroupedZoneDeal(deal))) return false;
       if (typeFilter === "grouped" && !isGroupedZoneDeal(deal)) return false;
-      if (typeFilter === "encomienda" && !isEncomiendaDeal(deal)) return false;
       if (typeFilter === "rescheduled" && !isRescheduledDeal(deal)) return false;
       if (typeFilter === "missing_gps" && !(deal.status === "OPEN" && hasMissingGps(deal))) return false;
       if (typeFilter === "review" && !isReviewOrderDeal(deal)) return false;
@@ -788,11 +851,52 @@ export default function ConfirmedOrdersBoard({
     const encList: Deal[] = [];
     for (const deal of filteredDeals) {
       const stage = deriveConfirmedOrderStage(deal);
-      if (isEncomiendaDeal(deal) && (stage === "bot_confirmed" || stage === "human_reconfirmed")) {
-        encList.push(deal);
-      } else {
-        map[stage].push(deal);
+      if (
+        isEncomiendaDeal(deal) &&
+        (stage === "bot_confirmed" || stage === "human_reconfirmed" || stage === "in_transit")
+      ) {
+        continue;
       }
+      map[stage].push(deal);
+    }
+
+    // Todas las encomiendas activas (OPEN), sin ocultarse por "Solo HOY" ni mezclarse con deliverys
+    const normalizeEncSearch = (s: string) =>
+      String(s || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim();
+    const encQ = normalizeEncSearch(searchQuery);
+    const encQDigits = searchQuery.replace(/\D/g, "");
+    const encQDigitsNoZero = encQDigits.startsWith("0") && encQDigits.length >= 9 ? encQDigits.slice(1) : "";
+    for (const deal of deals) {
+      if (deal.status !== "OPEN" || !isEncomiendaDeal(deal)) continue;
+      if (productFilter !== "all" && extractProductGroupLabel(deal.name) !== productFilter) continue;
+      if (encQ) {
+        const hay = normalizeEncSearch(
+          [
+            deal.name,
+            deal.contact?.name,
+            deal.contact?.phone,
+            deal.contact?.address,
+            deal.contact?.locationName,
+            deal.notes,
+            ...(deal.tags || []).filter((t) => {
+              const l = t.toLowerCase();
+              return !l.startsWith("despachado-at:") && l !== "revision-manual";
+            }),
+          ]
+            .filter(Boolean)
+            .join(" "),
+        );
+        const phoneDigits = String(deal.contact?.phone || "").replace(/\D/g, "");
+        const phoneMatch =
+          encQDigits.length >= 4 &&
+          (phoneDigits.includes(encQDigits) || (encQDigitsNoZero ? phoneDigits.includes(encQDigitsNoZero) : false));
+        if (!hay.includes(encQ) && !phoneMatch) continue;
+      }
+      encList.push(deal);
     }
 
     const comparator = (a: Deal, b: Deal) => {
@@ -828,7 +932,7 @@ export default function ConfirmedOrdersBoard({
     encList.sort(comparator);
 
     return { dealsByColumn: map, encomiendaDeals: encList };
-  }, [filteredDeals, sortBy]);
+  }, [filteredDeals, deals, productFilter, searchQuery, sortBy]);
 
   const activeDeal = activeDealId ? deals.find((d) => d.id === activeDealId) || null : null;
   const detailDeal = detailDealId ? deals.find((d) => d.id === detailDealId) || null : null;
@@ -1004,12 +1108,14 @@ export default function ConfirmedOrdersBoard({
 
   const handleToggleEncomiendas = () => {
     if (viewMode === "grid") {
-      setShowEncomiendas(true);
       setGridTab((cur) => (cur === "encomiendas" ? "human_reconfirmed" : "encomiendas"));
       return;
     }
-    setShowEncomiendas((v) => !v);
+    setFocusedColumn((cur) => (cur === "encomiendas" ? null : "encomiendas"));
   };
+
+  const isEncomiendasActive =
+    viewMode === "grid" ? gridTab === "encomiendas" : focusedColumn === "encomiendas";
 
   return (
     <div
@@ -1053,15 +1159,28 @@ export default function ConfirmedOrdersBoard({
             <button
               type="button"
               onClick={handleToggleEncomiendas}
-              className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold border inline-flex items-center gap-1 transition-colors ${
-                (viewMode === "grid" ? gridTab === "encomiendas" : showEncomiendas)
-                  ? "border-indigo-500/50 bg-indigo-500/20 text-indigo-700 dark:text-indigo-200"
-                  : "border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink"
+              className={`h-7 px-2.5 rounded-lg text-[11.5px] font-semibold border inline-flex items-center gap-1.5 transition-colors ${
+                isEncomiendasActive
+                  ? "border-indigo-600 bg-indigo-600 text-white"
+                  : encomiendaDeals.length > 0
+                    ? "border-indigo-500/50 bg-indigo-500/12 text-indigo-700 dark:text-indigo-200 hover:bg-indigo-500/20"
+                    : "border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink"
               }`}
-              title="Mostrar u ocultar sección aparte de Encomiendas"
+              title="Ver únicamente pedidos de Encomienda (aparte de los deliverys)"
             >
               <Package size={12} />
-              Encomiendas ({encomiendaDeals.length})
+              <span>Encomiendas</span>
+              <span
+                className={`px-1.5 py-0.2 rounded-full text-[10.5px] font-bold tabular-nums ${
+                  isEncomiendasActive
+                    ? "bg-white/25 text-white"
+                    : encomiendaDeals.length > 0
+                      ? "bg-amber-500 text-white"
+                      : "bg-zinc-500/20 text-ink-3"
+                }`}
+              >
+                {encomiendaDeals.length}
+              </span>
             </button>
             <button
               type="button"
@@ -1358,7 +1477,6 @@ export default function ConfirmedOrdersBoard({
                 ["all", "Todos"],
                 ["delivery", "Delivery"],
                 ["grouped", "Zona alejada"],
-                ["encomienda", "Encomienda"],
                 ["rescheduled", "Reprogramados"],
                 ["missing_gps", "Falta GPS"],
                 ["review", "Revisar"],
@@ -1367,10 +1485,7 @@ export default function ConfirmedOrdersBoard({
               <button
                 key={key}
                 type="button"
-                onClick={() => {
-                  setTypeFilter(key);
-                  if (key === "encomienda") setShowEncomiendas(true);
-                }}
+                onClick={() => setTypeFilter((cur) => (cur === key && key !== "all" ? "all" : key))}
                 className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium border transition-colors ${
                   typeFilter === key
                     ? "bg-blue-600 text-white border-blue-600"
@@ -1396,15 +1511,28 @@ export default function ConfirmedOrdersBoard({
             <button
               type="button"
               onClick={handleToggleEncomiendas}
-              className={`h-7 px-2.5 rounded-full text-[11.5px] font-medium border inline-flex items-center gap-1 transition-colors ${
-                (viewMode === "grid" ? gridTab === "encomiendas" : showEncomiendas)
+              className={`h-7 px-2.5 rounded-full text-[11.5px] font-semibold border inline-flex items-center gap-1.5 transition-colors ${
+                isEncomiendasActive
                   ? "bg-indigo-600 text-white border-indigo-600"
-                  : "border-indigo-500/40 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/10"
+                  : encomiendaDeals.length > 0
+                    ? "border-indigo-500/55 bg-indigo-500/12 text-indigo-700 dark:text-indigo-200 hover:bg-indigo-500/20"
+                    : "border-indigo-500/40 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/10"
               }`}
-              title="Las encomiendas están aparte para no mezclarse con Por coordinar"
+              title="Las encomiendas están aparte para no mezclarse con los deliverys del día a día"
             >
               <Package size={12} />
-              Encomiendas ({encomiendaDeals.length})
+              <span>Encomiendas</span>
+              <span
+                className={`px-1.5 py-0.2 rounded-full text-[10.5px] font-bold tabular-nums ${
+                  isEncomiendasActive
+                    ? "bg-white/25 text-white"
+                    : encomiendaDeals.length > 0
+                      ? "bg-amber-500 text-white"
+                      : "bg-zinc-500/20 text-ink-3"
+                }`}
+              >
+                {encomiendaDeals.length}
+              </span>
             </button>
             <button
               type="button"
@@ -1541,28 +1669,51 @@ export default function ConfirmedOrdersBoard({
                   : []),
                 [
                   "all_active",
-                  "Todos activos",
+                  "Todos deliverys",
                   dealsByColumn.human_reconfirmed.length +
                     dealsByColumn.bot_confirmed.length +
-                    dealsByColumn.in_transit.length +
-                    encomiendaDeals.length,
+                    dealsByColumn.in_transit.length,
                   "bg-emerald-600 border-emerald-600",
                 ],
               ] as Array<[typeof gridTab, string, number, string]>
-            ).map(([key, label, count, activeCls]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setGridTab(key)}
-                className={`h-8 px-3 rounded-full text-xs font-semibold border transition-colors ${
-                  gridTab === key
-                    ? `${activeCls} text-white`
-                    : "border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink"
-                }`}
-              >
-                {label} ({count})
-              </button>
-            ))}
+            ).map(([key, label, count, activeCls]) => {
+              const isEncomiendaTab = key === "encomiendas";
+              const isSelected = gridTab === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setGridTab(key)}
+                  className={`h-8 px-3 rounded-full text-xs font-semibold border inline-flex items-center gap-1.5 transition-colors ${
+                    isSelected
+                      ? `${activeCls} text-white`
+                      : isEncomiendaTab && count > 0
+                        ? "border-indigo-500/55 bg-indigo-500/12 text-indigo-700 dark:text-indigo-200 hover:bg-indigo-500/20"
+                        : "border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink"
+                  }`}
+                >
+                  {isEncomiendaTab && !isSelected && count > 0 && (
+                    <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+                  )}
+                  <span>{label}</span>
+                  {isEncomiendaTab ? (
+                    <span
+                      className={`px-1.5 py-0.2 rounded-full text-[10.5px] font-bold tabular-nums ${
+                        isSelected
+                          ? "bg-white/25 text-white"
+                          : count > 0
+                            ? "bg-amber-500 text-white"
+                            : "bg-zinc-500/20 text-ink-3"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  ) : (
+                    <span>({count})</span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           {(() => {
@@ -1583,7 +1734,6 @@ export default function ConfirmedOrdersBoard({
                               ...dealsByColumn.human_reconfirmed,
                               ...dealsByColumn.bot_confirmed,
                               ...dealsByColumn.in_transit,
-                              ...encomiendaDeals,
                             ];
             if (items.length === 0) {
               return (
@@ -1596,7 +1746,7 @@ export default function ConfirmedOrdersBoard({
               <div className="grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2 sm:gap-2.5">
                 {items.map((deal) => {
                   const colId = deriveConfirmedOrderStage(deal);
-                  const isEnc = isEncomiendaDeal(deal) && (colId === "bot_confirmed" || colId === "human_reconfirmed");
+                  const isEnc = isEncomiendaDeal(deal) && deal.status === "OPEN";
                   const city = extractDealCity(deal);
                   const ageInfo = formatOrderAgeBadge(deal.createdAt, deal.status === "OPEN", dailyOrderNumbers.get(deal.id));
                   const cleanNote = cleanNotesForDelivery(deal.notes);
@@ -1774,17 +1924,25 @@ export default function ConfirmedOrdersBoard({
             ))}
             <button
               type="button"
-              onClick={() => {
-                setShowEncomiendas(true);
-                setFocusedColumn("encomiendas");
-              }}
-              className={`h-7 px-2.5 rounded-full text-[11.5px] font-semibold border transition-colors ${
+              onClick={() => setFocusedColumn((cur) => (cur === "encomiendas" ? null : "encomiendas"))}
+              className={`h-7 px-2.5 rounded-full text-[11.5px] font-semibold border inline-flex items-center gap-1.5 transition-colors ${
                 focusedColumn === "encomiendas"
                   ? "bg-indigo-600 text-white border-indigo-600"
                   : "border-indigo-500/40 bg-[var(--bg-surface)] text-indigo-600 dark:text-indigo-300"
               }`}
             >
-              Encomiendas ({encomiendaDeals.length})
+              <span>Encomiendas</span>
+              <span
+                className={`px-1.5 py-0.2 rounded-full text-[10.5px] font-bold tabular-nums ${
+                  focusedColumn === "encomiendas"
+                    ? "bg-white/25 text-white"
+                    : encomiendaDeals.length > 0
+                      ? "bg-amber-500 text-white"
+                      : "bg-zinc-500/20 text-ink-3"
+                }`}
+              >
+                {encomiendaDeals.length}
+              </span>
             </button>
           </div>
         </div>
@@ -1804,7 +1962,7 @@ export default function ConfirmedOrdersBoard({
                 <Package size={15} className="text-indigo-500" />
                 <div>
                   <h3 className="text-[13.5px] font-bold text-indigo-700 dark:text-indigo-200">
-                    Encomiendas ({encomiendaDeals.length})
+                    Encomiendas activas ({encomiendaDeals.length})
                   </h3>
                   <p className="text-[11px] text-ink-3">Interior del país · pago previo antes del despacho</p>
                 </div>
@@ -1812,13 +1970,13 @@ export default function ConfirmedOrdersBoard({
               <button
                 type="button"
                 onClick={() => setFocusedColumn(null)}
-                className="h-7 px-2.5 rounded-lg text-[11px] font-semibold border border-border bg-[var(--bg-surface)] text-ink-2 hover:text-ink inline-flex items-center gap-1"
+                className="h-7 px-3 rounded-lg text-[11.5px] font-semibold border border-border bg-[var(--bg-surface)] text-ink hover:border-violet-500 inline-flex items-center gap-1"
               >
-                <Minimize2 size={11} /> Ver todas
+                <ChevronLeft size={13} /> Volver a Deliverys
               </button>
             </div>
             {encomiendaDeals.length === 0 ? (
-              <p className="text-xs text-ink-3 py-8 text-center">Sin encomiendas pendientes en este filtro</p>
+              <p className="text-xs text-ink-3 py-8 text-center">Sin encomiendas activas</p>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
                 {encomiendaDeals.map((deal) => (
@@ -1869,56 +2027,6 @@ export default function ConfirmedOrdersBoard({
                 onOpenDetail={(d) => setDetailDealId(d.id)}
               />
             ))}
-          </div>
-        )}
-
-        {focusedColumn === null && showEncomiendas && (
-          <div className="mt-4 rounded-2xl border border-indigo-500/35 p-3 bg-indigo-500/5 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Package size={14} className="text-indigo-500" />
-                <h4 className="text-[12.5px] font-semibold text-indigo-700 dark:text-indigo-200">
-                  Encomiendas — Interior ({encomiendaDeals.length})
-                </h4>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setFocusedColumn("encomiendas")}
-                  className="h-6 px-2 rounded-md text-[10.5px] font-semibold border border-indigo-500/40 bg-[var(--bg-surface)] text-indigo-600 dark:text-indigo-300 inline-flex items-center gap-1"
-                >
-                  <Maximize2 size={10} /> Solo esta
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowEncomiendas(false)}
-                  className="h-6 px-2 rounded-md text-[10.5px] font-medium border border-border bg-[var(--bg-surface)] text-ink-3 hover:text-ink"
-                >
-                  Ocultar
-                </button>
-              </div>
-            </div>
-            {encomiendaDeals.length === 0 ? (
-              <p className="text-xs text-ink-3 py-4 text-center">Sin encomiendas pendientes</p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5">
-                {encomiendaDeals.map((deal) => (
-                  <OrderCard
-                    key={deal.id}
-                    deal={deal}
-                    orderNumber={dailyOrderNumbers.get(deal.id)}
-                    columnId={deriveConfirmedOrderStage(deal)}
-                    isBusy={busyDealId === deal.id}
-                    onMoveStage={handleStageMove}
-                    onRescheduleDeal={onRescheduleDeal}
-                    onNotifyDealCustomer={handleNotifyDealCustomer}
-                    onOpenChat={onOpenChat}
-                    onEditDeal={onEditDeal}
-                    onOpenDetail={(d) => setDetailDealId(d.id)}
-                  />
-                ))}
-              </div>
-            )}
           </div>
         )}
 

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { classifyCity, quoteOrder } from "../src/services/sales-tools.service";
 import type { StoreProduct } from "../src/services/store-inventory.service";
 import { matchesInteriorParaguayCity } from "../src/services/delivery-zones.service";
+import { isEncomiendaText } from "../src/services/dispatch.service";
 
 const sampleCatalog: StoreProduct[] = [
   {
@@ -77,5 +78,16 @@ describe("clasificacion de ciudades y barrios de Paraguay", () => {
       confirmCities: ["Limpio"],
     };
     assert.equal(classifyCity("Itá", customZones).type, "grouped");
+  });
+
+  it("isEncomiendaText detecta ciudades del Chaco e interior como Loma Plata y Lolita sin falsos positivos", () => {
+    assert.equal(isEncomiendaText("Pedido detectado por IA (Loma Plata): 1x Aceite"), true);
+    assert.equal(isEncomiendaText("Filadelfia"), true);
+    assert.equal(isEncomiendaText("Neuland"), true);
+    assert.equal(isEncomiendaText("Lolita"), true);
+    assert.equal(isEncomiendaText("Luque"), false);
+    assert.equal(isEncomiendaText("Asunción"), false);
+    assert.equal(isEncomiendaText("J. Augusto Saldívar"), false);
+    assert.equal(isEncomiendaText("necesita info"), false);
   });
 });

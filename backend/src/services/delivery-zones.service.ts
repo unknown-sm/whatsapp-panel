@@ -65,7 +65,7 @@ export const PARAGUAY_INTERIOR_CITIES: string[] = [
   "ypejhu", "villa ygatimi", "presidente hayes", "villa hayes", "benjamin aceval", "nanawa",
   "jose falcon", "pozo colorado", "boqueron", "filadelfia", "loma plata", "neuland",
   "mariscal estigarribia", "alto paraguay", "fuerte olimpo", "bahia negra", "puerto casado",
-  "carmelo peralta", "alto parana", "chaco",
+  "carmelo peralta", "alto parana", "chaco", "lolita",
 ];
 
 const INTERIOR_HINT_RE =
